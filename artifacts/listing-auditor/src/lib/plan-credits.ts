@@ -97,7 +97,6 @@ const PLAN_ACTIVITY_ROW_META: { key: keyof PlanAllocationCounts; label: string; 
   { key: "audit", label: "Audit", color: "text-orange-700" },
   { key: "content", label: "Text Content", color: "text-blue-700" },
   { key: "images", label: "Images", color: "text-purple-700" },
-  { key: "ebc", label: "A+ / EBC Content", color: "text-emerald-700" },
   { key: "teamMembers", label: "Team Members", color: "text-slate-700" },
 ];
 
@@ -172,10 +171,6 @@ export function buildPlanCreditFeatureLines(
     lines.push(`${counts.images.toLocaleString()} image generation credits`);
   }
 
-  if (counts.ebc > 0) {
-    lines.push(`${counts.ebc.toLocaleString()} A+ / EBC content credits`);
-  }
-
   if (counts.teamMembers > 1) {
     lines.push(`${counts.teamMembers.toLocaleString()} team members`);
   }
@@ -243,8 +238,9 @@ export function computePlanPoolsFromAllocationCredits(
 }
 
 export function sumPlanMonthlyCreditAllowances(counts: PlanAllocationCounts): number | null {
-  // Competitors Analysis is no longer shown on plan credit tables; exclude it from the total.
-  const parts = [counts.audit, counts.content, counts.images, counts.ebc];
+  // Competitors Analysis and A+ / EBC are no longer shown on plan credit tables
+  // (A+ uses image credits); exclude them from the displayed total.
+  const parts = [counts.audit, counts.content, counts.images];
   if (parts.some((n) => isUnlimitedPlanCreditValue(n))) return null;
   return parts.reduce((sum, n) => sum + n, 0);
 }
@@ -363,7 +359,5 @@ export function formatPlanAllocationsSummary(allocations: PlanCreditsComputed["a
   if (allocations.audit > 0) parts.push(`${allocations.audit} audit${allocations.audit === 1 ? "" : "s"}`);
   if (allocations.content > 0) parts.push(`${allocations.content} text`);
   if (allocations.images > 0) parts.push(`${allocations.images} image${allocations.images === 1 ? "" : "s"}`);
-  if (allocations.ebc > 0) parts.push(`${allocations.ebc} A+ / EBC`);
-  if (allocations.competitors > 0) parts.push(`${allocations.competitors} competitor${allocations.competitors === 1 ? "" : "s"}`);
   return parts.join(" · ");
 }
