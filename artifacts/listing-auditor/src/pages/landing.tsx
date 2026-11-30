@@ -258,7 +258,6 @@ function planDisplayFeatures(p: DbPlan): string[] {
     counts.content ? `${counts.content} AI content credits` : null,
     counts.images ? `${counts.images} image generation credits` : null,
     counts.ebc ? `${counts.ebc} A+ / EBC content credits` : null,
-    counts.competitors ? `${counts.competitors} competitor analyses` : null,
     p.teamMembers > 1 ? `${p.teamMembers} team members` : null,
   ].filter((item): item is string => Boolean(item));
 
