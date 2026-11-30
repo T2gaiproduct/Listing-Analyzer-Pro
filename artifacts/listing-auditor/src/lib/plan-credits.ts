@@ -98,7 +98,6 @@ const PLAN_ACTIVITY_ROW_META: { key: keyof PlanAllocationCounts; label: string; 
   { key: "content", label: "Text Content", color: "text-blue-700" },
   { key: "images", label: "Images", color: "text-purple-700" },
   { key: "ebc", label: "A+ / EBC Content", color: "text-emerald-700" },
-  { key: "competitors", label: "Competitors Analysis", color: "text-slate-700" },
   { key: "teamMembers", label: "Team Members", color: "text-slate-700" },
 ];
 
@@ -177,12 +176,6 @@ export function buildPlanCreditFeatureLines(
     lines.push(`${counts.ebc.toLocaleString()} A+ / EBC content credits`);
   }
 
-  if (counts.competitors > 0) {
-    lines.push(
-      `${counts.competitors.toLocaleString()} competitor analys${counts.competitors === 1 ? "is" : "es"}`,
-    );
-  }
-
   if (counts.teamMembers > 1) {
     lines.push(`${counts.teamMembers.toLocaleString()} team members`);
   }
@@ -250,7 +243,8 @@ export function computePlanPoolsFromAllocationCredits(
 }
 
 export function sumPlanMonthlyCreditAllowances(counts: PlanAllocationCounts): number | null {
-  const parts = [counts.audit, counts.content, counts.images, counts.ebc, counts.competitors];
+  // Competitors Analysis is no longer shown on plan credit tables; exclude it from the total.
+  const parts = [counts.audit, counts.content, counts.images, counts.ebc];
   if (parts.some((n) => isUnlimitedPlanCreditValue(n))) return null;
   return parts.reduce((sum, n) => sum + n, 0);
 }

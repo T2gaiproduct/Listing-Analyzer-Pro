@@ -69,7 +69,6 @@ type PlanFormState = {
   textContentCredits: number;
   imageCredits: number;
   ebcCredits: number;
-  competitorCredits: number;
   teamMembers: number;
   featuresText: string;
   excludedFeaturesText: string;
@@ -97,7 +96,6 @@ const emptyPlan: PlanFormState = {
   textContentCredits: 0,
   imageCredits: 0,
   ebcCredits: 0,
-  competitorCredits: 0,
   teamMembers: 1,
   featuresText: "",
   excludedFeaturesText: "",
@@ -186,10 +184,6 @@ function PlanForm({
       <div>
         <Label className="text-xs">A+ / EBC Content Credits / mo</Label>
         <Input className="mt-1 h-8 text-sm" type="number" value={form.ebcCredits} onChange={f("ebcCredits")} />
-      </div>
-      <div>
-        <Label className="text-xs">Competitors Analysis Credits / mo</Label>
-        <Input className="mt-1 h-8 text-sm" type="number" value={form.competitorCredits} onChange={f("competitorCredits")} />
       </div>
       <div>
         <Label className="text-xs">Team Members</Label>
@@ -405,7 +399,7 @@ export default function AdminPlans() {
         content: Number(form.textContentCredits),
         images: Number(form.imageCredits),
         ebc: Number(form.ebcCredits),
-        competitors: Number(form.competitorCredits),
+        competitors: 0,
         teamMembers: Number(form.teamMembers),
       },
       teamMembers: Number(form.teamMembers),
@@ -432,7 +426,6 @@ export default function AdminPlans() {
       textContentCredits: counts.content,
       imageCredits: counts.images,
       ebcCredits: counts.ebc,
-      competitorCredits: counts.competitors,
       teamMembers: counts.teamMembers,
       featuresText: (plan.features ?? []).join(", "),
       excludedFeaturesText: (plan.excludedFeatures ?? []).join(", "),
@@ -547,7 +540,6 @@ export default function AdminPlans() {
                       { label: "Text Content", value: counts.content },
                       { label: "Image Credits", value: counts.images },
                       { label: "A+ / EBC", value: counts.ebc },
-                      { label: "Competitors", value: counts.competitors },
                       { label: "Team Members", value: counts.teamMembers },
                     ];
                     return items.map((c) => (
