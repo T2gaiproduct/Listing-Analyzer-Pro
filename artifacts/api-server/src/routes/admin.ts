@@ -33,7 +33,11 @@ import {
 import { AGENT_TOOL_CATALOG, DEFAULT_AGENT_ICON_OPTIONS, SUPPORTED_AGENT_MODELS } from "../lib/agent-registry.js";
 import { normalizeBrandingSettingValue } from "../lib/branding-storage";
 import { ANNOUNCEMENT_PROMO_CATEGORY, ANNOUNCEMENT_PROMO_KEYS } from "../lib/announcement-promo.js";
-import { ensurePromoCoupon } from "../lib/promo-coupon-sync.js";
+import {
+  clearSuppressedPromoCouponCode,
+  ensurePromoCoupon,
+  suppressPromoCouponCode,
+} from "../lib/promo-coupon-sync.js";
 import { saveHeroImageFromDataUrl } from "../lib/hero-image-storage";
 import { savePortfolioImageFromDataUrl } from "../lib/portfolio-image-storage";
 import { saveWorkflowImageFromDataUrl } from "../lib/workflow-image-storage";
@@ -1371,6 +1375,8 @@ router.post("/admin/coupons", requireAdmin, async (req, res): Promise<void> => {
     expiryDate: expiryDate ? new Date(expiryDate) : null,
     appliesTo,
   }).returning();
+  // Manual recreate clears boot/promo auto-seed suppression for this code.
+  await clearSuppressedPromoCouponCode(normalizedCode);
   res.status(201).json(c);
 });
 
@@ -1385,7 +1391,18 @@ router.patch("/admin/coupons/:id", requireAdmin, async (req, res): Promise<void>
 router.delete("/admin/coupons/:id", requireAdmin, async (req, res): Promise<void> => {
   const id = parseInt(String(req.params.id ?? ""));
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const [existing] = await db
+    .select({ id: couponsTable.id, code: couponsTable.code })
+    .from(couponsTable)
+    .where(eq(couponsTable.id, id))
+    .limit(1);
+  if (!existing) {
+    res.status(404).json({ error: "Coupon not found" });
+    return;
+  }
   await db.delete(couponsTable).where(eq(couponsTable.id, id));
+  // Prevent ensureDefaultPromoCoupons / announcement sync from recreating this code.
+  await suppressPromoCouponCode(existing.code);
   res.sendStatus(204);
 });
 
