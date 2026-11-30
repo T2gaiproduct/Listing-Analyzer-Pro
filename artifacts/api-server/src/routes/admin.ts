@@ -259,11 +259,12 @@ router.get("/admin/stats", requireAdmin, async (req, res): Promise<void> => {
   const thirtyDaysAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
   const todayStartMs = new Date(new Date().toDateString()).getTime();
 
+  const activeAudits = eq(auditsTable.isDeleted, 0);
   const [auditStats, statusCounts, highScore, lowScore] = await Promise.all([
-    db.select({ totalAudits: count(), averageScore: avg(auditsTable.overallScore) }).from(auditsTable),
-    db.select({ status: auditsTable.status, c: count() }).from(auditsTable).groupBy(auditsTable.status),
-    db.select({ c: count() }).from(auditsTable).where(sql`${auditsTable.overallScore} >= 70`),
-    db.select({ c: count() }).from(auditsTable).where(sql`${auditsTable.overallScore} < 50`),
+    db.select({ totalAudits: count(), averageScore: avg(auditsTable.overallScore) }).from(auditsTable).where(activeAudits),
+    db.select({ status: auditsTable.status, c: count() }).from(auditsTable).where(activeAudits).groupBy(auditsTable.status),
+    db.select({ c: count() }).from(auditsTable).where(and(activeAudits, sql`${auditsTable.overallScore} >= 70`)),
+    db.select({ c: count() }).from(auditsTable).where(and(activeAudits, sql`${auditsTable.overallScore} < 50`)),
   ]);
 
   const todayStart = new Date(todayStartMs);
@@ -327,6 +328,7 @@ router.get("/admin/stats", requireAdmin, async (req, res): Promise<void> => {
       createdAt: auditsTable.createdAt,
     })
     .from(auditsTable)
+    .where(eq(auditsTable.isDeleted, 0))
     .orderBy(desc(auditsTable.createdAt))
     .limit(10);
 
@@ -372,6 +374,7 @@ router.get("/admin/customers", requireAdmin, async (req, res): Promise<void> => 
   const auditCounts = await db
     .select({ userId: auditsTable.userId, c: count() })
     .from(auditsTable)
+    .where(eq(auditsTable.isDeleted, 0))
     .groupBy(auditsTable.userId);
 
   const countMap: Record<string, number> = {};
@@ -827,6 +830,7 @@ router.post("/admin/customers/:userId/sync-subscription-credits", requireAdmin, 
 router.get("/admin/audits", requireAdmin, async (req, res): Promise<void> => {
   const limit = Math.min(Number(req.query.limit ?? 50), 200);
   const offset = Number(req.query.offset ?? 0);
+  const notDeleted = eq(auditsTable.isDeleted, 0);
 
   const audits = await db
     .select({
@@ -840,11 +844,12 @@ router.get("/admin/audits", requireAdmin, async (req, res): Promise<void> => {
       createdAt: auditsTable.createdAt,
     })
     .from(auditsTable)
+    .where(notDeleted)
     .orderBy(desc(auditsTable.createdAt))
     .limit(limit)
     .offset(offset);
 
-  const [total] = await db.select({ c: count() }).from(auditsTable);
+  const [total] = await db.select({ c: count() }).from(auditsTable).where(notDeleted);
 
   res.json({ audits, total: Number(total?.c ?? 0) });
 });
@@ -861,15 +866,17 @@ router.delete("/admin/audits/:id", requireAdmin, async (req, res): Promise<void>
 router.get("/admin/graphics-logs", requireAdmin, async (req, res): Promise<void> => {
   const limit = Math.min(Number(req.query.limit ?? 50), 200);
   const offset = Number(req.query.offset ?? 0);
+  const notDeleted = eq(graphicsProjectsTable.isDeleted, 0);
 
   const projects = await db
     .select()
     .from(graphicsProjectsTable)
+    .where(notDeleted)
     .orderBy(desc(graphicsProjectsTable.updatedAt))
     .limit(limit)
     .offset(offset);
 
-  const [total] = await db.select({ c: count() }).from(graphicsProjectsTable);
+  const [total] = await db.select({ c: count() }).from(graphicsProjectsTable).where(notDeleted);
 
   res.json({ projects, total: Number(total?.c ?? 0) });
 });
@@ -1081,6 +1088,8 @@ router.post("/admin/credits/:userId", requireAdmin, async (req, res): Promise<vo
 });
 
 router.get("/admin/analytics", requireAdmin, async (req, res): Promise<void> => {
+  const notDeleted = eq(auditsTable.isDeleted, 0);
+
   const auditsByDay = await db
     .select({
       day: sql<string>`DATE(${auditsTable.createdAt})`.as("day"),
@@ -1088,7 +1097,7 @@ router.get("/admin/analytics", requireAdmin, async (req, res): Promise<void> => 
       avgScore: avg(auditsTable.overallScore),
     })
     .from(auditsTable)
-    .where(sql`${auditsTable.createdAt} >= NOW() - INTERVAL '30 days'`)
+    .where(and(notDeleted, sql`${auditsTable.createdAt} >= NOW() - INTERVAL '30 days'`))
     .groupBy(sql`DATE(${auditsTable.createdAt})`)
     .orderBy(sql`DATE(${auditsTable.createdAt})`);
 
@@ -1105,7 +1114,7 @@ router.get("/admin/analytics", requireAdmin, async (req, res): Promise<void> => 
       count: count(),
     })
     .from(auditsTable)
-    .where(sql`${auditsTable.status} = 'complete'`)
+    .where(and(notDeleted, sql`${auditsTable.status} = 'complete'`))
     .groupBy(sql`
       CASE
         WHEN ${auditsTable.overallScore} >= 80 THEN 'Excellent (80-100)'
@@ -1122,6 +1131,7 @@ router.get("/admin/analytics", requireAdmin, async (req, res): Promise<void> => 
       avgScore: avg(auditsTable.overallScore),
     })
     .from(auditsTable)
+    .where(notDeleted)
     .groupBy(auditsTable.userId)
     .orderBy(desc(count()))
     .limit(10);
@@ -1129,7 +1139,7 @@ router.get("/admin/analytics", requireAdmin, async (req, res): Promise<void> => 
   const categoryBreakdown = await db
     .select({ category: auditsTable.category, c: count(), avg: avg(auditsTable.overallScore) })
     .from(auditsTable)
-    .where(sql`${auditsTable.category} IS NOT NULL`)
+    .where(and(notDeleted, sql`${auditsTable.category} IS NOT NULL`))
     .groupBy(auditsTable.category)
     .orderBy(desc(count()))
     .limit(10);
@@ -1422,7 +1432,10 @@ router.get("/admin/content", requireAdmin, async (req, res): Promise<void> => {
       createdAt: auditsTable.createdAt,
     })
     .from(auditsTable)
-    .where(sql`${auditsTable.generatedContent} IS NOT NULL OR ${auditsTable.generatedImages} IS NOT NULL`)
+    .where(and(
+      eq(auditsTable.isDeleted, 0),
+      sql`(${auditsTable.generatedContent} IS NOT NULL OR ${auditsTable.generatedImages} IS NOT NULL)`,
+    ))
     .orderBy(desc(auditsTable.createdAt))
     .limit(limit);
   res.json({ content });
@@ -1440,7 +1453,10 @@ router.get("/admin/images", requireAdmin, async (req, res): Promise<void> => {
       createdAt: auditsTable.createdAt,
     })
     .from(auditsTable)
-    .where(sql`${auditsTable.generatedImages} IS NOT NULL OR ${auditsTable.imageRecords} IS NOT NULL`)
+    .where(and(
+      eq(auditsTable.isDeleted, 0),
+      sql`(${auditsTable.generatedImages} IS NOT NULL OR ${auditsTable.imageRecords} IS NOT NULL)`,
+    ))
     .orderBy(desc(auditsTable.createdAt))
     .limit(limit);
   res.json({ images });
