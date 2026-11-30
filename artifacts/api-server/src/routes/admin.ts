@@ -1137,6 +1137,67 @@ router.get("/admin/analytics", requireAdmin, async (req, res): Promise<void> => 
 // BILLING — Payments
 // ═══════════════════════════════════════════════════════════════════════════════
 
+/** Resolve display name + email for admin billing tables (batch profiles, then identity lookup). */
+async function resolveAdminBillingUserLabels(
+  userIds: string[],
+): Promise<Map<string, { userName: string | null; userEmail: string | null }>> {
+  const unique = [...new Set(userIds.filter(Boolean))];
+  const out = new Map<string, { userName: string | null; userEmail: string | null }>();
+  if (unique.length === 0) return out;
+
+  const profiles = await db
+    .select({
+      userId: userProfilesTable.userId,
+      fullName: userProfilesTable.fullName,
+      loginEmail: userProfilesTable.loginEmail,
+    })
+    .from(userProfilesTable)
+    .where(inArray(userProfilesTable.userId, unique));
+  const profileById = new Map(profiles.map((p) => [p.userId, p]));
+
+  const creds = await db
+    .select({
+      userId: authCredentialsTable.userId,
+      email: authCredentialsTable.email,
+    })
+    .from(authCredentialsTable)
+    .where(inArray(authCredentialsTable.userId, unique));
+  const credById = new Map(creds.map((c) => [c.userId, c.email]));
+
+  await Promise.all(
+    unique.map(async (userId) => {
+      const profile = profileById.get(userId);
+      let userName = profile?.fullName?.trim() || null;
+      let userEmail = (profile?.loginEmail?.trim() || credById.get(userId) || null) as string | null;
+
+      if (!userName || !userEmail) {
+        const identity = await getClerkUserEmailAndName(userId, clerkFetch);
+        if (identity) {
+          userName = userName || identity.name?.trim() || null;
+          userEmail = userEmail || identity.email?.trim() || null;
+        }
+      }
+
+      if (!userName && userEmail) userName = userEmail;
+      out.set(userId, { userName, userEmail });
+    }),
+  );
+
+  return out;
+}
+
+function withAdminBillingUserLabel<T extends { userId: string }>(
+  row: T,
+  labels: Map<string, { userName: string | null; userEmail: string | null }>,
+): T & { userName: string | null; userEmail: string | null } {
+  const label = labels.get(row.userId);
+  return {
+    ...row,
+    userName: label?.userName ?? null,
+    userEmail: label?.userEmail ?? null,
+  };
+}
+
 router.get("/admin/payments", requireAdmin, async (req, res): Promise<void> => {
   const limit = Math.min(Number(req.query.limit ?? 50), 200);
   const offset = Number(req.query.offset ?? 0);
@@ -1151,7 +1212,12 @@ router.get("/admin/payments", requireAdmin, async (req, res): Promise<void> => {
     return true;
   });
   const [total] = await db.select({ c: count() }).from(paymentsTable);
-  res.json({ payments: await Promise.all(filtered.map((p) => enrichPaymentCouponAsync(p))), total: Number(total?.c ?? 0) });
+  const enriched = await Promise.all(filtered.map((p) => enrichPaymentCouponAsync(p)));
+  const labels = await resolveAdminBillingUserLabels(enriched.map((p) => p.userId));
+  res.json({
+    payments: enriched.map((p) => withAdminBillingUserLabel(p, labels)),
+    total: Number(total?.c ?? 0),
+  });
 });
 
 router.get("/admin/subscriptions", requireAdmin, async (_req, res): Promise<void> => {
@@ -1201,7 +1267,11 @@ router.get("/admin/invoices", requireAdmin, async (req, res): Promise<void> => {
   const offset = Number(req.query.offset ?? 0);
   const invoices = await db.select().from(invoicesTable).orderBy(desc(invoicesTable.createdAt)).limit(limit).offset(offset);
   const [total] = await db.select({ c: count() }).from(invoicesTable);
-  res.json({ invoices, total: Number(total?.c ?? 0) });
+  const labels = await resolveAdminBillingUserLabels(invoices.map((inv) => inv.userId));
+  res.json({
+    invoices: invoices.map((inv) => withAdminBillingUserLabel(inv, labels)),
+    total: Number(total?.c ?? 0),
+  });
 });
 
 router.post("/admin/invoices", requireAdmin, async (req, res): Promise<void> => {
@@ -1252,7 +1322,8 @@ router.get("/admin/receipts/:paymentId", requireAdmin, async (req, res): Promise
 
 router.get("/admin/refunds", requireAdmin, async (req, res): Promise<void> => {
   const refunds = await db.select().from(refundsTable).orderBy(desc(refundsTable.createdAt)).limit(100);
-  res.json({ refunds });
+  const labels = await resolveAdminBillingUserLabels(refunds.map((r) => r.userId));
+  res.json({ refunds: refunds.map((r) => withAdminBillingUserLabel(r, labels)) });
 });
 
 router.post("/admin/refunds", requireAdmin, async (req, res): Promise<void> => {

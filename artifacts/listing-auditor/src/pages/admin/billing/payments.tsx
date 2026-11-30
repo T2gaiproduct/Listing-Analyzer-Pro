@@ -8,8 +8,25 @@ import { Badge } from "@/components/ui/badge";
 import { DollarSign, Search, RefreshCw } from "lucide-react";
 
 interface Payment {
-  id: number; userId: string; amount: number; currency: string; status: string;
-  gateway: string; createdAt: string; couponCode?: string | null; discountAmount?: number | null;
+  id: number;
+  userId: string;
+  userName?: string | null;
+  userEmail?: string | null;
+  amount: number;
+  currency: string;
+  status: string;
+  gateway: string;
+  createdAt: string;
+  couponCode?: string | null;
+  discountAmount?: number | null;
+}
+
+function paymentUserLabel(p: Payment): string {
+  const name = p.userName?.trim();
+  if (name) return name;
+  const email = p.userEmail?.trim();
+  if (email) return email;
+  return p.userId;
 }
 
 function fetchPayments(status: string, gateway: string): Promise<{ payments: Payment[]; total: number }> {
@@ -71,7 +88,18 @@ export default function AdminBillingPayments() {
                   payments.map((p) => (
                     <TableRow key={p.id}>
                       <TableCell>#{p.id}</TableCell>
-                      <TableCell className="max-w-[180px] truncate">{p.userId}</TableCell>
+                      <TableCell className="max-w-[220px]">
+                        <div className="min-w-0">
+                          <p className="font-medium text-slate-900 truncate" title={paymentUserLabel(p)}>
+                            {paymentUserLabel(p)}
+                          </p>
+                          {(p.userName || p.userEmail) && (
+                            <p className="text-xs text-muted-foreground font-mono truncate" title={p.userId}>
+                              {p.userId}
+                            </p>
+                          )}
+                        </div>
+                      </TableCell>
                       <TableCell className="font-medium"><DollarSign className="inline h-3.5 w-3.5" />{p.amount.toFixed(2)} {p.currency}</TableCell>
                       <TableCell className="capitalize">{p.gateway}</TableCell>
                       <TableCell><Badge variant={p.status === "completed" ? "default" : p.status === "failed" ? "destructive" : "secondary"}>{p.status}</Badge></TableCell>
