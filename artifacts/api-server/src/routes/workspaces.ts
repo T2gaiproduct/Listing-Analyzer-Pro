@@ -46,6 +46,7 @@ import { displayWorkspaceRoleLabel } from "../lib/role-display.js";
 import {
   getWorkspaceCredits,
   setWorkspaceCreditPool,
+  addToWorkspaceCreditPool,
   patchWorkspaceMemberCredits,
   sumAllocatedMemberCreditsForWorkspace,
   getWorkspaceMemberCredits,
@@ -438,20 +439,31 @@ router.patch("/workspaces/:id/credits", requireAuth, requireWorkspaceAccess, asy
     return;
   }
 
-  const { aiCredits, imageCredits, auditCredits } = req.body as {
+  const { aiCredits, imageCredits, auditCredits, mode } = req.body as {
     aiCredits?: number;
     imageCredits?: number;
     auditCredits?: number;
+    /** "add" adds to the current unassigned pool; "set" (default) replaces absolute unassigned totals. */
+    mode?: "add" | "set";
   };
+  const poolMode = mode === "add" ? "add" : "set";
 
   try {
-    const result = await setWorkspaceCreditPool(
-      ctx.accountOwnerId,
-      ctx.workspaceId,
-      aiCredits ?? 0,
-      imageCredits ?? 0,
-      auditCredits ?? 0,
-    );
+    const result = poolMode === "add"
+      ? await addToWorkspaceCreditPool(
+          ctx.accountOwnerId,
+          ctx.workspaceId,
+          aiCredits ?? 0,
+          imageCredits ?? 0,
+          auditCredits ?? 0,
+        )
+      : await setWorkspaceCreditPool(
+          ctx.accountOwnerId,
+          ctx.workspaceId,
+          aiCredits ?? 0,
+          imageCredits ?? 0,
+          auditCredits ?? 0,
+        );
     const inPools = await sumWorkspaceCreditsHeldForOwner(ctx.accountOwnerId);
     res.json({
       workspaceCredits: result.workspaceCredits,

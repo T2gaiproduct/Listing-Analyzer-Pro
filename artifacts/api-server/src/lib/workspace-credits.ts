@@ -442,6 +442,47 @@ export async function zeroAllWorkspaceCreditsForOwner(accountOwnerId: string): P
 }
 
 /** Set workspace pool balances; moves credits between account owner balance and workspace pool. */
+/**
+ * Add credits to the workspace unassigned pool (delta). Positive amounts only.
+ * Funded total grows by the sum of the deltas (does not replace leftover unassigned).
+ */
+export async function addToWorkspaceCreditPool(
+  accountOwnerId: string,
+  workspaceId: number,
+  addAi: number,
+  addImg: number,
+  addAudit: number,
+): Promise<{ workspaceCredits: CreditTotals; accountCredits: CreditTotals }> {
+  const deltaAi = Math.max(0, Math.floor(addAi));
+  const deltaImg = Math.max(0, Math.floor(addImg));
+  const deltaAudit = Math.max(0, Math.floor(addAudit));
+  if (deltaAi === 0 && deltaImg === 0 && deltaAudit === 0) {
+    const current = await getWorkspaceCredits(workspaceId);
+    const [ownerRow] = await db.select().from(creditsTable).where(eq(creditsTable.userId, accountOwnerId));
+    return {
+      workspaceCredits: current,
+      accountCredits: ownerRow
+        ? {
+            aiCredits: ownerRow.aiCredits,
+            imageCredits: ownerRow.imageCredits,
+            auditCredits: ownerRow.auditCredits,
+          }
+        : { ...ZERO },
+    };
+  }
+
+  await ensureWorkspaceCreditsRow(workspaceId);
+  await reconcileGrossWorkspacePool(workspaceId);
+  const current = await getWorkspaceCredits(workspaceId);
+  return setWorkspaceCreditPool(
+    accountOwnerId,
+    workspaceId,
+    current.aiCredits + deltaAi,
+    current.imageCredits + deltaImg,
+    current.auditCredits + deltaAudit,
+  );
+}
+
 export async function setWorkspaceCreditPool(
   accountOwnerId: string,
   workspaceId: number,
