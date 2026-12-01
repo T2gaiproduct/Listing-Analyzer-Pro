@@ -33,7 +33,11 @@ import {
 import { AGENT_TOOL_CATALOG, DEFAULT_AGENT_ICON_OPTIONS, SUPPORTED_AGENT_MODELS } from "../lib/agent-registry.js";
 import { normalizeBrandingSettingValue } from "../lib/branding-storage";
 import { ANNOUNCEMENT_PROMO_CATEGORY, ANNOUNCEMENT_PROMO_KEYS } from "../lib/announcement-promo.js";
-import { ensurePromoCoupon } from "../lib/promo-coupon-sync.js";
+import {
+  clearSuppressedPromoCouponCode,
+  ensurePromoCoupon,
+  suppressPromoCouponCode,
+} from "../lib/promo-coupon-sync.js";
 import { saveHeroImageFromDataUrl } from "../lib/hero-image-storage";
 import { savePortfolioImageFromDataUrl } from "../lib/portfolio-image-storage";
 import { saveWorkflowImageFromDataUrl } from "../lib/workflow-image-storage";
@@ -89,6 +93,7 @@ import { fetchOpenAiBillingStatus, getCachedOpenAiBillingStatus } from "../lib/o
 import { appendSupportTicketReply, parseSupportTicketData } from "../lib/support-ticket-data.js";
 import {
   countNativeCustomers,
+  countNativeCustomersSince,
   findUserIdByEmail,
   getNativeCustomerIdentity,
   listNativeCustomers,
@@ -241,77 +246,118 @@ async function clerkUserCount(params?: Record<string, number | string>): Promise
   return typeof result?.total_count === "number" ? result.total_count : 0;
 }
 
-async function countProfilesSince(since: Date): Promise<number> {
-  const [row] = await db
-    .select({ c: count() })
-    .from(userProfilesTable)
-    .where(gte(userProfilesTable.createdAt, since));
-  return Number(row?.c ?? 0);
-}
-
 router.get("/admin/stats", requireAdmin, async (req, res): Promise<void> => {
   const nowMs = Date.now();
   const sevenDaysAgoMs = nowMs - 7 * 24 * 60 * 60 * 1000;
   const thirtyDaysAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
   const todayStartMs = new Date(new Date().toDateString()).getTime();
-
-  const [auditStats, statusCounts, highScore, lowScore] = await Promise.all([
-    db.select({ totalAudits: count(), averageScore: avg(auditsTable.overallScore) }).from(auditsTable),
-    db.select({ status: auditsTable.status, c: count() }).from(auditsTable).groupBy(auditsTable.status),
-    db.select({ c: count() }).from(auditsTable).where(sql`${auditsTable.overallScore} >= 70`),
-    db.select({ c: count() }).from(auditsTable).where(sql`${auditsTable.overallScore} < 50`),
-  ]);
-
   const todayStart = new Date(todayStartMs);
   const sevenDaysAgo = new Date(sevenDaysAgoMs);
   const thirtyDaysAgo = new Date(thirtyDaysAgoMs);
+  const activeAudits = eq(auditsTable.isDeleted, 0);
 
-  const [
-    recentSignupsRaw,
-    recentLoginsRaw,
-    clerkTotalUsers,
-    clerkNewToday,
-    clerkNewWeek,
-    clerkNewMonth,
-    dbTotalUsers,
-    dbNewToday,
-    dbNewWeek,
-    dbNewMonth,
-  ] = await Promise.all([
-    clerkFetch(`/users?limit=10&order_by=-created_at`),
-    clerkFetch(`/users?limit=10&order_by=-last_sign_in_at`),
-    clerkUserCount(),
-    clerkUserCount({ created_at_after: todayStartMs }),
-    clerkUserCount({ created_at_after: sevenDaysAgoMs }),
-    clerkUserCount({ created_at_after: thirtyDaysAgoMs }),
-    db.select({ c: count() }).from(userProfilesTable),
-    countProfilesSince(todayStart),
-    countProfilesSince(sevenDaysAgo),
-    countProfilesSince(thirtyDaysAgo),
+  const [auditStats, statusCounts, highScore, lowScore] = await Promise.all([
+    db.select({ totalAudits: count(), averageScore: avg(auditsTable.overallScore) }).from(auditsTable).where(activeAudits),
+    db.select({ status: auditsTable.status, c: count() }).from(auditsTable).where(activeAudits).groupBy(auditsTable.status),
+    db.select({ c: count() }).from(auditsTable).where(and(activeAudits, sql`${auditsTable.overallScore} >= 70`)),
+    db.select({ c: count() }).from(auditsTable).where(and(activeAudits, sql`${auditsTable.overallScore} < 50`)),
   ]);
 
-  const totalUsers = Math.max(clerkTotalUsers, Number(dbTotalUsers[0]?.c ?? 0));
-  const newUsersToday = Math.max(clerkNewToday, dbNewToday);
-  const newUsersThisWeek = Math.max(clerkNewWeek, dbNewWeek);
-  const newUsersThisMonth = Math.max(clerkNewMonth, dbNewMonth);
+  const useNative = usesNativeCustomerDirectory();
 
-  function mapClerkUser(u: ClerkUserRecord) {
-    return {
+  let totalUsers = 0;
+  let newUsersToday = 0;
+  let newUsersThisWeek = 0;
+  let newUsersThisMonth = 0;
+  let recentSignups: Array<{
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    imageUrl: string | null;
+    createdAt: number;
+    lastSignInAt: number | null;
+    banned: boolean;
+  }> = [];
+  let recentLogins: typeof recentSignups = [];
+
+  if (useNative) {
+    const [nativeTotal, nativeToday, nativeWeek, nativeMonth, nativeRecent] = await Promise.all([
+      countNativeCustomers(""),
+      countNativeCustomersSince(todayStart),
+      countNativeCustomersSince(sevenDaysAgo),
+      countNativeCustomersSince(thirtyDaysAgo),
+      listNativeCustomers({ limit: 10, offset: 0, query: "" }),
+    ]);
+    totalUsers = nativeTotal;
+    newUsersToday = nativeToday;
+    newUsersThisWeek = nativeWeek;
+    newUsersThisMonth = nativeMonth;
+    recentSignups = nativeRecent.map((u) => ({
       id: u.id,
-      firstName: u.first_name ?? "",
-      lastName: u.last_name ?? "",
-      email: (u.email_addresses as Array<{email_address: string}> | undefined)?.[0]?.email_address ?? "",
-      imageUrl: u.image_url ?? null,
-      createdAt: u.created_at,
-      lastSignInAt: u.last_sign_in_at ?? null,
-      banned: u.banned ?? false,
-    };
-  }
+      firstName: u.firstName,
+      lastName: u.lastName,
+      email: u.email,
+      imageUrl: u.imageUrl,
+      createdAt: u.createdAt,
+      lastSignInAt: u.lastSignInAt,
+      banned: u.banned,
+    }));
+    recentLogins = [...nativeRecent]
+      .filter((u) => u.lastSignInAt != null)
+      .sort((a, b) => (b.lastSignInAt ?? 0) - (a.lastSignInAt ?? 0))
+      .slice(0, 10)
+      .map((u) => ({
+        id: u.id,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        email: u.email,
+        imageUrl: u.imageUrl,
+        createdAt: u.createdAt,
+        lastSignInAt: u.lastSignInAt,
+        banned: u.banned,
+      }));
+  } else {
+    const [
+      recentSignupsRaw,
+      recentLoginsRaw,
+      clerkTotalUsers,
+      clerkNewToday,
+      clerkNewWeek,
+      clerkNewMonth,
+    ] = await Promise.all([
+      clerkFetch(`/users?limit=10&order_by=-created_at`),
+      clerkFetch(`/users?limit=10&order_by=-last_sign_in_at`),
+      clerkUserCount(),
+      clerkUserCount({ created_at_after: todayStartMs }),
+      clerkUserCount({ created_at_after: sevenDaysAgoMs }),
+      clerkUserCount({ created_at_after: thirtyDaysAgoMs }),
+    ]);
 
-  const recentSignups = parseClerkUserList(recentSignupsRaw).map(mapClerkUser);
-  const recentLogins = parseClerkUserList(recentLoginsRaw)
-    .filter((u) => u.last_sign_in_at)
-    .map(mapClerkUser);
+    // Clerk is the source of truth in Clerk mode — do not Math.max with stale profile rows.
+    totalUsers = clerkTotalUsers;
+    newUsersToday = clerkNewToday;
+    newUsersThisWeek = clerkNewWeek;
+    newUsersThisMonth = clerkNewMonth;
+
+    function mapClerkUser(u: ClerkUserRecord) {
+      return {
+        id: u.id as string,
+        firstName: (u.first_name as string) ?? "",
+        lastName: (u.last_name as string) ?? "",
+        email: (u.email_addresses as Array<{ email_address: string }> | undefined)?.[0]?.email_address ?? "",
+        imageUrl: (u.image_url as string | null) ?? null,
+        createdAt: u.created_at as number,
+        lastSignInAt: (u.last_sign_in_at as number | null) ?? null,
+        banned: Boolean(u.banned),
+      };
+    }
+
+    recentSignups = parseClerkUserList(recentSignupsRaw).map(mapClerkUser);
+    recentLogins = parseClerkUserList(recentLoginsRaw)
+      .filter((u) => u.last_sign_in_at)
+      .map(mapClerkUser);
+  }
 
   const recentAudits = await db
     .select({
@@ -323,6 +369,7 @@ router.get("/admin/stats", requireAdmin, async (req, res): Promise<void> => {
       createdAt: auditsTable.createdAt,
     })
     .from(auditsTable)
+    .where(activeAudits)
     .orderBy(desc(auditsTable.createdAt))
     .limit(10);
 
@@ -1137,6 +1184,67 @@ router.get("/admin/analytics", requireAdmin, async (req, res): Promise<void> => 
 // BILLING — Payments
 // ═══════════════════════════════════════════════════════════════════════════════
 
+/** Resolve display name + email for admin billing tables (batch profiles, then identity lookup). */
+async function resolveAdminBillingUserLabels(
+  userIds: string[],
+): Promise<Map<string, { userName: string | null; userEmail: string | null }>> {
+  const unique = [...new Set(userIds.filter(Boolean))];
+  const out = new Map<string, { userName: string | null; userEmail: string | null }>();
+  if (unique.length === 0) return out;
+
+  const profiles = await db
+    .select({
+      userId: userProfilesTable.userId,
+      fullName: userProfilesTable.fullName,
+      loginEmail: userProfilesTable.loginEmail,
+    })
+    .from(userProfilesTable)
+    .where(inArray(userProfilesTable.userId, unique));
+  const profileById = new Map(profiles.map((p) => [p.userId, p]));
+
+  const creds = await db
+    .select({
+      userId: authCredentialsTable.userId,
+      email: authCredentialsTable.email,
+    })
+    .from(authCredentialsTable)
+    .where(inArray(authCredentialsTable.userId, unique));
+  const credById = new Map(creds.map((c) => [c.userId, c.email]));
+
+  await Promise.all(
+    unique.map(async (userId) => {
+      const profile = profileById.get(userId);
+      let userName = profile?.fullName?.trim() || null;
+      let userEmail = (profile?.loginEmail?.trim() || credById.get(userId) || null) as string | null;
+
+      if (!userName || !userEmail) {
+        const identity = await getClerkUserEmailAndName(userId, clerkFetch);
+        if (identity) {
+          userName = userName || identity.name?.trim() || null;
+          userEmail = userEmail || identity.email?.trim() || null;
+        }
+      }
+
+      if (!userName && userEmail) userName = userEmail;
+      out.set(userId, { userName, userEmail });
+    }),
+  );
+
+  return out;
+}
+
+function withAdminBillingUserLabel<T extends { userId: string }>(
+  row: T,
+  labels: Map<string, { userName: string | null; userEmail: string | null }>,
+): T & { userName: string | null; userEmail: string | null } {
+  const label = labels.get(row.userId);
+  return {
+    ...row,
+    userName: label?.userName ?? null,
+    userEmail: label?.userEmail ?? null,
+  };
+}
+
 router.get("/admin/payments", requireAdmin, async (req, res): Promise<void> => {
   const limit = Math.min(Number(req.query.limit ?? 50), 200);
   const offset = Number(req.query.offset ?? 0);
@@ -1151,7 +1259,12 @@ router.get("/admin/payments", requireAdmin, async (req, res): Promise<void> => {
     return true;
   });
   const [total] = await db.select({ c: count() }).from(paymentsTable);
-  res.json({ payments: await Promise.all(filtered.map((p) => enrichPaymentCouponAsync(p))), total: Number(total?.c ?? 0) });
+  const enriched = await Promise.all(filtered.map((p) => enrichPaymentCouponAsync(p)));
+  const labels = await resolveAdminBillingUserLabels(enriched.map((p) => p.userId));
+  res.json({
+    payments: enriched.map((p) => withAdminBillingUserLabel(p, labels)),
+    total: Number(total?.c ?? 0),
+  });
 });
 
 router.get("/admin/subscriptions", requireAdmin, async (_req, res): Promise<void> => {
@@ -1201,7 +1314,11 @@ router.get("/admin/invoices", requireAdmin, async (req, res): Promise<void> => {
   const offset = Number(req.query.offset ?? 0);
   const invoices = await db.select().from(invoicesTable).orderBy(desc(invoicesTable.createdAt)).limit(limit).offset(offset);
   const [total] = await db.select({ c: count() }).from(invoicesTable);
-  res.json({ invoices, total: Number(total?.c ?? 0) });
+  const labels = await resolveAdminBillingUserLabels(invoices.map((inv) => inv.userId));
+  res.json({
+    invoices: invoices.map((inv) => withAdminBillingUserLabel(inv, labels)),
+    total: Number(total?.c ?? 0),
+  });
 });
 
 router.post("/admin/invoices", requireAdmin, async (req, res): Promise<void> => {
@@ -1252,7 +1369,8 @@ router.get("/admin/receipts/:paymentId", requireAdmin, async (req, res): Promise
 
 router.get("/admin/refunds", requireAdmin, async (req, res): Promise<void> => {
   const refunds = await db.select().from(refundsTable).orderBy(desc(refundsTable.createdAt)).limit(100);
-  res.json({ refunds });
+  const labels = await resolveAdminBillingUserLabels(refunds.map((r) => r.userId));
+  res.json({ refunds: refunds.map((r) => withAdminBillingUserLabel(r, labels)) });
 });
 
 router.post("/admin/refunds", requireAdmin, async (req, res): Promise<void> => {
@@ -1300,6 +1418,8 @@ router.post("/admin/coupons", requireAdmin, async (req, res): Promise<void> => {
     expiryDate: expiryDate ? new Date(expiryDate) : null,
     appliesTo,
   }).returning();
+  // Manual recreate clears boot/promo auto-seed suppression for this code.
+  await clearSuppressedPromoCouponCode(normalizedCode);
   res.status(201).json(c);
 });
 
@@ -1314,7 +1434,18 @@ router.patch("/admin/coupons/:id", requireAdmin, async (req, res): Promise<void>
 router.delete("/admin/coupons/:id", requireAdmin, async (req, res): Promise<void> => {
   const id = parseInt(String(req.params.id ?? ""));
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const [existing] = await db
+    .select({ id: couponsTable.id, code: couponsTable.code })
+    .from(couponsTable)
+    .where(eq(couponsTable.id, id))
+    .limit(1);
+  if (!existing) {
+    res.status(404).json({ error: "Coupon not found" });
+    return;
+  }
   await db.delete(couponsTable).where(eq(couponsTable.id, id));
+  // Prevent ensureDefaultPromoCoupons / announcement sync from recreating this code.
+  await suppressPromoCouponCode(existing.code);
   res.sendStatus(204);
 });
 

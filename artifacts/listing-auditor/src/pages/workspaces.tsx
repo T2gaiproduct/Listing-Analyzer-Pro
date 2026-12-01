@@ -357,13 +357,20 @@ export default function WorkspacesPage() {
   const fundPool = useMutation({
     mutationFn: async () => {
       if (!fundingWorkspace) throw new Error("No workspace selected");
+      const aiCredits = Math.max(0, parseInt(poolForm.aiCredits) || 0);
+      const imageCredits = Math.max(0, parseInt(poolForm.imageCredits) || 0);
+      const auditCredits = Math.max(0, parseInt(poolForm.auditCredits) || 0);
+      if (aiCredits + imageCredits + auditCredits <= 0) {
+        throw new Error("Enter at least one credit to add to this workspace");
+      }
       return fetchJson(`${basePath}/api/workspaces/${fundingWorkspace.id}/credits`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          aiCredits: Math.max(0, parseInt(poolForm.aiCredits) || 0),
-          imageCredits: Math.max(0, parseInt(poolForm.imageCredits) || 0),
-          auditCredits: Math.max(0, parseInt(poolForm.auditCredits) || 0),
+          mode: "add",
+          aiCredits,
+          imageCredits,
+          auditCredits,
         }),
       });
     },
@@ -371,7 +378,7 @@ export default function WorkspacesPage() {
       void refetchCreditQueries(qc);
       qc.invalidateQueries({ queryKey: ["workspaces-overview"] });
       setFundingWorkspace(null);
-      toast({ title: "Workspace credit pool updated" });
+      toast({ title: "Credits added to workspace pool" });
     },
     onError: (err: Error) => {
       const code = err instanceof ApiFetchError ? err.code : (err as Error & { code?: string }).code;
@@ -380,22 +387,18 @@ export default function WorkspacesPage() {
           ? "Not enough unallocated credits"
           : code === "BELOW_MEMBER_ALLOCATIONS"
             ? "Pool below member allocations"
-            : "Failed to update pool";
+            : "Failed to fund pool";
       toast({ title, description: err.message, variant: "destructive" });
     },
   });
 
   const openFundPool = (ws: WorkspaceOverviewRow) => {
     setFundingWorkspace(ws);
-    const unassigned = ws.poolAvailableForMembers ?? ws.unassignedPoolCredits ?? ws.poolCredits ?? {
-      aiCredits: 0,
-      imageCredits: 0,
-      auditCredits: 0,
-    };
+    // ADD mode: start at zero so entered amounts are additional funding, not absolute targets.
     setPoolForm({
-      aiCredits: String(unassigned.aiCredits ?? 0),
-      imageCredits: String(unassigned.imageCredits ?? 0),
-      auditCredits: String(unassigned.auditCredits ?? 0),
+      aiCredits: "0",
+      imageCredits: "0",
+      auditCredits: "0",
     });
   };
 
@@ -784,7 +787,8 @@ export default function WorkspacesPage() {
             <DialogTitle>Fund workspace pool — {fundingWorkspace?.name}</DialogTitle>
           </DialogHeader>
           <p className="text-xs text-slate-500">
-            Set the <span className="font-medium text-slate-700">unassigned</span> workspace pool (not yet given to members). Any bucket can be zero — fund images only, for example. Credits move from your account unallocated balance per type.
+            <span className="font-medium text-slate-700">Add</span> credits to this workspace pool (on top of what is already funded).
+            Any bucket can be zero — fund images only, for example. Credits move from your account unallocated balance per type.
           </p>
           {overview?.availableToFundWorkspaces && (
             <p className="text-xs text-slate-500">
@@ -795,7 +799,7 @@ export default function WorkspacesPage() {
             <div className="text-xs text-slate-600 space-y-1 rounded-lg border border-slate-100 bg-slate-50/80 p-3">
               {fundingWorkspace.poolCreditsTotal != null && (
                 <p>
-                  Funded in workspace (members + unassigned):{" "}
+                  Currently funded (members + unassigned):{" "}
                   <span className="font-medium text-slate-800">{fundingWorkspace.poolCreditsTotal.toLocaleString()}</span> total
                 </p>
               )}
@@ -805,7 +809,13 @@ export default function WorkspacesPage() {
                 </p>
               )}
               <p>
-                Unassigned pool you are setting:{" "}
+                Unassigned in pool now:{" "}
+                <span className="font-medium text-slate-800">
+                  {poolUnassignedTotal(fundingWorkspace).toLocaleString()}
+                </span>
+              </p>
+              <p>
+                Adding this time:{" "}
                 <span className="font-medium text-orange-600">{fundingPoolTotal.toLocaleString()}</span> total
                 {" "}
                 ({formatCreditBuckets({
@@ -814,26 +824,36 @@ export default function WorkspacesPage() {
                   imageCredits: Math.max(0, parseInt(poolForm.imageCredits, 10) || 0),
                 })})
               </p>
+              <p>
+                After add → funded about{" "}
+                <span className="font-medium text-slate-800">
+                  {(workspacePoolTotal(fundingWorkspace) + fundingPoolTotal).toLocaleString()}
+                </span>
+                , unassigned about{" "}
+                <span className="font-medium text-slate-800">
+                  {(poolUnassignedTotal(fundingWorkspace) + fundingPoolTotal).toLocaleString()}
+                </span>
+              </p>
             </div>
           )}
           <div className="grid grid-cols-3 gap-3 py-2">
             <div>
-              <Label className="text-xs">Audit</Label>
+              <Label className="text-xs">Add audit</Label>
               <Input type="number" min={0} value={poolForm.auditCredits} onChange={(e) => setPoolForm((f) => ({ ...f, auditCredits: e.target.value }))} />
             </div>
             <div>
-              <Label className="text-xs">Text (AI)</Label>
+              <Label className="text-xs">Add text (AI)</Label>
               <Input type="number" min={0} value={poolForm.aiCredits} onChange={(e) => setPoolForm((f) => ({ ...f, aiCredits: e.target.value }))} />
             </div>
             <div>
-              <Label className="text-xs">Images</Label>
+              <Label className="text-xs">Add images</Label>
               <Input type="number" min={0} value={poolForm.imageCredits} onChange={(e) => setPoolForm((f) => ({ ...f, imageCredits: e.target.value }))} />
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setFundingWorkspace(null)}>Cancel</Button>
-            <Button onClick={() => fundPool.mutate()} disabled={fundPool.isPending}>
-              {fundPool.isPending ? "Saving…" : "Update pool"}
+            <Button onClick={() => fundPool.mutate()} disabled={fundPool.isPending || fundingPoolTotal <= 0}>
+              {fundPool.isPending ? "Adding…" : "Add to pool"}
             </Button>
           </DialogFooter>
         </DialogContent>

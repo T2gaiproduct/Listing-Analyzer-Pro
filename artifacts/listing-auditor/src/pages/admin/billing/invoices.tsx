@@ -6,9 +6,21 @@ import { Badge } from "@/components/ui/badge";
 import { RefreshCw, Download } from "lucide-react";
 
 interface Invoice {
-  id: number; userId: string; amount: number; currency: string; status: string;
+  id: number;
+  userId: string;
+  userName?: string | null;
+  userEmail?: string | null;
+  amount: number;
+  currency: string;
+  status: string;
   items: Array<{ description: string; amount: number; quantity: number }>;
-  dueDate: string | null; paidAt: string | null; createdAt: string;
+  dueDate: string | null;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+function invoiceUserLabel(inv: Invoice): string {
+  return inv.userName?.trim() || inv.userEmail?.trim() || inv.userId;
 }
 
 function fetchInvoices(): Promise<{ invoices: Invoice[]; total: number }> {
@@ -52,7 +64,18 @@ export default function AdminBillingInvoices() {
                   invoices.map((inv) => (
                     <TableRow key={inv.id}>
                       <TableCell className="font-medium">#{inv.id}</TableCell>
-                      <TableCell className="max-w-[180px] truncate">{inv.userId}</TableCell>
+                      <TableCell className="max-w-[220px]">
+                        <div className="min-w-0">
+                          <p className="font-medium text-slate-900 truncate" title={invoiceUserLabel(inv)}>
+                            {invoiceUserLabel(inv)}
+                          </p>
+                          {(inv.userName || inv.userEmail) && (
+                            <p className="text-xs text-muted-foreground font-mono truncate" title={inv.userId}>
+                              {inv.userId}
+                            </p>
+                          )}
+                        </div>
+                      </TableCell>
                       <TableCell>${inv.amount.toFixed(2)} {inv.currency}</TableCell>
                       <TableCell><Badge variant={inv.status === "paid" ? "default" : inv.status === "unpaid" ? "secondary" : "destructive"}>{inv.status}</Badge></TableCell>
                       <TableCell className="text-muted-foreground">{inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : "-"}</TableCell>
