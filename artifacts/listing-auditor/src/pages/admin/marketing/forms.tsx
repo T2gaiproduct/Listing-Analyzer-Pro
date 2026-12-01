@@ -4,20 +4,108 @@ import { Inbox, Mail, CheckCircle, Trash2, Download, Eye } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { readApiJson, ApiFetchError } from "@/lib/api-fetch";
 import { format } from "date-fns";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+interface FormReply {
+  message: string;
+  sentAt: string;
+  from?: "admin" | "customer";
+}
 
 interface FormSubmission {
   id: number;
   formType: string;
   email: string | null;
   name: string | null;
-  data: Record<string, unknown> | null;
+  data: (Record<string, unknown> & {
+    subject?: string;
+    message?: string;
+    replies?: FormReply[];
+  }) | null;
   isRead: boolean;
   createdAt: string;
+}
+
+function isFormSubmission(value: unknown): value is FormSubmission {
+  return (
+    value !== null
+    && typeof value === "object"
+    && typeof (value as FormSubmission).id === "number"
+    && typeof (value as FormSubmission).formType === "string"
+  );
+}
+
+function parseFormReplyResponse(data: unknown, sentMessage: string): FormSubmission {
+  if (!data || typeof data !== "object") {
+    throw new Error("Failed to send reply");
+  }
+
+  const record = data as { ticket?: FormSubmission; error?: string };
+  if (isFormSubmission(record.ticket)) {
+    return record.ticket;
+  }
+
+  if (isFormSubmission(data)) {
+    const replies = data.data?.replies ?? [];
+    if (replies.some((r) => r.message === sentMessage)) {
+      return data;
+    }
+    throw new Error(
+      "The API marked the submission read but did not send your reply. Restart the API server so it runs the latest code.",
+    );
+  }
+
+  throw new Error(record.error ?? "Failed to send reply");
+}
+
+async function sendFormReply(id: number, message: string): Promise<FormSubmission> {
+  const attempts: Array<{ url: string; method: "POST" | "PATCH"; body: Record<string, string> }> = [
+    { url: `${basePath}/api/admin/forms/${id}/reply`, method: "POST", body: { message } },
+    { url: `${basePath}/api/admin/forms/${id}/read`, method: "PATCH", body: { replyMessage: message } },
+  ];
+
+  let lastError = "Failed to send reply";
+  for (const attempt of attempts) {
+    const r = await fetch(attempt.url, {
+      method: attempt.method,
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(attempt.body),
+    });
+
+    try {
+      const data = await readApiJson<unknown>(r);
+      return parseFormReplyResponse(data, message);
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : lastError;
+      if (err instanceof ApiFetchError && err.status === 404) {
+        continue;
+      }
+      throw err instanceof Error ? err : new Error(lastError);
+    }
+  }
+
+  throw new Error(lastError);
+}
+
+function replySubjectFor(submission: FormSubmission): string {
+  const subject = typeof submission.data?.subject === "string" ? submission.data.subject.trim() : "";
+  if (subject) return subject;
+  const labels: Record<string, string> = {
+    support: "Support ticket",
+    contact: "Contact form inquiry",
+    newsletter: "Newsletter signup",
+    enterprise: "Enterprise inquiry",
+    demo: "Demo request",
+  };
+  return labels[submission.formType] ?? "Your inquiry";
 }
 
 export default function AdminMarketingForms() {
@@ -28,6 +116,8 @@ export default function AdminMarketingForms() {
     : "all";
   const [typeFilter, setTypeFilter] = useState(initialType);
   const [selected, setSelected] = useState<FormSubmission | null>(null);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replyMessage, setReplyMessage] = useState("");
 
   const { data: submissions = [], isLoading } = useQuery<FormSubmission[]>({
     queryKey: ["admin-forms", typeFilter],
@@ -47,6 +137,20 @@ export default function AdminMarketingForms() {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => fetch(`${basePath}/api/admin/forms/${id}`, { method: "DELETE", credentials: "include" }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin-forms"] }); setSelected(null); toast({ title: "Submission deleted" }); },
+  });
+
+  const replyMutation = useMutation({
+    mutationFn: ({ id, message }: { id: number; message: string }) => sendFormReply(id, message),
+    onSuccess: (submission) => {
+      qc.invalidateQueries({ queryKey: ["admin-forms"] });
+      setSelected(submission);
+      setReplyOpen(false);
+      setReplyMessage("");
+      toast({ title: "Reply sent", description: `Email delivered to ${submission.email}` });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Reply failed", description: err.message, variant: "destructive" });
+    },
   });
 
   function exportCsv() {
@@ -75,6 +179,10 @@ export default function AdminMarketingForms() {
   }
 
   const unread = submissions.filter((s) => !s.isRead).length;
+  const detailEntries = selected?.data
+    ? Object.entries(selected.data).filter(([k]) => k !== "replies")
+    : [];
+  const replies = selected?.data?.replies ?? [];
 
   return (
     <div className="space-y-6">
@@ -165,16 +273,40 @@ export default function AdminMarketingForms() {
               <CardContent className="p-5">
                 <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Submission Data</p>
                 <div className="space-y-2">
-                  {selected.data && Object.entries(selected.data).map(([k, v]) => (
+                  {detailEntries.map(([k, v]) => (
                     <div key={k} className="grid grid-cols-3 gap-2 border-b border-slate-50 pb-2 last:border-0">
                       <p className="text-xs font-medium text-slate-500 capitalize col-span-1">{k.replace(/_/g, " ")}</p>
                       <p className="text-sm text-slate-800 col-span-2 break-words">{String(v ?? "—")}</p>
                     </div>
                   ))}
-                  {(!selected.data || Object.keys(selected.data).length === 0) && <p className="text-sm text-slate-400">No additional data</p>}
+                  {detailEntries.length === 0 && <p className="text-sm text-slate-400">No additional data</p>}
                 </div>
+
+                {replies.length > 0 && (
+                  <div className="mt-5">
+                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Reply history</p>
+                    <div className="space-y-2">
+                      {replies.map((reply, idx) => (
+                        <div key={`${reply.sentAt}-${idx}`} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                          <p className="text-xs text-slate-400 mb-1.5">
+                            <span className="font-medium text-slate-600">
+                              {reply.from === "customer" ? "Customer" : "Admin"}
+                            </span>
+                            {reply.sentAt ? ` · ${format(new Date(reply.sentAt), "MMM d, yyyy HH:mm")}` : ""}
+                          </p>
+                          <p className="text-sm text-slate-800 whitespace-pre-wrap">{reply.message}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {selected.email && (
-                  <Button size="sm" className="mt-4 bg-orange-500 hover:bg-orange-600" onClick={() => window.open(`mailto:${selected.email}`)}>
+                  <Button
+                    size="sm"
+                    className="mt-4 bg-orange-500 hover:bg-orange-600"
+                    onClick={() => setReplyOpen(true)}
+                  >
                     <Mail className="w-4 h-4 mr-1.5" /> Reply via Email
                   </Button>
                 )}
@@ -190,6 +322,39 @@ export default function AdminMarketingForms() {
           )}
         </div>
       </div>
+
+      <Dialog open={replyOpen} onOpenChange={(open) => { setReplyOpen(open); if (!open) setReplyMessage(""); }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Reply via email</DialogTitle>
+          </DialogHeader>
+          {selected?.email && (
+            <p className="text-sm text-slate-500">
+              To <span className="font-medium text-slate-700">{selected.email}</span>
+              <> · Re: {replySubjectFor(selected)}</>
+            </p>
+          )}
+          <Textarea
+            placeholder="Write your reply…"
+            rows={6}
+            value={replyMessage}
+            onChange={(e) => setReplyMessage(e.target.value)}
+            className="resize-none"
+          />
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setReplyOpen(false)} disabled={replyMutation.isPending}>
+              Cancel
+            </Button>
+            <Button
+              className="bg-orange-500 hover:bg-orange-600"
+              disabled={!replyMessage.trim() || replyMutation.isPending || !selected}
+              onClick={() => selected && replyMutation.mutate({ id: selected.id, message: replyMessage.trim() })}
+            >
+              {replyMutation.isPending ? "Sending…" : "Send reply"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

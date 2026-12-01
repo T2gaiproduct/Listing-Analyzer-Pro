@@ -2646,6 +2646,14 @@ type SupportTicketReplyOutcome =
   | { ok: true; ticket: FormSubmissionRow }
   | { ok: false; status: number; error: string };
 
+const FORM_REPLY_SUBJECT_FALLBACKS: Record<string, string> = {
+  support: "Support ticket",
+  contact: "Contact form inquiry",
+  newsletter: "Newsletter signup",
+  enterprise: "Enterprise inquiry",
+  demo: "Demo request",
+};
+
 async function processSupportTicketReply(id: number, message: string): Promise<SupportTicketReplyOutcome> {
   const trimmed = message.trim();
   if (!trimmed) {
@@ -2662,7 +2670,10 @@ async function processSupportTicketReply(id: number, message: string): Promise<S
 
   const data = (ticket.data ?? {}) as Record<string, unknown>;
   const parsed = parseSupportTicketData(data);
-  const originalSubject = parsed.subject.trim() || "Support ticket";
+  const originalSubject =
+    parsed.subject.trim()
+    || FORM_REPLY_SUBJECT_FALLBACKS[ticket.formType]
+    || "Your inquiry";
 
   const emailResult = await sendSupportTicketReplyEmail({
     toEmail: ticket.email.trim(),
