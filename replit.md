@@ -9,7 +9,7 @@ An AI-powered tool for Amazon sellers to audit product listings — scoring titl
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
+- `pnpm db:generate` — create a migration after schema changes; `pnpm db:migrate` — apply migrations (see docs/DATABASE-MIGRATIONS.md). `push` is for a throw-away local DB only
 - Required env: `DATABASE_URL` — Postgres connection string
 
 ## Stack
@@ -67,7 +67,7 @@ _Populate as you build._
 
 - Do not run `pnpm dev` at workspace root — workflows handle this
 - Always run `pnpm --filter @workspace/api-spec run codegen` after editing `openapi.yaml`
-- Run `pnpm --filter @workspace/db run push` after schema changes (dev only)
+- After schema changes run `pnpm db:generate` and commit the migration (see docs/DATABASE-MIGRATIONS.md)
 - API server rebuilds on each workflow restart (esbuild, ~500ms)
 - After adding new Replit secrets, restart the Vite dev server workflow so it picks them up
 - Do NOT use `publishableKeyFromHost` on the Vite client — use `import.meta.env.VITE_CLERK_PUBLISHABLE_KEY` directly
