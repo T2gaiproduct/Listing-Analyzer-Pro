@@ -93,6 +93,7 @@ import { fetchOpenAiBillingStatus, getCachedOpenAiBillingStatus } from "../lib/o
 import { appendSupportTicketReply, parseSupportTicketData } from "../lib/support-ticket-data.js";
 import {
   countNativeCustomers,
+  countNativeCustomersSince,
   findUserIdByEmail,
   getNativeCustomerIdentity,
   listNativeCustomers,
@@ -245,77 +246,118 @@ async function clerkUserCount(params?: Record<string, number | string>): Promise
   return typeof result?.total_count === "number" ? result.total_count : 0;
 }
 
-async function countProfilesSince(since: Date): Promise<number> {
-  const [row] = await db
-    .select({ c: count() })
-    .from(userProfilesTable)
-    .where(gte(userProfilesTable.createdAt, since));
-  return Number(row?.c ?? 0);
-}
-
 router.get("/admin/stats", requireAdmin, async (req, res): Promise<void> => {
   const nowMs = Date.now();
   const sevenDaysAgoMs = nowMs - 7 * 24 * 60 * 60 * 1000;
   const thirtyDaysAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
   const todayStartMs = new Date(new Date().toDateString()).getTime();
-
-  const [auditStats, statusCounts, highScore, lowScore] = await Promise.all([
-    db.select({ totalAudits: count(), averageScore: avg(auditsTable.overallScore) }).from(auditsTable),
-    db.select({ status: auditsTable.status, c: count() }).from(auditsTable).groupBy(auditsTable.status),
-    db.select({ c: count() }).from(auditsTable).where(sql`${auditsTable.overallScore} >= 70`),
-    db.select({ c: count() }).from(auditsTable).where(sql`${auditsTable.overallScore} < 50`),
-  ]);
-
   const todayStart = new Date(todayStartMs);
   const sevenDaysAgo = new Date(sevenDaysAgoMs);
   const thirtyDaysAgo = new Date(thirtyDaysAgoMs);
+  const activeAudits = eq(auditsTable.isDeleted, 0);
 
-  const [
-    recentSignupsRaw,
-    recentLoginsRaw,
-    clerkTotalUsers,
-    clerkNewToday,
-    clerkNewWeek,
-    clerkNewMonth,
-    dbTotalUsers,
-    dbNewToday,
-    dbNewWeek,
-    dbNewMonth,
-  ] = await Promise.all([
-    clerkFetch(`/users?limit=10&order_by=-created_at`),
-    clerkFetch(`/users?limit=10&order_by=-last_sign_in_at`),
-    clerkUserCount(),
-    clerkUserCount({ created_at_after: todayStartMs }),
-    clerkUserCount({ created_at_after: sevenDaysAgoMs }),
-    clerkUserCount({ created_at_after: thirtyDaysAgoMs }),
-    db.select({ c: count() }).from(userProfilesTable),
-    countProfilesSince(todayStart),
-    countProfilesSince(sevenDaysAgo),
-    countProfilesSince(thirtyDaysAgo),
+  const [auditStats, statusCounts, highScore, lowScore] = await Promise.all([
+    db.select({ totalAudits: count(), averageScore: avg(auditsTable.overallScore) }).from(auditsTable).where(activeAudits),
+    db.select({ status: auditsTable.status, c: count() }).from(auditsTable).where(activeAudits).groupBy(auditsTable.status),
+    db.select({ c: count() }).from(auditsTable).where(and(activeAudits, sql`${auditsTable.overallScore} >= 70`)),
+    db.select({ c: count() }).from(auditsTable).where(and(activeAudits, sql`${auditsTable.overallScore} < 50`)),
   ]);
 
-  const totalUsers = Math.max(clerkTotalUsers, Number(dbTotalUsers[0]?.c ?? 0));
-  const newUsersToday = Math.max(clerkNewToday, dbNewToday);
-  const newUsersThisWeek = Math.max(clerkNewWeek, dbNewWeek);
-  const newUsersThisMonth = Math.max(clerkNewMonth, dbNewMonth);
+  const useNative = usesNativeCustomerDirectory();
 
-  function mapClerkUser(u: ClerkUserRecord) {
-    return {
+  let totalUsers = 0;
+  let newUsersToday = 0;
+  let newUsersThisWeek = 0;
+  let newUsersThisMonth = 0;
+  let recentSignups: Array<{
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    imageUrl: string | null;
+    createdAt: number;
+    lastSignInAt: number | null;
+    banned: boolean;
+  }> = [];
+  let recentLogins: typeof recentSignups = [];
+
+  if (useNative) {
+    const [nativeTotal, nativeToday, nativeWeek, nativeMonth, nativeRecent] = await Promise.all([
+      countNativeCustomers(""),
+      countNativeCustomersSince(todayStart),
+      countNativeCustomersSince(sevenDaysAgo),
+      countNativeCustomersSince(thirtyDaysAgo),
+      listNativeCustomers({ limit: 10, offset: 0, query: "" }),
+    ]);
+    totalUsers = nativeTotal;
+    newUsersToday = nativeToday;
+    newUsersThisWeek = nativeWeek;
+    newUsersThisMonth = nativeMonth;
+    recentSignups = nativeRecent.map((u) => ({
       id: u.id,
-      firstName: u.first_name ?? "",
-      lastName: u.last_name ?? "",
-      email: (u.email_addresses as Array<{email_address: string}> | undefined)?.[0]?.email_address ?? "",
-      imageUrl: u.image_url ?? null,
-      createdAt: u.created_at,
-      lastSignInAt: u.last_sign_in_at ?? null,
-      banned: u.banned ?? false,
-    };
-  }
+      firstName: u.firstName,
+      lastName: u.lastName,
+      email: u.email,
+      imageUrl: u.imageUrl,
+      createdAt: u.createdAt,
+      lastSignInAt: u.lastSignInAt,
+      banned: u.banned,
+    }));
+    recentLogins = [...nativeRecent]
+      .filter((u) => u.lastSignInAt != null)
+      .sort((a, b) => (b.lastSignInAt ?? 0) - (a.lastSignInAt ?? 0))
+      .slice(0, 10)
+      .map((u) => ({
+        id: u.id,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        email: u.email,
+        imageUrl: u.imageUrl,
+        createdAt: u.createdAt,
+        lastSignInAt: u.lastSignInAt,
+        banned: u.banned,
+      }));
+  } else {
+    const [
+      recentSignupsRaw,
+      recentLoginsRaw,
+      clerkTotalUsers,
+      clerkNewToday,
+      clerkNewWeek,
+      clerkNewMonth,
+    ] = await Promise.all([
+      clerkFetch(`/users?limit=10&order_by=-created_at`),
+      clerkFetch(`/users?limit=10&order_by=-last_sign_in_at`),
+      clerkUserCount(),
+      clerkUserCount({ created_at_after: todayStartMs }),
+      clerkUserCount({ created_at_after: sevenDaysAgoMs }),
+      clerkUserCount({ created_at_after: thirtyDaysAgoMs }),
+    ]);
 
-  const recentSignups = parseClerkUserList(recentSignupsRaw).map(mapClerkUser);
-  const recentLogins = parseClerkUserList(recentLoginsRaw)
-    .filter((u) => u.last_sign_in_at)
-    .map(mapClerkUser);
+    // Clerk is the source of truth in Clerk mode — do not Math.max with stale profile rows.
+    totalUsers = clerkTotalUsers;
+    newUsersToday = clerkNewToday;
+    newUsersThisWeek = clerkNewWeek;
+    newUsersThisMonth = clerkNewMonth;
+
+    function mapClerkUser(u: ClerkUserRecord) {
+      return {
+        id: u.id as string,
+        firstName: (u.first_name as string) ?? "",
+        lastName: (u.last_name as string) ?? "",
+        email: (u.email_addresses as Array<{ email_address: string }> | undefined)?.[0]?.email_address ?? "",
+        imageUrl: (u.image_url as string | null) ?? null,
+        createdAt: u.created_at as number,
+        lastSignInAt: (u.last_sign_in_at as number | null) ?? null,
+        banned: Boolean(u.banned),
+      };
+    }
+
+    recentSignups = parseClerkUserList(recentSignupsRaw).map(mapClerkUser);
+    recentLogins = parseClerkUserList(recentLoginsRaw)
+      .filter((u) => u.last_sign_in_at)
+      .map(mapClerkUser);
+  }
 
   const recentAudits = await db
     .select({
@@ -327,6 +369,7 @@ router.get("/admin/stats", requireAdmin, async (req, res): Promise<void> => {
       createdAt: auditsTable.createdAt,
     })
     .from(auditsTable)
+    .where(activeAudits)
     .orderBy(desc(auditsTable.createdAt))
     .limit(10);
 

@@ -70,6 +70,28 @@ export async function countNativeCustomers(query: string): Promise<number> {
   return Number(rows[0]?.c ?? 0);
 }
 
+/** Count live native customers created on/after `since` (auth credential or profile created_at). */
+export async function countNativeCustomersSince(since: Date): Promise<number> {
+  const result = await db.execute(sql`
+    SELECT count(*)::int AS c
+    FROM (
+      SELECT c.user_id AS id
+      FROM auth_credentials c
+      LEFT JOIN user_profiles p ON p.user_id = c.user_id AND coalesce(p.is_deleted, 0) = 0
+      WHERE coalesce(c.created_at, p.created_at) >= ${since}
+      UNION
+      SELECT p.user_id AS id
+      FROM user_profiles p
+      LEFT JOIN auth_credentials c ON c.user_id = p.user_id
+      WHERE coalesce(p.is_deleted, 0) = 0
+        AND c.user_id IS NULL
+        AND p.created_at >= ${since}
+    ) u
+  `);
+  const rows = result.rows as Array<{ c: number }>;
+  return Number(rows[0]?.c ?? 0);
+}
+
 export async function listNativeCustomers(opts: {
   limit: number;
   offset: number;
