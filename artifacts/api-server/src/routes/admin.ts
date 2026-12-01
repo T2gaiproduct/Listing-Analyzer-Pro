@@ -973,7 +973,7 @@ router.post("/admin/plans", requireAdmin, async (req, res): Promise<void> => {
     const message = err instanceof Error ? err.message : "Failed to create plan";
     res.status(500).json({
       error: message.includes("enabled_features")
-        ? "Database schema is out of date. Run `pnpm --filter @workspace/db run push` on the server, then try again."
+        ? "Database schema is out of date. Run `pnpm db:migrate` on the server (see docs/DATABASE-MIGRATIONS.md), then try again."
         : message,
     });
   }

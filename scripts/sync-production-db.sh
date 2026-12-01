@@ -17,6 +17,16 @@ cd "$ROOT"
 DATABASE_URL="${DATABASE_URL:-${PRODUCTION_DATABASE_URL:-}}"
 DATABASE_URL="${DATABASE_URL:?Set DATABASE_URL to the production connection string}"
 
+# DEPRECATED: schema changes now ship as Drizzle migrations (pnpm db:migrate,
+# docs/DATABASE-MIGRATIONS.md). Running hand SQL + drizzle push on a migrated database
+# recreates the drift that broke live, so refuse unless explicitly overridden.
+if [[ "${ALLOW_LEGACY_SYNC:-}" != "1" ]] && \
+   [[ "$(psql "$DATABASE_URL" -Atc "select to_regclass('drizzle.__drizzle_migrations') is not null" 2>/dev/null || true)" == "t" ]]; then
+  echo "ERROR: this database uses Drizzle migrations. Use: pnpm db:migrate" >&2
+  echo "       (Override only if you really mean it: ALLOW_LEGACY_SYNC=1)" >&2
+  exit 1
+fi
+
 echo "==> Production DB sync"
 echo "    Database: ${DATABASE_URL%%@*}@..." # hide password in host part only
 

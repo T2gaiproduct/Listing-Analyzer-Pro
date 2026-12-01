@@ -89,7 +89,7 @@ export function isNotificationPreferencesColumnMissingError(err: unknown): boole
 }
 
 export const NOTIFICATION_PREFS_MIGRATION_HINT =
-  "Database is missing notification_preferences column. Run: pnpm --filter @workspace/db run push";
+  "Database is missing notification_preferences column. Run: pnpm db:migrate (see docs/DATABASE-MIGRATIONS.md)";
 
 function mergeEmailNotificationPreferences(
   raw: Partial<NotificationEmailPreferences> | null | undefined,

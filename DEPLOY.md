@@ -1,3 +1,5 @@
+> **Database changes:** schema changes now ship as Drizzle migrations — see [docs/DATABASE-MIGRATIONS.md](docs/DATABASE-MIGRATIONS.md). Live deploys use `scripts/deploy-live.sh`. The `sync-production-db.sh` / `drizzle push` steps below are legacy; do not use them on a migrated database.
+
 # Private Server Deployment Guide — ListingAuditor
 
 This guide walks you through deploying the ListingAuditor SaaS platform on your own private server (Ubuntu/Debian VPS, AWS EC2, DigitalOcean Droplet, etc.).

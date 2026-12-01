@@ -558,7 +558,7 @@ router.post("/audits/draft", requireAuth, resolveTeamAndWorkspace, requireWorksp
     const message = err instanceof Error ? err.message : "Failed to create project";
     if (message.includes("created_by_user_id") || message.includes("workspace_id")) {
       res.status(503).json({
-        error: "Database schema is out of date. Run scripts/sync-production-db.sh on the server, then restart the API.",
+        error: "Database schema is out of date. Run `pnpm db:migrate` on the server (see docs/DATABASE-MIGRATIONS.md), then restart the API.",
       });
       return;
     }
