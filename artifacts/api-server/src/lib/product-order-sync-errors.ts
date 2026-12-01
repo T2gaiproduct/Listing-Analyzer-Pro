@@ -14,7 +14,7 @@ export function formatProductOrderSyncError(err: unknown, orderLabel?: string): 
   const message = err instanceof Error ? err.message : String(err);
 
   if (isMissingProductOrdersColumnError(err, "payment_status")) {
-    return "Order sync needs the product_orders.payment_status column. Run scripts/sync-production-db.sh on the server.";
+    return "Order sync needs the product_orders.payment_status column. Run `pnpm db:migrate` on the server (see docs/DATABASE-MIGRATIONS.md).";
   }
 
   if (/Failed query:/i.test(message)) {

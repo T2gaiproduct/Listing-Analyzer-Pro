@@ -1,0 +1,59 @@
+# Fails a PR when lib/db/src/schema changed without a committed migration, when an
+# already-committed migration file was edited, or when migrations don't apply cleanly
+# to an empty Postgres 16 (same major version as the server).
+name: DB migrations
+
+on:
+  pull_request:
+    branches: [main, staging]
+  push:
+    branches: [main, staging]
+
+concurrency:
+  group: db-migrations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ci_migrations
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/ci_migrations
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Schema changes have a migration (pnpm db:check)
+        run: pnpm run db:check
+
+      - name: Committed migrations were not edited or removed
+        if: github.event_name == 'pull_request'
+        run: node lib/db/scripts/check-migrations-immutable.mjs "origin/${{ github.base_ref }}"
+
+      - name: Migrations apply to an empty Postgres 16
+        run: pnpm run db:migrate
+
+      - name: Second run is a no-op
+        run: pnpm run db:migrate | tee /tmp/m2.log && grep -q "Nothing to migrate" /tmp/m2.log

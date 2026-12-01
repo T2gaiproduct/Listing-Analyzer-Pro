@@ -185,6 +185,20 @@ fi
 echo "Product Explorer actions present in build."
 
 echo
+echo "==> Applying database migrations (lib/db/migrations) BEFORE switching frontend/API..."
+if [[ -z "${DATABASE_URL:-}" ]]; then
+  echo "ERROR: DATABASE_URL is not set (.env) — cannot run migrations. Deploy stopped."
+  exit 1
+fi
+pnpm run db:migrate:status
+if ! pnpm run db:migrate; then
+  echo "ERROR: Database migration FAILED. Nothing from this migration run was applied."
+  echo "       Deploy stopped; the running site still uses the previous build."
+  exit 1
+fi
+echo "Database migrations OK."
+
+echo
 echo "==> Creating frontend backup..."
 BACKUP_DIR="/var/www/sellerlens.backup-$(date +%Y%m%d-%H%M%S)"
 sudo cp -a "$FRONTEND_DIR" "$BACKUP_DIR"

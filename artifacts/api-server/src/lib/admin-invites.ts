@@ -16,7 +16,7 @@ export function isAdminInvitesTableMissingError(err: unknown): boolean {
 }
 
 export const ADMIN_INVITES_MIGRATION_HINT =
-  "Database is missing admin_invites table. Run: pnpm --filter @workspace/db run push";
+  "Database is missing admin_invites table. Run: pnpm db:migrate (see docs/DATABASE-MIGRATIONS.md)";
 
 /** Remove a pending invite after assigning an existing Clerk user. Non-fatal if table is missing. */
 export async function clearAdminInviteForEmail(email: string): Promise<void> {
