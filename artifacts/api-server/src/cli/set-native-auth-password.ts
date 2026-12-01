@@ -11,7 +11,7 @@ import { upsertUserProfile } from "../lib/user-profile.js";
 
 const userId = process.argv[2]?.trim();
 const email = process.argv[3]?.trim().toLowerCase();
-const password = process.argv[4];
+const password = process.env.NATIVE_AUTH_PASSWORD ?? process.argv[4];
 
 if (!userId || !email || !password) {
   console.error(
