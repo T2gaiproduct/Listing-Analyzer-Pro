@@ -40,7 +40,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"   # same major as live + staging (v22.23.2)
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
