@@ -190,10 +190,16 @@ if [[ -z "${DATABASE_URL:-}" ]]; then
   echo "ERROR: DATABASE_URL is not set (.env) — cannot run migrations. Deploy stopped."
   exit 1
 fi
-pnpm run db:migrate:status
+if ! pnpm run db:migrate:status; then
+  echo "ERROR: Migration status check failed (see above). Deploy stopped before the frontend copy and PM2 restart."
+  echo "       If it says the database must be baselined, run once:  pnpm run db:baseline"
+  echo "       Note: the API was already rebuilt on disk; do not 'pm2 restart' until this is fixed."
+  exit 1
+fi
 if ! pnpm run db:migrate; then
   echo "ERROR: Database migration FAILED. Nothing from this migration run was applied."
-  echo "       Deploy stopped; the running site still uses the previous build."
+  echo "       Deploy stopped before the frontend copy and PM2 restart (the running site is unchanged)."
+  echo "       Note: the API was already rebuilt on disk; do not 'pm2 restart' until this is fixed."
   exit 1
 fi
 echo "Database migrations OK."

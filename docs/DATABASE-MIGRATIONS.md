@@ -41,8 +41,13 @@ command exits non-zero, so deploys stop before restarting the app.
    cleanly to an empty Postgres 16 (and a second run is a no-op).
 6. Merge to `staging` → staging deploy (`deploy.sh` / Replit `post-merge.sh`) runs
    `pnpm db:migrate` before restarting. Test on staging.
-7. Merge `staging` into `main` with a PR → on the server run `bash scripts/deploy-live.sh`.
+7. Merge `staging` into `main` with a PR → on the live server run
+   `git pull --ff-only origin main && bash scripts/deploy-live.sh`.
    It runs `pnpm db:migrate` before the PM2 restart and stops if it fails.
+
+Always `git pull` **before** running `deploy.sh` / `deploy-live.sh`. Bash keeps reading the
+version of the script that was on disk when it started, so a script updated by a pull that
+happens *inside* the run only takes effect on the next run.
 
 ### Rules
 
@@ -90,17 +95,16 @@ indexes, enums, sequences).
 ### Staging (first, after this PR is merged into `staging`)
 
 ```bash
-cd <staging app dir>
-git fetch origin && git checkout staging && git merge --ff-only origin/staging
-pnpm install --frozen-lockfile
+cd /root/Listing-Analyzer-Pro
+git pull origin staging           # brings lib/db/migrations + scripts (no new packages needed)
 set -a; . ./.env; set +a          # DATABASE_URL = staging DB
 pnpm db:baseline --dry-run        # shows the row it would insert
-pnpm db:baseline
+pnpm db:baseline                  # one time: marks 0000 as already applied
 pnpm db:migrate:status            # expect: pending 0001_reconcile_live_staging only
-pnpm db:migrate                   # applies 0001
-pnpm db:migrate                   # "Nothing to migrate."
-# then build + restart as usual (or run deploy.sh)
+bash deploy.sh staging            # build, db:migrate (applies 0001), frontend, PM2 restart
 ```
+(If `pnpm` complains, the same scripts run without it: `node lib/db/scripts/baseline.mjs`,
+`node lib/db/scripts/migrate.mjs --status`.)
 
 The Replit database used by `post-merge.sh` needs the same `pnpm db:baseline` once,
 otherwise `post-merge.sh` stops with "must be baselined first".
@@ -109,14 +113,13 @@ otherwise `post-merge.sh` stops with "must be baselined first".
 
 ```bash
 cd /root/_server-home/projects/Listing-Analyzer-Pro
-git status --short --untracked-files=no      # must be empty
-git fetch origin && git checkout main && git merge --ff-only origin/main
-pnpm install --frozen-lockfile
+git status --short --untracked-files=no      # must be empty (put server edits into GitHub first)
+git pull --ff-only origin main
 set -a; . ./.env; set +a                     # DATABASE_URL = listingauditor_new
 pnpm db:baseline --dry-run
-pnpm db:baseline
+pnpm db:baseline                             # one time: marks 0000 as already applied
 pnpm db:migrate:status                       # expect: pending 0001_reconcile_live_staging only
-bash scripts/deploy-live.sh                  # builds, runs db:migrate (0001), restarts, health-checks
+bash scripts/deploy-live.sh                  # backup, build, db:migrate (0001), PM2 restart, health check
 ```
 
 The DB user in `DATABASE_URL` needs `CREATE` on the database (for the `drizzle` schema) —
@@ -124,10 +127,13 @@ true when it owns the database.
 
 ## Deploy scripts
 
-- `scripts/deploy-live.sh` — live (ecomm-guru.com, branch `main`). Refuses if the server has
-  modified tracked files, or if `origin/main` and `origin/staging` differ (`--force` to
-  override), then install → build → `db:migrate` → PM2 restart → health check
-  (`https://ecomm-guru.com/api/healthz` and `/`).
+- `scripts/deploy-live.sh` — live (ecomm-guru.com, branch `main`), run **after** `git pull`.
+  It never pulls, stashes or resets. Refuses if the server has modified tracked files or is not
+  on `main`; then install (only if `pnpm-lock.yaml` changed) → build (API in place, frontend in
+  a side copy so the site keeps serving during the build) → `pg_dump` backup → `db:migrate` →
+  switch frontend + PM2 restart → health check (`/api/healthz` and `/`, local and public).
+  If anything fails before the restart, the previous build is put back and PM2 is not touched.
+  Options: `SKIP_BACKUP=1`, `ALLOW_DIRTY=1`, `FORCE_INSTALL=1` (see the header of the script).
 - `deploy.sh` — test.sellerlens.io (defaults to `staging`). Now runs `db:migrate` after the
   build and before switching the frontend / restarting PM2.
 - `scripts/post-merge.sh` (Replit) — `db:migrate` instead of `drizzle-kit push`; fails loudly.
