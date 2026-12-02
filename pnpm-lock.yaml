@@ -224,6 +224,9 @@ importers:
       '@workspace/workspace-permissions':
         specifier: workspace:*
         version: link:../../lib/workspace-permissions
+      adm-zip:
+        specifier: ^0.6.1
+        version: 0.6.1
       archiver:
         specifier: ^8.0.0
         version: 8.0.0
@@ -282,6 +285,9 @@ importers:
         specifier: ^8.21.0
         version: 8.21.0
     devDependencies:
+      '@types/adm-zip':
+        specifier: ^0.5.8
+        version: 0.5.8
       '@types/archiver':
         specifier: ^8.0.0
         version: 8.0.0
@@ -2154,6 +2160,9 @@ packages:
   '@thednp/dommatrix@2.0.12':
     resolution: {integrity: sha512-eOshhlSShBXLfrMQqqhA450TppJXhKriaQdN43mmniOCMn9sD60QKF1Axsj7bKl339WH058LuGFS6H84njYH5w==}
     engines: {node: '>=20', pnpm: '>=8.6.0'}
+
+  '@types/adm-zip@0.5.8':
+    resolution: {integrity: sha512-RVVH7QvZYbN+ihqZ4kX/dMiowf6o+Jk1fNwiSdx0NahBJLU787zkULhGhJM8mf/obmLGmgdMM0bXsQTmyfbR7Q==}
 
   '@types/archiver@8.0.0':
     resolution: {integrity: sha512-YpXPbEuv9+eUIPPQWUPahj3cvs9isWRuF+J4z+KbdYVDO3rWorWQFxUVHnwPu2AgKwvgpki5F2VMX0Xx+mX45A==}
@@ -6008,6 +6017,10 @@ snapshots:
       react: 19.1.0
 
   '@thednp/dommatrix@2.0.12': {}
+
+  '@types/adm-zip@0.5.8':
+    dependencies:
+      '@types/node': 25.3.5
 
   '@types/archiver@8.0.0':
     dependencies:

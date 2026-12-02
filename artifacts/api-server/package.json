@@ -45,6 +45,7 @@
     "@workspace/graphics-aplus-audit": "workspace:*",
     "@workspace/integrations-openai-ai-server": "workspace:*",
     "@workspace/workspace-permissions": "workspace:*",
+    "adm-zip": "^0.6.1",
     "archiver": "^8.0.0",
     "cheerio": "^1.2.0",
     "cookie-parser": "^1.4.7",
@@ -66,6 +67,7 @@
     "ws": "^8.21.0"
   },
   "devDependencies": {
+    "@types/adm-zip": "^0.5.8",
     "@types/archiver": "^8.0.0",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",

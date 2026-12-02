@@ -18,6 +18,7 @@ export function viewFeatureForPath(path: string): WorkspaceFeature | null {
   if (p === "/graphics-in-detail") return "graphics";
   if (p === "/projects" || p === "/projects/create") return "graphics";
   if (p.startsWith("/projects/")) return "graphics";
+  if (p === "/url-generator") return "graphics";
   if (p === "/videos") return "videos";
   if (p === "/ads" || p.startsWith("/ads/")) return "ads";
   if (p === "/archive") return "archive";
