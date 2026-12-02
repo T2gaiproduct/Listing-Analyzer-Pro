@@ -150,6 +150,8 @@ export async function deductCredits(
   reason: string,
   featureType: string,
   metadata?: Record<string, unknown>,
+  /** When set (e.g. owner spend in My Workspace), attribute the debit to that workspace for billing/team usage. */
+  workspaceId?: number | null,
 ): Promise<DeductResult> {
   const check = await checkCredits(userId, type, amount);
   if (!check.hasCredits) {
@@ -199,6 +201,7 @@ export async function deductCredits(
     amount: -amount,
     reason,
     featureType,
+    workspaceId: workspaceId ?? null,
     metadata: metadata ?? null,
     createdAt: now,
   });
@@ -418,7 +421,16 @@ export async function deductCreditsTeamAware(
       );
     }
     if (ctx.isAccountOwner) {
-      return deductCredits(ctx.userId, type, amount, reason, featureType, metadata);
+      // Still charge account balance, but keep workspace attribution for Team credit usage.
+      return deductCredits(
+        ctx.userId,
+        type,
+        amount,
+        reason,
+        featureType,
+        { ...(metadata ?? {}), chargedFrom: "account_balance" },
+        ctx.workspaceId,
+      );
     }
     return deductWorkspacePoolForOwner(
       ctx.workspaceId,
@@ -434,7 +446,20 @@ export async function deductCreditsTeamAware(
   if (ctx.isTeamMember && ctx.memberId != null) {
     return deductMemberCredits(ctx.memberId, type, amount, reason, featureType, metadata, ctx.workspaceId);
   }
-  return deductCredits(ctx.userId, type, amount, reason, featureType, metadata);
+
+  // Owner (or solo) spend — including default My Workspace — still uses account balance,
+  // but stamp workspace_id when known so Billing → Team credit usage shows "You".
+  return deductCredits(
+    ctx.userId,
+    type,
+    amount,
+    reason,
+    featureType,
+    ctx.workspaceId != null
+      ? { ...(metadata ?? {}), chargedFrom: metadata?.chargedFrom ?? "account_balance" }
+      : metadata,
+    ctx.workspaceId,
+  );
 }
 
 /**
