@@ -139,8 +139,9 @@ app.post(
   },
 );
 
-app.use(express.json({ limit: "10mb" }));
-app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+// Studio example / brand data-URL uploads can exceed 10MB once base64-encoded.
+app.use(express.json({ limit: "30mb" }));
+app.use(express.urlencoded({ extended: true, limit: "30mb" }));
 app.use(handleJsonParseError);
 
 app.use(clerkMiddlewareSafe((req) => clerkMiddlewareOptionsForRequest(req)));
@@ -202,7 +203,7 @@ app.use("/api", (err: unknown, req: Request, res: Response, next: NextFunction) 
   const payloadErr = err as { type?: string; status?: number };
   if (payloadErr?.type === "entity.too.large" || payloadErr?.status === 413) {
     res.status(413).json({
-      error: "Request body is too large. Use smaller images (under 4 MB each) or fewer reference images.",
+      error: "Request body is too large. Studio example images max 20MB each (use JPG/WebP if PNG is oversized).",
     });
     return;
   }
