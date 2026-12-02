@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link2, Upload, FolderOpen, FileArchive, Loader2, Download, ImageIcon } from "lucide-react";
+import { Link2, Upload, Loader2, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { buildStoreZip, filesToZipEntries, isImageFileName } from "@/lib/build-store-zip";
 import { apiFetch, ApiFetchError, readApiJson } from "@/lib/api-fetch";
@@ -93,7 +93,7 @@ async function packFilesToZipBlob(files: File[]): Promise<Blob> {
 }
 
 function summarizeSelection(files: File[]): string {
-  if (!files.length) return "No files selected";
+  if (!files.length) return "Click or drop files here";
   if (files.length === 1 && /\.zip$/i.test(files[0]!.name)) {
     return `ZIP: ${files[0]!.name}`;
   }
@@ -106,14 +106,91 @@ function summarizeSelection(files: File[]): string {
   return `${imageCount} image${imageCount === 1 ? "" : "s"} · ${folders.size} folder${folders.size === 1 ? "" : "s"}`;
 }
 
+async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
+  const items = Array.from(dataTransfer.items ?? []);
+  if (!items.length) {
+    return Array.from(dataTransfer.files ?? []);
+  }
+
+  type FileSystemEntryLike = {
+    isFile: boolean;
+    isDirectory: boolean;
+    name: string;
+    fullPath?: string;
+    file: (
+      successCallback: (file: File) => void,
+      errorCallback?: (err: DOMException) => void,
+    ) => void;
+    createReader: () => {
+      readEntries: (
+        successCallback: (entries: FileSystemEntryLike[]) => void,
+        errorCallback?: (err: DOMException) => void,
+      ) => void;
+    };
+  };
+
+  const readAllEntries = async (reader: ReturnType<FileSystemEntryLike["createReader"]>) => {
+    const all: FileSystemEntryLike[] = [];
+    for (;;) {
+      const batch = await new Promise<FileSystemEntryLike[]>((resolve, reject) => {
+        reader.readEntries(resolve, reject);
+      });
+      if (!batch.length) break;
+      all.push(...batch);
+    }
+    return all;
+  };
+
+  const walk = async (entry: FileSystemEntryLike, prefix: string): Promise<File[]> => {
+    if (entry.isFile) {
+      const file = await new Promise<File>((resolve, reject) => {
+        entry.file(resolve, reject);
+      });
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      return [new File([file], file.name, { type: file.type, lastModified: file.lastModified })].map(
+        (f) => {
+          Object.defineProperty(f, "webkitRelativePath", {
+            configurable: true,
+            value: relative,
+          });
+          return f;
+        },
+      );
+    }
+
+    if (entry.isDirectory) {
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const children = await readAllEntries(entry.createReader());
+      const nested = await Promise.all(children.map((child) => walk(child, nextPrefix)));
+      return nested.flat();
+    }
+
+    return [];
+  };
+
+  const collected: File[] = [];
+  for (const item of items) {
+    const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntryLike | null })
+      .webkitGetAsEntry?.();
+    if (entry) {
+      collected.push(...(await walk(entry, "")));
+      continue;
+    }
+    const file = item.getAsFile();
+    if (file) collected.push(file);
+  }
+
+  return collected.length ? collected : Array.from(dataTransfer.files ?? []);
+}
+
 export default function UrlGeneratorPage() {
   const { toast } = useToast();
-  const zipInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
-  const imagesInputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string>("");
+  const [dragOver, setDragOver] = useState(false);
 
   const { data: status, isLoading: statusLoading } = useQuery({
     queryKey: ["url-generator-status"],
@@ -127,7 +204,7 @@ export default function UrlGeneratorPage() {
 
   async function onGenerate() {
     if (!files.length) {
-      toast({ title: "Choose files first", description: "Upload a ZIP, a folder, or images.", variant: "destructive" });
+      toast({ title: "Choose files first", description: "Drop a ZIP, folder, or images.", variant: "destructive" });
       return;
     }
     setBusy(true);
@@ -210,17 +287,11 @@ export default function UrlGeneratorPage() {
           <Link2 className="w-6 h-6 text-orange-500" />
           URL Generator
         </h1>
-        <p className="text-slate-500 text-sm mt-1">
-          Upload product folders, images, or a ZIP. We upload to Dropbox and download an Excel sheet of image URLs.
-        </p>
       </div>
 
       <Card className="border-slate-200 shadow-sm">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Upload</CardTitle>
-          <CardDescription>
-            Each top-level folder becomes one Excel row (Item SKU = folder name). Nested images are included.
-          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {!statusLoading && status && !status.dropboxConfigured && (
@@ -229,43 +300,11 @@ export default function UrlGeneratorPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="justify-start h-11"
-              onClick={() => zipInputRef.current?.click()}
-              disabled={busy}
-            >
-              <FileArchive className="w-4 h-4 mr-2 text-orange-500" />
-              ZIP file
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="justify-start h-11"
-              onClick={() => folderInputRef.current?.click()}
-              disabled={busy}
-            >
-              <FolderOpen className="w-4 h-4 mr-2 text-orange-500" />
-              Folder
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="justify-start h-11"
-              onClick={() => imagesInputRef.current?.click()}
-              disabled={busy}
-            >
-              <ImageIcon className="w-4 h-4 mr-2 text-orange-500" />
-              Images
-            </Button>
-          </div>
-
           <input
-            ref={zipInputRef}
+            ref={fileInputRef}
             type="file"
-            accept=".zip,application/zip"
+            accept=".zip,application/zip,image/*"
+            multiple
             className="hidden"
             onChange={(e) => onPick(e.target.files)}
           />
@@ -277,22 +316,48 @@ export default function UrlGeneratorPage() {
             {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
             onChange={(e) => onPick(e.target.files)}
           />
-          <input
-            ref={imagesInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={(e) => onPick(e.target.files)}
-          />
 
-          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (!busy) folderInputRef.current?.click();
+            }}
+            onDragEnter={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              void collectDroppedFiles(e.dataTransfer).then((dropped) => {
+                if (dropped.length) setFiles(dropped);
+              });
+            }}
+            className={`w-full rounded-lg border border-dashed px-4 py-8 text-center transition-colors ${
+              dragOver
+                ? "border-orange-400 bg-orange-50"
+                : "border-slate-200 bg-slate-50 hover:border-slate-300"
+            } ${busy ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+          >
             <Upload className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm font-medium text-slate-700">{summarizeSelection(files)}</p>
-            <p className="text-xs text-slate-400 mt-1">
-              Excel columns: Item SKU, Product folder, Image 1 name, Image 1…N Dropbox links
+            <p className="text-sm font-medium text-slate-700">
+              Supported: zip, images, normal folder
             </p>
-          </div>
+            {files.length > 0 && (
+              <p className="text-xs text-slate-500 mt-2">{summarizeSelection(files)}</p>
+            )}
+          </button>
 
           <Button
             type="button"
@@ -312,11 +377,6 @@ export default function UrlGeneratorPage() {
               </>
             )}
           </Button>
-          {busy && progress && (
-            <p className="text-xs text-slate-500">
-              Large folders upload in the background so nginx won’t time out (504). Keep this tab open.
-            </p>
-          )}
         </CardContent>
       </Card>
     </div>
