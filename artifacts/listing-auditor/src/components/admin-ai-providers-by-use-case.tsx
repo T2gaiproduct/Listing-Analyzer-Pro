@@ -228,7 +228,7 @@ export function AdminAiProvidersByUseCase({
                     className="mt-1"
                     value={draft.imageModel}
                     onChange={(e) => setDraft({ ...draft, imageModel: e.target.value })}
-                    placeholder="gpt-image-1"
+                    placeholder="gpt-image-2.6-sunburst"
                   />
                 </div>
                 <div className="sm:col-span-2">

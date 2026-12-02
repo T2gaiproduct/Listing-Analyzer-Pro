@@ -38,6 +38,23 @@ export async function getActiveProvider(): Promise<AIProvider> {
   return provider;
 }
 
+/** OpenAI shut these down; map to the current Image API default replacement. */
+const SHUTDOWN_OPENAI_IMAGE_MODELS: Record<string, string> = {
+  "gpt-image-1": "gpt-image-2.6-sunburst",
+  "gpt-image-1-mini": "gpt-image-2.6-sunburst",
+  "gpt-image-1.5": "gpt-image-2.6-sunburst",
+  "gpt-image-1.5-2025-12-16": "gpt-image-2.6-sunburst",
+  "chatgpt-image-latest": "gpt-image-2.6-sunburst",
+};
+
+export const DEFAULT_OPENAI_IMAGE_MODEL = "gpt-image-2.6-sunburst";
+
+/** Remap retired OpenAI image model ids so saved admin settings keep working. */
+export function resolveCurrentImageModel(model: string): string {
+  const trimmed = model.trim();
+  return SHUTDOWN_OPENAI_IMAGE_MODELS[trimmed] ?? trimmed;
+}
+
 export async function getImageModel(provider: AIProvider): Promise<string> {
   if (cachedImageModels && cachedImageModels[provider]) {
     return cachedImageModels[provider];
@@ -49,13 +66,14 @@ export async function getImageModel(provider: AIProvider): Promise<string> {
     .where(eq(settingsTable.key, `${provider}_image_model`));
 
   const defaults: Record<AIProvider, string> = {
-    openai: "gpt-image-1.5",
+    openai: DEFAULT_OPENAI_IMAGE_MODEL,
     gemini: "gemini-2.5-flash-image",
-    claude: "gpt-image-1.5",
-    replit: "gpt-image-1",
+    claude: DEFAULT_OPENAI_IMAGE_MODEL,
+    replit: DEFAULT_OPENAI_IMAGE_MODEL,
   };
 
-  const model = setting?.value ?? defaults[provider];
+  const raw = setting?.value ?? defaults[provider];
+  const model = provider === "gemini" ? raw : resolveCurrentImageModel(raw);
   if (!cachedImageModels) cachedImageModels = {};
   cachedImageModels[provider] = model;
   return model;
@@ -260,7 +278,7 @@ export async function generateImage(
   const backend = await resolveAiBackend(options?.useCase);
   if (backend.mode === "custom" && backend.profile.imageModel) {
     const client = await getCustomOpenAIClient(backend.profile, backend.apiKey);
-    const model = backend.profile.imageModel;
+    const model = resolveCurrentImageModel(backend.profile.imageModel);
     try {
       if (isGptImageModel(model) || isDalleModel(model)) {
         const quality = isGptImageModel(model)

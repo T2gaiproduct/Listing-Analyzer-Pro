@@ -56,7 +56,7 @@ This is a pnpm workspace monorepo (Node.js, TypeScript) for the **Amazon Listing
 
 ### AI provider configuration (audits / content / images)
 - The default AI provider is **OpenAI**, and its key is read from the **DB `settings` table** (`openai_api_key`, optional `openai_base_url`) — i.e. the **Admin → AI Settings** screen — NOT from the `AI_INTEGRATIONS_OPENAI_*` env (those are only used by the legacy `replit` provider). See `artifacts/api-server/src/lib/openai-client.ts` / `ai-provider.ts`.
-- The chat model is hardcoded to **`gpt-5.4`** and images to `gpt-image-1.5`; the OpenAI key must have access to those. To enable AI, upsert `settings` rows `ai_provider=openai` and `openai_api_key=<key>` (the client caches by key, so restart the API or change the key to refresh).
+- The chat model is hardcoded to **`gpt-5.4`** and images default to `gpt-image-2.6-sunburst` (retired `gpt-image-1` / `gpt-image-1.5` ids are remapped automatically); the OpenAI key must have access to those. To enable AI, upsert `settings` rows `ai_provider=openai` and `openai_api_key=<key>` (the client caches by key, so restart the API or change the key to refresh).
 - Audit/content/image endpoints require **credits** from the `credits` table (audit = 1 audit credit by default). A brand-new user has 0 credits until onboarding/plan grants them; for testing you can insert a `credits` row for the user id.
 
 ### External secrets
