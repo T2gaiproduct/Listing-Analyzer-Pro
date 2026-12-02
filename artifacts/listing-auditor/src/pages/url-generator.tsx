@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link2, Upload, Loader2, Download } from "lucide-react";
+import { Link2, Upload, FolderOpen, FileArchive, Loader2, Download, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
@@ -185,8 +185,9 @@ async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> 
 
 export default function UrlGeneratorPage() {
   const { toast } = useToast();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const imagesInputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string>("");
@@ -300,11 +301,43 @@ export default function UrlGeneratorPage() {
             </div>
           )}
 
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="justify-start h-11"
+              onClick={() => zipInputRef.current?.click()}
+              disabled={busy}
+            >
+              <FileArchive className="w-4 h-4 mr-2 text-orange-500" />
+              ZIP file
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="justify-start h-11"
+              onClick={() => folderInputRef.current?.click()}
+              disabled={busy}
+            >
+              <FolderOpen className="w-4 h-4 mr-2 text-orange-500" />
+              Folder
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="justify-start h-11"
+              onClick={() => imagesInputRef.current?.click()}
+              disabled={busy}
+            >
+              <ImageIcon className="w-4 h-4 mr-2 text-orange-500" />
+              Images
+            </Button>
+          </div>
+
           <input
-            ref={fileInputRef}
+            ref={zipInputRef}
             type="file"
-            accept=".zip,application/zip,image/*"
-            multiple
+            accept=".zip,application/zip"
             className="hidden"
             onChange={(e) => onPick(e.target.files)}
           />
@@ -316,15 +349,16 @@ export default function UrlGeneratorPage() {
             {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
             onChange={(e) => onPick(e.target.files)}
           />
+          <input
+            ref={imagesInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => onPick(e.target.files)}
+          />
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (!busy) folderInputRef.current?.click();
-            }}
+          <div
             onDragEnter={(e) => {
               e.preventDefault();
               setDragOver(true);
@@ -347,8 +381,8 @@ export default function UrlGeneratorPage() {
             className={`w-full rounded-lg border border-dashed px-4 py-8 text-center transition-colors ${
               dragOver
                 ? "border-orange-400 bg-orange-50"
-                : "border-slate-200 bg-slate-50 hover:border-slate-300"
-            } ${busy ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+                : "border-slate-200 bg-slate-50"
+            }`}
           >
             <Upload className="w-8 h-8 text-slate-300 mx-auto mb-2" />
             <p className="text-sm font-medium text-slate-700">
@@ -357,7 +391,7 @@ export default function UrlGeneratorPage() {
             {files.length > 0 && (
               <p className="text-xs text-slate-500 mt-2">{summarizeSelection(files)}</p>
             )}
-          </button>
+          </div>
 
           <Button
             type="button"
