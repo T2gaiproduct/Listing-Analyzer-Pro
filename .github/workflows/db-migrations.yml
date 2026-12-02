@@ -1,6 +1,12 @@
 # Fails a PR when lib/db/src/schema changed without a committed migration, when an
 # already-committed migration file was edited, or when migrations don't apply cleanly
 # to an empty Postgres 16 (same major version as the server).
+#
+# On pull requests, and on pushes to any branch other than main, a missing or stale
+# Drizzle snapshot is repaired when existing migration SQL already covers the schema
+# diff. The repair commits only meta/*_snapshot.json and pushes it to the head branch
+# (same-repo PRs). Forks are not pushed. main is never auto-fixed. A schema change
+# with no covering migration SQL still fails, and no SQL file is created.
 name: DB migrations
 
 on:
@@ -9,7 +15,13 @@ on:
   push:
     branches: [main, staging]
 
+permissions:
+  contents: write
+
 concurrency:
+  # Keep pull_request and push in separate groups. A repair push starts a new
+  # pull_request run on the updated head; that run must not be cancelled by the
+  # push event. A second repair is skipped when the latest commit is the bot's.
   group: db-migrations-${{ github.ref }}
   cancel-in-progress: true
 
@@ -33,6 +45,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # Same-repo PRs are checked out on the head branch so a snapshot commit
+          # can be pushed. Forks and branch pushes keep the default ref.
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || github.ref }}
+
+      - name: Fetch pull request base
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
 
       - uses: pnpm/action-setup@v4
         with:
@@ -46,7 +65,65 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Schema changes have a migration (pnpm db:check)
+        id: dbcheck
+        # main fails immediately. Other refs continue so a snapshot-only failure
+        # can be repaired below; a real missing migration still fails the job.
+        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
         run: pnpm run db:check
+
+      - name: Repair missing or stale snapshot
+        id: repair
+        # Never on main, never on a PR whose head is main, and never for forks
+        # (GITHUB_TOKEN cannot push to a fork).
+        if: >-
+          steps.dbcheck.outcome == 'failure' &&
+          github.ref != 'refs/heads/main' &&
+          github.head_ref != 'main' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          REPAIR_BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          last_subject=$(git log -1 --format=%s)
+          if printf '%s\n' "$last_subject" | grep -F -q '[db-snapshot-bot]'; then
+            echo "Refusing to auto-fix: the latest commit is already a snapshot repair."
+            exit 1
+          fi
+          node lib/db/scripts/repair-migration-snapshot.mjs
+          pnpm run db:check
+          other=$(git status --porcelain | while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            path=${line:3}
+            case "$path" in
+              lib/db/migrations/meta/[0-9][0-9][0-9][0-9]_snapshot.json) ;;
+              *) printf '%s\n' "$line" ;;
+            esac
+          done)
+          if [ -n "$other" ]; then
+            echo "Refusing to commit changes that are not a drizzle snapshot:"
+            printf '%s\n' "$other"
+            exit 1
+          fi
+          git add -- lib/db/migrations/meta/*_snapshot.json
+          if git diff --cached --quiet; then
+            echo "Snapshot repair did not change any snapshot file."
+            exit 1
+          fi
+          if [ -z "${REPAIR_BRANCH}" ] || [ "${REPAIR_BRANCH}" = "main" ]; then
+            echo "Refusing to push a snapshot repair onto main."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(db): regenerate drizzle snapshot [db-snapshot-bot]" -m "Existing migration SQL already covers the schema diff. This commit only updates the Drizzle snapshot under lib/db/migrations/meta. No migration SQL or journal entry was created or edited."
+          git push origin "HEAD:${REPAIR_BRANCH}"
+
+      - name: db:check must pass
+        if: steps.dbcheck.outcome == 'failure' && steps.repair.outcome != 'success'
+        run: |
+          echo "db:check failed."
+          echo "main is never auto-fixed. Fork PRs are not pushed. A schema change with no migration SQL is not given one."
+          exit 1
 
       - name: Committed migrations were not edited or removed
         if: github.event_name == 'pull_request'
