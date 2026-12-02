@@ -49,6 +49,7 @@ import { BuildBrandProductSearch, type BuildBrandProductPick } from "@/component
 import {
   BuildBrandUploadAttributesSection,
   UPLOAD_TAB_FIELD_CLASS,
+  type BuildBrandUploadAttributesHandle,
 } from "@/components/build-brand-upload-attributes-section";
 import type { BuildBrandStartEntry } from "@/components/build-brand-start-drawer";
 import { BuildBrandExportStep } from "@/components/build-brand-export-step";
@@ -669,6 +670,7 @@ export default function AuditWorkflow() {
   const lastRestoredAtRef = useRef<string | null>(null);
   const stepRestoredForAuditIdRef = useRef<number | null>(null);
   const forceUploadStepRef = useRef(false);
+  const uploadAttributesRef = useRef<BuildBrandUploadAttributesHandle | null>(null);
 
   /* ── Upload step state ── */
   const fileRef    = useRef<HTMLInputElement>(null);
@@ -1982,6 +1984,16 @@ export default function AuditWorkflow() {
         toast({ title: "Category required", description: "Please select a category.", variant: "destructive" });
         return;
       }
+      const attrCheck = uploadAttributesRef.current?.validateMandatory();
+      if (attrCheck && !attrCheck.ok) {
+        setIsCreating(false);
+        toast({
+          title: "Required attributes missing",
+          description: `Fill: ${attrCheck.missing.slice(0, 5).join(", ")}${attrCheck.missing.length > 5 ? ` (+${attrCheck.missing.length - 5} more)` : ""}`,
+          variant: "destructive",
+        });
+        return;
+      }
       const draftBody = buildAuditDraftBody(projectName, productName, brandName, category, uploadedImages, productDescription);
       if (!draftBody) {
         setIsCreating(false);
@@ -2004,6 +2016,37 @@ export default function AuditWorkflow() {
             await persistUploadTabToAudit(audit.id);
           } catch {
             /* logo persistence is best-effort; core draft already saved */
+          }
+          try {
+            const details = uploadAttributesRef.current?.getProductDetails();
+            if (details?.length) {
+              const existingRef =
+                (queryClient.getQueryData(getGetAuditQueryKey(audit.id)) as {
+                  referenceResearch?: ReferenceResearchData | null;
+                } | undefined)?.referenceResearch;
+              await fetchJson(`${basePath}/api/audits/${audit.id}/reference-research`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  slots:
+                    existingRef?.slots
+                    ?? Array.from({ length: 6 }, () => ({ url: "", notes: "" })),
+                  intelligence: existingRef?.intelligence,
+                  productDetails: details
+                    .map((row) => ({
+                      attribute: row.attribute.trim(),
+                      value: row.value.trim(),
+                    }))
+                    .filter((row) => row.attribute && row.value),
+                  analyzedAt: existingRef?.analyzedAt,
+                  fetchErrors: existingRef?.fetchErrors,
+                  brandLogoUrl: existingRef?.brandLogoUrl,
+                } satisfies ReferenceResearchData),
+              });
+              void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(audit.id) });
+            }
+          } catch {
+            /* attributes already partially saved via blur persist when audit existed */
           }
           toast({ title: "Project created!", description: `Saved as "${audit.projectName || audit.productName}"` });
           setActiveStep(3);
@@ -2384,10 +2427,20 @@ export default function AuditWorkflow() {
         toast({ title: "Category required", description: "Please select a category before continuing.", variant: "destructive" });
         return;
       }
+      const attrCheck = uploadAttributesRef.current?.validateMandatory();
+      if (attrCheck && !attrCheck.ok) {
+        toast({
+          title: "Required attributes missing",
+          description: `Fill: ${attrCheck.missing.slice(0, 5).join(", ")}${attrCheck.missing.length > 5 ? ` (+${attrCheck.missing.length - 5} more)` : ""}`,
+          variant: "destructive",
+        });
+        return;
+      }
       if (currentAuditId === null) {
         handleCreate();
         return;
       }
+      void uploadAttributesRef.current?.flushPersist();
     }
     const next = nextBuildBrandUiStep(activeStep, mergeGraphicsAplusSteps);
     if (next) {
@@ -2805,6 +2858,7 @@ export default function AuditWorkflow() {
 
                 <BuildBrandUploadAttributesSection
                   key={currentAuditId ?? "new-upload"}
+                  ref={uploadAttributesRef}
                   auditId={currentAuditId}
                   initialData={
                     (auditData as { referenceResearch?: ReferenceResearchData | null } | undefined)
