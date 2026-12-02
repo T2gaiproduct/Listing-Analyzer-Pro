@@ -10,15 +10,20 @@ Whenever a task needs a database change (new/changed/removed table, column, inde
 
 1. Edit the Drizzle schema in `lib/db/src/schema/` (never write SQL by hand for schema changes).
 2. Immediately run in the terminal: `pnpm db:generate`
-   - This writes a new file in `lib/db/migrations/` plus `lib/db/migrations/meta/*`.
-3. Run `pnpm db:check` and make sure it passes.
+   - This is the only way to create files in `lib/db/migrations/`. Migration SQL (`*.sql`), drizzle snapshots (`meta/*_snapshot.json`), and `meta/_journal.json` must be created by that command. Never hand-write them and never hand-edit them.
+   - Never edit a migration, snapshot, or journal entry that is already committed. Add a new migration by running `pnpm db:generate` again.
+   - If `pnpm db:generate` fails, STOP and report the error to the developer. Do not work around the failure by writing SQL, a snapshot, or journal JSON yourself.
+3. Run `pnpm run db:check` and confirm it passes before committing.
 4. If a local `DATABASE_URL` is set, run `pnpm db:migrate` to apply it locally and test.
 5. Commit the schema change, the code that uses it, AND the new files in `lib/db/migrations/` in the same commit, then push.
+   - The commit must include both the new `lib/db/migrations/*.sql` file and the matching `lib/db/migrations/meta/*_snapshot.json` (and the `meta/_journal.json` update that `pnpm db:generate` wrote).
 
 Never:
+- hand-write or hand-edit `lib/db/migrations/*.sql`, `lib/db/migrations/meta/*_snapshot.json`, or `lib/db/migrations/meta/_journal.json`;
+- edit or delete an already-committed migration (create a new one by running `pnpm db:generate` instead);
+- if `pnpm db:generate` fails, invent a workaround — stop and report the error;
 - run `drizzle-kit push`, `pnpm --filter @workspace/db run push`, or `push-force` against staging or live;
-- edit or delete an existing file in `lib/db/migrations/` (create a new migration instead);
 - run hand-written `.sql` / `psql` schema changes on staging or live;
 - run `deploy.sh` on the live server (it is for the staging server only; live uses `scripts/deploy-live.sh`).
 
-Before saying a database change is done, confirm the commit includes a new `lib/db/migrations/*.sql` file.
+Before saying a database change is done, confirm `pnpm run db:check` passed and the commit includes both a new `lib/db/migrations/*.sql` file and its `lib/db/migrations/meta` snapshot.
