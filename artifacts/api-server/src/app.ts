@@ -112,9 +112,26 @@ app.use(cookieParser());
 app.post(
   "/api/url-generator/export",
   express.raw({
-    type: ["application/zip", "application/x-zip-compressed", "application/octet-stream"],
+    // Accept any content-type — browsers/proxies vary (application/zip, octet-stream, empty).
+    type: () => true,
     limit: "100mb",
   }),
+  (err: unknown, _req, res, next) => {
+    const payloadErr = err as { type?: string; status?: number; message?: string };
+    if (payloadErr?.type === "entity.too.large" || payloadErr?.status === 413) {
+      res.status(413).json({
+        error: "ZIP is too large (max 100MB). Upload fewer images or a smaller archive.",
+      });
+      return;
+    }
+    if (err) {
+      res.status(400).json({
+        error: payloadErr?.message?.trim() || "Could not read upload body.",
+      });
+      return;
+    }
+    next();
+  },
   clerkMiddlewareSafe((req) => clerkMiddlewareOptionsForRequest(req)),
   nativeAuthMiddleware,
   (req, res) => {

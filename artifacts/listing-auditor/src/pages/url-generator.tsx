@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { buildStoreZip, filesToZipEntries, isImageFileName } from "@/lib/build-store-zip";
-import { apiFetch } from "@/lib/api-fetch";
+import { apiFetch, ApiFetchError, readApiJson } from "@/lib/api-fetch";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -13,10 +13,31 @@ type StatusResponse = { dropboxConfigured: boolean };
 
 async function fetchStatus(): Promise<StatusResponse> {
   const res = await apiFetch(`${basePath}/api/url-generator/status`);
-  if (!res.ok) {
-    throw new Error("Could not check Dropbox status");
+  return readApiJson<StatusResponse>(res);
+}
+
+async function readExportError(res: Response): Promise<string> {
+  const text = await res.text();
+  if (!text.trim()) {
+    return res.status === 404
+      ? "URL Generator API is missing on the server. Deploy/restart the API from the pradyuman branch, then try again."
+      : `Server error (${res.status}) with empty body. Check API/pm2 logs and nginx upload limits.`;
   }
-  return res.json();
+  if (text.trimStart().startsWith("<")) {
+    if (res.status === 413) {
+      return "Upload rejected as too large (413). Lower nginx client_max_body_size or upload a smaller ZIP.";
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      return `API timed out or is unavailable (${res.status}). Dropbox upload may need a longer nginx/proxy timeout, or restart pm2.`;
+    }
+    return `API returned a web page instead of JSON (${res.status}). Redeploy/restart the API so /api/url-generator/export is live.`;
+  }
+  try {
+    const data = JSON.parse(text) as { error?: string; message?: string };
+    return data.error ?? data.message ?? `Export failed (${res.status})`;
+  } catch {
+    return text.slice(0, 240) || `Export failed (${res.status})`;
+  }
 }
 
 async function packFilesToZipBlob(files: File[]): Promise<Blob> {
@@ -78,23 +99,18 @@ export default function UrlGeneratorPage() {
     setBusy(true);
     try {
       const zipBlob = await packFilesToZipBlob(files);
+      const zipBytes = zipBlob instanceof Blob ? zipBlob : new Blob([zipBlob], { type: "application/zip" });
       const res = await apiFetch(`${basePath}/api/url-generator/export`, {
         method: "POST",
         headers: {
           "Content-Type": "application/zip",
+          Accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json",
         },
-        body: zipBlob,
+        body: zipBytes,
       });
 
       if (!res.ok) {
-        let message = "Export failed";
-        try {
-          const data = await res.json() as { error?: string };
-          if (data.error) message = data.error;
-        } catch {
-          /* ignore */
-        }
-        throw new Error(message);
+        throw new Error(await readExportError(res));
       }
 
       const blob = await res.blob();
@@ -117,9 +133,15 @@ export default function UrlGeneratorPage() {
           : "Dropbox links Excel downloaded.",
       });
     } catch (err) {
+      const description =
+        err instanceof ApiFetchError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Try again";
       toast({
         title: "URL Generator failed",
-        description: err instanceof Error ? err.message : "Try again",
+        description,
         variant: "destructive",
       });
     } finally {
