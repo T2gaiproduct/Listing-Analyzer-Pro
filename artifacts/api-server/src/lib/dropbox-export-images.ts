@@ -312,7 +312,11 @@ async function uploadBufferOnce(buffer: Buffer, dropboxPath: string): Promise<vo
   }
 }
 
-/** Upload bytes and return a Dropbox share URL (www.dropbox.com style, not dl.direct). */
+/**
+ * Upload bytes and return a direct Dropbox image URL
+ * (`dl.dropboxusercontent.com` + `raw=1`) so Excel / browser open the image,
+ * not the Dropbox preview page (profile / Share chrome).
+ */
 export async function uploadBufferAndCreateDropboxShareUrl(
   buffer: Buffer,
   dropboxPath: string,
@@ -332,7 +336,7 @@ export async function uploadBufferAndCreateDropboxShareUrl(
           },
         },
       );
-      if (created.url) return created.url;
+      if (created.url) return toDirectDropboxImageUrl(created.url);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (err instanceof DropboxWriteRateLimitError || isDropboxWriteRateLimit(msg)) {
@@ -351,7 +355,7 @@ export async function uploadBufferAndCreateDropboxShareUrl(
     if (!existing) {
       throw new Error("Dropbox shared link missing after upload");
     }
-    return existing;
+    return toDirectDropboxImageUrl(existing);
   });
 }
 
