@@ -175,7 +175,7 @@ export function ProductExplorerOverviewPreview({
         </div>
       </div>
 
-      {hasAttributes && !uploadSummary ? <SpecificationsFeaturesSection rows={rows} /> : null}
+      {hasAttributes ? <SpecificationsFeaturesSection rows={rows} /> : null}
     </div>
   );
 }

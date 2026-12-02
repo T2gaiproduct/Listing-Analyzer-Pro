@@ -73,7 +73,73 @@ function isDropboxExpiredAuthError(message: string): boolean {
   return /expired_access_token|invalid_access_token/i.test(message);
 }
 
+export class DropboxWriteRateLimitError extends Error {
+  retryAfterSec: number;
+  constructor(retryAfterSec: number, detail?: string) {
+    super(
+      detail?.trim()
+        || `Dropbox rate limit (too_many_write_operations). Retry after ${retryAfterSec}s.`,
+    );
+    this.name = "DropboxWriteRateLimitError";
+    this.retryAfterSec = Math.max(1, retryAfterSec);
+  }
+}
+
+function parseDropboxRetryAfterSec(raw: string, fallback = 1): number {
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: { retry_after?: number };
+      retry_after?: number;
+    };
+    const value = parsed.error?.retry_after ?? parsed.retry_after;
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      return Math.ceil(value);
+    }
+  } catch {
+    const match = /"retry_after"\s*:\s*(\d+)/i.exec(raw);
+    if (match?.[1]) return Math.max(1, Number.parseInt(match[1], 10));
+  }
+  return fallback;
+}
+
+function isDropboxWriteRateLimit(summary: string): boolean {
+  return /too_many_write_operations|too_many_requests|rate.?limit/i.test(summary);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Retry Dropbox write/share calls when Dropbox returns too_many_write_operations. */
+export async function withDropboxWriteRetry<T>(
+  label: string,
+  fn: () => Promise<T>,
+  maxAttempts = 8,
+): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const retryAfter =
+        err instanceof DropboxWriteRateLimitError
+          ? err.retryAfterSec
+          : isDropboxWriteRateLimit(err instanceof Error ? err.message : String(err))
+            ? parseDropboxRetryAfterSec(err instanceof Error ? err.message : String(err), attempt)
+            : null;
+      if (retryAfter == null || attempt >= maxAttempts) throw err;
+      const waitMs = Math.min(30_000, retryAfter * 1000 + attempt * 250);
+      await sleep(waitMs);
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(`${label} failed`);
+}
+
 function mapDropboxApiError(status: number, summary: string): Error {
+  if (isDropboxWriteRateLimit(summary) || status === 429) {
+    return new DropboxWriteRateLimitError(parseDropboxRetryAfterSec(summary, 1));
+  }
   const safe = sanitizeDropboxErrorMessage(summary);
   if (/insufficient_scope|missing_scope|not authorized/i.test(safe)) {
     return new Error(
@@ -165,54 +231,66 @@ async function uploadLocalFile(token: string, localPath: string, dropboxPath: st
 }
 
 async function uploadLocalFileWithBearer(localPath: string, dropboxPath: string): Promise<void> {
-  const token = await getDropboxBearerTokenForExport();
-  try {
-    await uploadLocalFile(token, localPath, dropboxPath);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (hasDropboxRefreshTokenConfig() && isDropboxExpiredAuthError(msg)) {
-      invalidateDropboxAccessTokenCache();
-      const next = await getDropboxBearerTokenForExport();
-      await uploadLocalFile(next, localPath, dropboxPath);
-      return;
+  await withDropboxWriteRetry(`upload file ${dropboxPath}`, async () => {
+    const token = await getDropboxBearerTokenForExport();
+    try {
+      await uploadLocalFile(token, localPath, dropboxPath);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (hasDropboxRefreshTokenConfig() && isDropboxExpiredAuthError(msg)) {
+        invalidateDropboxAccessTokenCache();
+        const next = await getDropboxBearerTokenForExport();
+        await uploadLocalFile(next, localPath, dropboxPath);
+        return;
+      }
+      throw err;
     }
-    throw err;
-  }
+  });
 }
 
 async function getOrCreateSharedLink(dropboxPath: string): Promise<string> {
-  try {
-    const created = await dropboxApiWithBearer<{ url: string }>(
-      "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings",
-      {
-        path: dropboxPath,
-        settings: {
-          requested_visibility: "public",
-          audience: "public",
-          access: "viewer",
+  return withDropboxWriteRetry(`share ${dropboxPath}`, async () => {
+    try {
+      const created = await dropboxApiWithBearer<{ url: string }>(
+        "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings",
+        {
+          path: dropboxPath,
+          settings: {
+            requested_visibility: "public",
+            audience: "public",
+            access: "viewer",
+          },
         },
-      },
-    );
-    if (created.url) return toDirectDropboxImageUrl(created.url);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!/shared_link_already_exists|already_has_a_shared_link/i.test(msg)) {
-      throw err;
+      );
+      if (created.url) return toDirectDropboxImageUrl(created.url);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof DropboxWriteRateLimitError || isDropboxWriteRateLimit(msg)) {
+        throw err;
+      }
+      if (!/shared_link_already_exists|already_has_a_shared_link/i.test(msg)) {
+        throw err;
+      }
     }
-  }
 
-  const listed = await dropboxApiWithBearer<{ links: Array<{ url: string }> }>(
-    "https://api.dropboxapi.com/2/sharing/list_shared_links",
-    { path: dropboxPath, direct_only: true },
-  );
-  const existing = listed.links?.[0]?.url;
-  if (!existing) {
-    throw new Error("Dropbox shared link missing after upload");
-  }
-  return toDirectDropboxImageUrl(existing);
+    const listed = await dropboxApiWithBearer<{ links: Array<{ url: string }> }>(
+      "https://api.dropboxapi.com/2/sharing/list_shared_links",
+      { path: dropboxPath, direct_only: true },
+    );
+    const existing = listed.links?.[0]?.url;
+    if (!existing) {
+      throw new Error("Dropbox shared link missing after upload");
+    }
+    return toDirectDropboxImageUrl(existing);
+  });
 }
 
 async function uploadBufferToDropbox(buffer: Buffer, dropboxPath: string): Promise<string> {
+  await withDropboxWriteRetry(`upload ${dropboxPath}`, () => uploadBufferOnce(buffer, dropboxPath));
+  return getOrCreateSharedLink(dropboxPath);
+}
+
+async function uploadBufferOnce(buffer: Buffer, dropboxPath: string): Promise<void> {
   const token = await getDropboxBearerTokenForExport();
   const res = await fetch("https://content.dropboxapi.com/2/files/upload", {
     method: "POST",
@@ -230,65 +308,55 @@ async function uploadBufferToDropbox(buffer: Buffer, dropboxPath: string): Promi
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw mapDropboxApiError(res.status, errText.slice(0, 300));
+    throw mapDropboxApiError(res.status, errText.slice(0, 500));
   }
-  return getOrCreateSharedLink(dropboxPath);
 }
 
-/** Upload bytes and return a Dropbox share URL (www.dropbox.com style, not dl.direct). */
+/**
+ * Upload bytes and return a direct Dropbox image URL
+ * (`dl.dropboxusercontent.com` + `raw=1`) so Excel / browser open the image,
+ * not the Dropbox preview page (profile / Share chrome).
+ */
 export async function uploadBufferAndCreateDropboxShareUrl(
   buffer: Buffer,
   dropboxPath: string,
 ): Promise<string> {
-  const token = await getDropboxBearerTokenForExport();
-  const res = await fetch("https://content.dropboxapi.com/2/files/upload", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/octet-stream",
-      "Dropbox-API-Arg": JSON.stringify({
-        path: dropboxPath,
-        mode: "overwrite",
-        autorename: false,
-        mute: true,
-      }),
-    },
-    body: buffer,
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw mapDropboxApiError(res.status, errText.slice(0, 300));
-  }
+  await withDropboxWriteRetry(`upload ${dropboxPath}`, () => uploadBufferOnce(buffer, dropboxPath));
 
-  try {
-    const created = await dropboxApiWithBearer<{ url: string }>(
-      "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings",
-      {
-        path: dropboxPath,
-        settings: {
-          requested_visibility: "public",
-          audience: "public",
-          access: "viewer",
+  return withDropboxWriteRetry(`share ${dropboxPath}`, async () => {
+    try {
+      const created = await dropboxApiWithBearer<{ url: string }>(
+        "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings",
+        {
+          path: dropboxPath,
+          settings: {
+            requested_visibility: "public",
+            audience: "public",
+            access: "viewer",
+          },
         },
-      },
-    );
-    if (created.url) return created.url;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!/shared_link_already_exists|already_has_a_shared_link/i.test(msg)) {
-      throw err;
+      );
+      if (created.url) return toDirectDropboxImageUrl(created.url);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof DropboxWriteRateLimitError || isDropboxWriteRateLimit(msg)) {
+        throw err;
+      }
+      if (!/shared_link_already_exists|already_has_a_shared_link/i.test(msg)) {
+        throw err;
+      }
     }
-  }
 
-  const listed = await dropboxApiWithBearer<{ links: Array<{ url: string }> }>(
-    "https://api.dropboxapi.com/2/sharing/list_shared_links",
-    { path: dropboxPath, direct_only: true },
-  );
-  const existing = listed.links?.[0]?.url;
-  if (!existing) {
-    throw new Error("Dropbox shared link missing after upload");
-  }
-  return existing;
+    const listed = await dropboxApiWithBearer<{ links: Array<{ url: string }> }>(
+      "https://api.dropboxapi.com/2/sharing/list_shared_links",
+      { path: dropboxPath, direct_only: true },
+    );
+    const existing = listed.links?.[0]?.url;
+    if (!existing) {
+      throw new Error("Dropbox shared link missing after upload");
+    }
+    return toDirectDropboxImageUrl(existing);
+  });
 }
 
 export function getDropboxExportPrefix(): string {

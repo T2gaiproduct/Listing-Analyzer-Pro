@@ -77,10 +77,27 @@ const PROVIDERS = [
   },
 ];
 
+const DEFAULT_OPENAI_IMAGE_MODEL = "gpt-image-2.6-sunburst";
+
+/** Retired OpenAI image models → current Image API replacement. */
+const SHUTDOWN_OPENAI_IMAGE_MODELS: Record<string, string> = {
+  "gpt-image-1": DEFAULT_OPENAI_IMAGE_MODEL,
+  "gpt-image-1-mini": DEFAULT_OPENAI_IMAGE_MODEL,
+  "gpt-image-1.5": DEFAULT_OPENAI_IMAGE_MODEL,
+  "gpt-image-1.5-2025-12-16": DEFAULT_OPENAI_IMAGE_MODEL,
+  "chatgpt-image-latest": DEFAULT_OPENAI_IMAGE_MODEL,
+};
+
+function resolveOpenAiImageModel(model: string | undefined | null): string {
+  const raw = (model ?? "").trim() || DEFAULT_OPENAI_IMAGE_MODEL;
+  return SHUTDOWN_OPENAI_IMAGE_MODELS[raw] ?? raw;
+}
+
 const OPENAI_IMAGE_MODELS = [
-  { value: "gpt-image-1.5", label: "GPT Image 1.5 (Recommended)" },
-  { value: "gpt-image-1", label: "GPT Image 1" },
-  { value: "gpt-image-1-mini", label: "GPT Image 1 Mini" },
+  { value: "gpt-image-2.6-sunburst", label: "GPT Image 2.6 Sunburst (Recommended)" },
+  { value: "gpt-image-2.6-flare", label: "GPT Image 2.6 Flare" },
+  { value: "gpt-image-2.5-sunburst", label: "GPT Image 2.5 Sunburst" },
+  { value: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare" },
   { value: "dall-e-3", label: "DALL-E 3" },
   { value: "dall-e-2", label: "DALL-E 2 (Legacy)" },
 ];
@@ -91,7 +108,8 @@ const GEMINI_IMAGE_MODELS = [
 ];
 
 const REPLIT_IMAGE_MODELS = [
-  { value: "gpt-image-1", label: "GPT Image 1" },
+  { value: "gpt-image-2.6-sunburst", label: "GPT Image 2.6 Sunburst (Recommended)" },
+  { value: "gpt-image-2.6-flare", label: "GPT Image 2.6 Flare" },
 ];
 
 const CLAUDE_CHAT_MODELS = [
@@ -117,9 +135,9 @@ export default function AdminSettingsAI() {
     gemini_api_key: "",
     claude_api_key: "",
     claude_chat_model: "claude-sonnet-4-20250514",
-    openai_image_model: "gpt-image-1.5",
+    openai_image_model: DEFAULT_OPENAI_IMAGE_MODEL,
     gemini_image_model: "gemini-2.5-flash-image",
-    replit_image_model: "gpt-image-1",
+    replit_image_model: DEFAULT_OPENAI_IMAGE_MODEL,
   });
   const [openaiTestStatus, setOpenaiTestStatus] = useState<"idle" | "testing" | "valid" | "invalid">("idle");
   const [geminiTestStatus, setGeminiTestStatus] = useState<"idle" | "testing" | "valid" | "invalid">("idle");
@@ -131,7 +149,16 @@ export default function AdminSettingsAI() {
   const { data } = useQuery({ queryKey: ["admin-settings-ai"], queryFn: () => fetchSettings("ai") });
   useEffect(() => {
     if (!data) return;
-    setForm((f) => ({ ...f, ...data }));
+    setForm((f) => ({
+      ...f,
+      ...data,
+      openai_image_model: resolveOpenAiImageModel(
+        (data as { openai_image_model?: string }).openai_image_model,
+      ),
+      replit_image_model: resolveOpenAiImageModel(
+        (data as { replit_image_model?: string }).replit_image_model,
+      ),
+    }));
     const hydrated = hydrateCustomProvidersFromSettings(data);
     setCustomProviders(hydrated.providers);
     setUseCaseRouting(hydrated.routing);
@@ -426,7 +453,7 @@ export default function AdminSettingsAI() {
                   ))}
                 </select>
                 <p className="text-xs text-slate-500 mt-1">
-                  The image model used for generating and editing images. GPT Image 1.5 is recommended for best quality.
+                  The image model used for generating and editing images. GPT Image 2.6 Sunburst is recommended (gpt-image-1.5 was shut down by OpenAI).
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -655,9 +682,9 @@ export default function AdminSettingsAI() {
                 gemini_api_key: "",
                 claude_api_key: "",
                 claude_chat_model: "claude-sonnet-4-20250514",
-                openai_image_model: "gpt-image-1.5",
+                openai_image_model: DEFAULT_OPENAI_IMAGE_MODEL,
                 gemini_image_model: "gemini-2.5-flash-image",
-                replit_image_model: "gpt-image-1",
+                replit_image_model: DEFAULT_OPENAI_IMAGE_MODEL,
               });
               toast({ title: "Reset to defaults" });
             }}

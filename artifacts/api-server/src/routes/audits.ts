@@ -9,6 +9,7 @@ import {
   productProfilesTable,
   normalizeReferenceResearchData,
   referenceResearchDataSchema,
+  validateMandatoryUploadProductDetails,
 } from "@workspace/db";
 import {
   CreateAuditBody,
@@ -1705,13 +1706,30 @@ router.patch("/audits/:id/reference-research", requireAuth, resolveTeamAndWorksp
   const audit = await loadScopedAudit(req, id, "write");
   if (!audit) { res.status(404).json({ error: "Audit not found" }); return; }
 
-  const parsed = referenceResearchDataSchema.safeParse(req.body);
+  const rawBody = (req.body ?? {}) as Record<string, unknown>;
+  const enforceMandatoryAttributes = rawBody.enforceMandatoryAttributes === true;
+  const { enforceMandatoryAttributes: _enforceFlag, ...researchBody } = rawBody;
+
+  const parsed = referenceResearchDataSchema.safeParse(researchBody);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
 
   const referenceResearch = normalizeReferenceResearchData(parsed.data);
+
+  if (enforceMandatoryAttributes) {
+    const validation = validateMandatoryUploadProductDetails(referenceResearch.productDetails);
+    if (!validation.ok) {
+      res.status(400).json({
+        error: validation.errors[0]?.message
+          ?? "Required product attributes are missing or invalid",
+        missing: validation.missing,
+        errors: validation.errors,
+      });
+      return;
+    }
+  }
 
   const [updated] = await db
     .update(auditsTable)

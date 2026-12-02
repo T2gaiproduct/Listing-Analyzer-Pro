@@ -1,11 +1,19 @@
 import path from "node:path";
 import AdmZip from "adm-zip";
 import ExcelJS from "exceljs";
+import pLimit from "p-limit";
 import {
   getDropboxExportPrefix,
   isDropboxExcelExportEnabled,
   uploadBufferAndCreateDropboxShareUrl,
 } from "./dropbox-export-images.js";
+
+/**
+ * Keep Dropbox write concurrency low — Dropbox returns
+ * too_many_write_operations when many uploads hit the same namespace.
+ * Background jobs already avoid nginx 504, so speed is less critical than reliability.
+ */
+const DROPBOX_UPLOAD_CONCURRENCY = 2;
 
 const IMAGE_EXT = new Set([
   ".jpg",
@@ -78,6 +86,7 @@ export function groupImagesFromZip(zipBuffer: Buffer): FolderImages {
 export async function uploadFolderImagesToDropbox(opts: {
   userId: string;
   folders: FolderImages;
+  onImageUploaded?: () => void;
 }): Promise<UrlGeneratorProductRow[]> {
   if (!isDropboxExcelExportEnabled()) {
     throw new Error(
@@ -87,31 +96,40 @@ export async function uploadFolderImagesToDropbox(opts: {
 
   const batchId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const prefix = `${getDropboxExportPrefix()}/url-generator/${sanitizeSegment(opts.userId)}/${batchId}`;
-  const rows: UrlGeneratorProductRow[] = [];
-
+  const limit = pLimit(DROPBOX_UPLOAD_CONCURRENCY);
   const folderNames = [...opts.folders.keys()].sort(naturalCompare);
-  for (const folderName of folderNames) {
-    const images = opts.folders.get(folderName) ?? [];
-    if (!images.length) continue;
 
-    const safeFolder = sanitizeSegment(folderName);
-    const links: string[] = [];
-    for (let i = 0; i < images.length; i++) {
-      const image = images[i]!;
-      const dropboxPath = `${prefix}/${safeFolder}/${String(i + 1).padStart(2, "0")}_${sanitizeSegment(image.filename)}`;
-      const url = await uploadBufferAndCreateDropboxShareUrl(image.buffer, dropboxPath);
-      links.push(url);
-    }
+  const rowResults = await Promise.all(
+    folderNames.map(async (folderName) => {
+      const images = opts.folders.get(folderName) ?? [];
+      if (!images.length) return null;
 
-    rows.push({
-      itemSku: folderName,
-      productFolder: folderName,
-      image1Name: images[0]!.filename,
-      dropboxLinks: links,
-    });
-  }
+      const safeFolder = sanitizeSegment(folderName);
+      const linkSlots = await Promise.all(
+        images.map((image, i) =>
+          limit(async () => {
+            const dropboxPath = `${prefix}/${safeFolder}/${String(i + 1).padStart(2, "0")}_${sanitizeSegment(image.filename)}`;
+            const url = await uploadBufferAndCreateDropboxShareUrl(image.buffer, dropboxPath);
+            opts.onImageUploaded?.();
+            return { index: i, url };
+          }),
+        ),
+      );
 
-  return rows;
+      const dropboxLinks = linkSlots
+        .sort((a, b) => a.index - b.index)
+        .map((slot) => slot.url);
+
+      return {
+        itemSku: folderName,
+        productFolder: folderName,
+        image1Name: images[0]!.filename,
+        dropboxLinks,
+      } satisfies UrlGeneratorProductRow;
+    }),
+  );
+
+  return rowResults.filter((row): row is UrlGeneratorProductRow => row != null);
 }
 
 export async function buildUrlGeneratorExcel(rows: UrlGeneratorProductRow[]): Promise<Buffer> {

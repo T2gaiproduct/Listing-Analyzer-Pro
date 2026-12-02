@@ -24,7 +24,8 @@ export type SellerProductDetail = {
   value: string;
 };
 
-export const SELLER_PRODUCT_DETAIL_MAX = 24;
+/** Mandatory upload fields (24) + room for custom extras. */
+export const SELLER_PRODUCT_DETAIL_MAX = 48;
 
 export type ReferenceResearchData = {
   slots: ReferenceResearchSlot[];

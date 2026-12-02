@@ -24,7 +24,11 @@ import {
 } from "@workspace/workspace-permissions";
 import {
   accountWorkspacesEnabled,
+  resolveAccountOwnerPlan,
+  resolveAccountWorkspaceLimit,
+  workspaceLimitReachedBody,
   workspacesPlanGateBodyForAccount,
+  ABSOLUTE_MAX_WORKSPACES,
 } from "../lib/plan-workspaces.js";
 import {
   listAccessibleWorkspaces,
@@ -86,7 +90,7 @@ import type { WorkspaceAuthedRequest } from "../middlewares/workspace-auth";
 import { resolveSessionEmail } from "../lib/admin-auth.js";
 
 const router: IRouter = Router();
-const MAX_WORKSPACES_PER_ACCOUNT = 50;
+const MAX_WORKSPACES_PER_ACCOUNT = ABSOLUTE_MAX_WORKSPACES;
 
 interface AuthedRequest extends Request {
   userId: string;
@@ -317,6 +321,8 @@ router.get("/workspaces/overview", requireAuth, async (req, res): Promise<void> 
     };
   }));
 
+  const workspaceLimit = await resolveAccountWorkspaceLimit(accountOwnerId);
+
   res.json({
     totalWorkspaces: owned.length,
     totalMembers: summary.totalMemberships,
@@ -324,7 +330,9 @@ router.get("/workspaces/overview", requireAuth, async (req, res): Promise<void> 
     activeMembers: summary.activeMembers,
     pendingInvites: summary.pendingInvites,
     totalRoles: roles.length,
-    planName: subRow?.planName ?? null,
+    planName: subRow?.planName ?? workspaceLimit.planName ?? null,
+    maxWorkspaces: workspaceLimit.maxWorkspaces,
+    workspacesRemaining: Math.max(0, workspaceLimit.maxWorkspaces - owned.length),
     planCreditsTotal,
     planCredits: {
       auditCredits: planCredits.auditCredits,
@@ -389,6 +397,17 @@ router.post("/workspaces", requireAuth, async (req, res): Promise<void> => {
     .select({ total: count() })
     .from(workspacesTable)
     .where(and(eq(workspacesTable.accountOwnerId, accountOwnerId), eq(workspacesTable.isDeleted, 0)));
+
+  const plan = await resolveAccountOwnerPlan(accountOwnerId);
+  const planLimit = plan.maxWorkspaces;
+  if (Number(total) >= planLimit) {
+    res.status(403).json(await workspaceLimitReachedBody({
+      planName: plan.planName,
+      maxWorkspaces: planLimit,
+      currentCount: Number(total),
+    }));
+    return;
+  }
 
   if (Number(total) >= MAX_WORKSPACES_PER_ACCOUNT) {
     res.status(400).json({ error: `Maximum of ${MAX_WORKSPACES_PER_ACCOUNT} workspaces per account` });

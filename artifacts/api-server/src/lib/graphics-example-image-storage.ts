@@ -5,6 +5,9 @@ import { parseDataUrl } from "./branding-storage.js";
 
 export const GRAPHICS_EXAMPLE_IMAGES_DIR = path.join(IMAGES_DIR, "graphics-examples");
 
+/** Decoded image bytes (data URL payload). Keep in sync with admin upload JSON body limit. */
+export const GRAPHICS_EXAMPLE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+
 export function ensureGraphicsExampleImagesDir(): void {
   if (!fs.existsSync(GRAPHICS_EXAMPLE_IMAGES_DIR)) {
     fs.mkdirSync(GRAPHICS_EXAMPLE_IMAGES_DIR, { recursive: true });
@@ -21,7 +24,9 @@ function extFromBuffer(buffer: Buffer): string {
 
 export function saveGraphicsExampleImage(buffer: Buffer, preferredName?: string): string {
   if (buffer.length === 0) throw new Error("No image data provided");
-  if (buffer.length > 5 * 1024 * 1024) throw new Error("Image too large. Max 5MB.");
+  if (buffer.length > GRAPHICS_EXAMPLE_IMAGE_MAX_BYTES) {
+    throw new Error("Image too large. Max 20MB.");
+  }
 
   ensureGraphicsExampleImagesDir();
   const ext = preferredName?.includes(".")

@@ -3,11 +3,15 @@ import { Check, Loader2, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ProtectedAppImage } from "@/components/protected-app-image";
+import { useToast } from "@/hooks/use-toast";
 import type { GraphicsModuleExampleItem } from "@/lib/graphics-module-examples";
 
 const MAX_EXAMPLES_HINT = 12;
 
 const MAX_REFERENCE_IMAGES = 4;
+
+/** Keep in sync with API GRAPHICS_EXAMPLE_IMAGE_MAX_BYTES. */
+const MAX_STUDIO_EXAMPLE_BYTES = 20 * 1024 * 1024;
 
 type ViewProps = {
   mode: "view";
@@ -161,6 +165,7 @@ function ExampleCard(
   props: { item: GraphicsModuleExampleItem } & GraphicsModuleExamplesGridProps,
 ) {
   const { item } = props;
+  const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const images = exampleImagesFor(item);
@@ -173,10 +178,24 @@ function ExampleCard(
 
   async function handleFile(file: File) {
     if (props.mode !== "admin") return;
+    if (file.size > MAX_STUDIO_EXAMPLE_BYTES) {
+      toast({
+        title: "Upload failed",
+        description: "Image too large. Max 20MB.",
+        variant: "destructive",
+      });
+      return;
+    }
     setLocalBusy(true);
     try {
       const dataUrl = await readFileAsDataUrl(file);
       await props.onUpload(item.templateSlug, dataUrl);
+    } catch (err) {
+      toast({
+        title: "Upload failed",
+        description: err instanceof Error ? err.message : "Could not upload image.",
+        variant: "destructive",
+      });
     } finally {
       setLocalBusy(false);
     }

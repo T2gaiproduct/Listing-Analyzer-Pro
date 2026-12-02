@@ -2,10 +2,10 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link2, Upload, FolderOpen, FileArchive, Loader2, Download, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { buildStoreZip, filesToZipEntries, isImageFileName } from "@/lib/build-store-zip";
-import { apiFetch } from "@/lib/api-fetch";
+import { apiFetch, ApiFetchError, readApiJson } from "@/lib/api-fetch";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -13,10 +13,64 @@ type StatusResponse = { dropboxConfigured: boolean };
 
 async function fetchStatus(): Promise<StatusResponse> {
   const res = await apiFetch(`${basePath}/api/url-generator/status`);
-  if (!res.ok) {
-    throw new Error("Could not check Dropbox status");
+  return readApiJson<StatusResponse>(res);
+}
+
+type JobStatusResponse = {
+  jobId: string;
+  status: "queued" | "running" | "done" | "error";
+  productCount: number;
+  imageCount: number;
+  processedImages: number;
+  error?: string | null;
+  filename?: string | null;
+};
+
+async function readExportError(res: Response): Promise<string> {
+  const text = await res.text();
+  if (!text.trim()) {
+    return res.status === 404
+      ? "URL Generator API is missing on the server. Deploy/restart the API, then try again."
+      : `Server error (${res.status}) with empty body. Check API/pm2 logs and nginx upload limits.`;
   }
-  return res.json();
+  if (text.trimStart().startsWith("<")) {
+    if (res.status === 413) {
+      return "Upload rejected as too large (413). Raise nginx client_max_body_size or upload a smaller ZIP.";
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      return `API timed out or is unavailable (${res.status}) while uploading the ZIP. Raise nginx proxy_read_timeout / client_max_body_size, then retry.`;
+    }
+    return `API returned a web page instead of JSON (${res.status}). Redeploy/restart the API so /api/url-generator/export is live.`;
+  }
+  try {
+    const data = JSON.parse(text) as { error?: string; message?: string };
+    return data.error ?? data.message ?? `Export failed (${res.status})`;
+  } catch {
+    return text.slice(0, 240) || `Export failed (${res.status})`;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function pollJobUntilDone(
+  jobId: string,
+  onProgress: (job: JobStatusResponse) => void,
+): Promise<JobStatusResponse> {
+  const started = Date.now();
+  const maxMs = 30 * 60 * 1000;
+  while (Date.now() - started < maxMs) {
+    const res = await apiFetch(`${basePath}/api/url-generator/jobs/${encodeURIComponent(jobId)}`);
+    const job = await readApiJson<JobStatusResponse>(res);
+    onProgress(job);
+    if (job.status === "done") return job;
+    if (job.status === "error") {
+      throw new Error(job.error?.trim() || "Dropbox URL generation failed");
+    }
+    await sleep(1500);
+  }
+  throw new Error("Timed out waiting for Dropbox uploads. Try fewer images or check Dropbox credentials.");
 }
 
 async function packFilesToZipBlob(files: File[]): Promise<Blob> {
@@ -39,7 +93,7 @@ async function packFilesToZipBlob(files: File[]): Promise<Blob> {
 }
 
 function summarizeSelection(files: File[]): string {
-  if (!files.length) return "No files selected";
+  if (!files.length) return "Click or drop files here";
   if (files.length === 1 && /\.zip$/i.test(files[0]!.name)) {
     return `ZIP: ${files[0]!.name}`;
   }
@@ -52,6 +106,84 @@ function summarizeSelection(files: File[]): string {
   return `${imageCount} image${imageCount === 1 ? "" : "s"} · ${folders.size} folder${folders.size === 1 ? "" : "s"}`;
 }
 
+async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
+  const items = Array.from(dataTransfer.items ?? []);
+  if (!items.length) {
+    return Array.from(dataTransfer.files ?? []);
+  }
+
+  type FileSystemEntryLike = {
+    isFile: boolean;
+    isDirectory: boolean;
+    name: string;
+    fullPath?: string;
+    file: (
+      successCallback: (file: File) => void,
+      errorCallback?: (err: DOMException) => void,
+    ) => void;
+    createReader: () => {
+      readEntries: (
+        successCallback: (entries: FileSystemEntryLike[]) => void,
+        errorCallback?: (err: DOMException) => void,
+      ) => void;
+    };
+  };
+
+  const readAllEntries = async (reader: ReturnType<FileSystemEntryLike["createReader"]>) => {
+    const all: FileSystemEntryLike[] = [];
+    for (;;) {
+      const batch = await new Promise<FileSystemEntryLike[]>((resolve, reject) => {
+        reader.readEntries(resolve, reject);
+      });
+      if (!batch.length) break;
+      all.push(...batch);
+    }
+    return all;
+  };
+
+  const walk = async (entry: FileSystemEntryLike, prefix: string): Promise<File[]> => {
+    if (entry.isFile) {
+      const file = await new Promise<File>((resolve, reject) => {
+        entry.file(resolve, reject);
+      });
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      return [new File([file], file.name, { type: file.type, lastModified: file.lastModified })].map(
+        (f) => {
+          Object.defineProperty(f, "webkitRelativePath", {
+            configurable: true,
+            value: relative,
+          });
+          return f;
+        },
+      );
+    }
+
+    if (entry.isDirectory) {
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const children = await readAllEntries(entry.createReader());
+      const nested = await Promise.all(children.map((child) => walk(child, nextPrefix)));
+      return nested.flat();
+    }
+
+    return [];
+  };
+
+  const collected: File[] = [];
+  for (const item of items) {
+    const rawEntry = (
+      item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }
+    ).webkitGetAsEntry?.();
+    if (rawEntry) {
+      collected.push(...(await walk(rawEntry as unknown as FileSystemEntryLike, "")));
+      continue;
+    }
+    const file = item.getAsFile();
+    if (file) collected.push(file);
+  }
+
+  return collected.length ? collected : Array.from(dataTransfer.files ?? []);
+}
+
 export default function UrlGeneratorPage() {
   const { toast } = useToast();
   const zipInputRef = useRef<HTMLInputElement>(null);
@@ -59,6 +191,8 @@ export default function UrlGeneratorPage() {
   const imagesInputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string>("");
+  const [dragOver, setDragOver] = useState(false);
 
   const { data: status, isLoading: statusLoading } = useQuery({
     queryKey: ["url-generator-status"],
@@ -72,35 +206,52 @@ export default function UrlGeneratorPage() {
 
   async function onGenerate() {
     if (!files.length) {
-      toast({ title: "Choose files first", description: "Upload a ZIP, a folder, or images.", variant: "destructive" });
+      toast({ title: "Choose files first", description: "Drop a ZIP, folder, or images.", variant: "destructive" });
       return;
     }
     setBusy(true);
+    setProgress("Packing upload…");
     try {
       const zipBlob = await packFilesToZipBlob(files);
+      const zipBytes = zipBlob instanceof Blob ? zipBlob : new Blob([zipBlob], { type: "application/zip" });
+      setProgress("Uploading ZIP to server…");
       const res = await apiFetch(`${basePath}/api/url-generator/export`, {
         method: "POST",
         headers: {
           "Content-Type": "application/zip",
+          Accept: "application/json",
         },
-        body: zipBlob,
+        body: zipBytes,
       });
 
       if (!res.ok) {
-        let message = "Export failed";
-        try {
-          const data = await res.json() as { error?: string };
-          if (data.error) message = data.error;
-        } catch {
-          /* ignore */
-        }
-        throw new Error(message);
+        throw new Error(await readExportError(res));
       }
 
-      const blob = await res.blob();
-      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const started = await readApiJson<JobStatusResponse>(res);
+      if (!started.jobId) {
+        throw new Error("Server did not return a job id. Redeploy/restart the API and try again.");
+      }
+
+      setProgress(`Uploading to Dropbox (0/${started.imageCount || "?"})…`);
+      const done = await pollJobUntilDone(started.jobId, (job) => {
+        setProgress(
+          `Uploading to Dropbox (${job.processedImages}/${job.imageCount})…`,
+        );
+      });
+
+      setProgress("Downloading Excel…");
+      const downloadRes = await apiFetch(
+        `${basePath}/api/url-generator/jobs/${encodeURIComponent(done.jobId)}/download`,
+      );
+      if (!downloadRes.ok) {
+        throw new Error(await readExportError(downloadRes));
+      }
+
+      const blob = await downloadRes.blob();
+      const disposition = downloadRes.headers.get("Content-Disposition") ?? "";
       const match = /filename="([^"]+)"/i.exec(disposition);
-      const filename = match?.[1] ?? "url-generator.xlsx";
+      const filename = match?.[1] ?? done.filename ?? "url-generator.xlsx";
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -108,20 +259,24 @@ export default function UrlGeneratorPage() {
       a.click();
       URL.revokeObjectURL(url);
 
-      const products = res.headers.get("X-Url-Generator-Products");
-      const images = res.headers.get("X-Url-Generator-Images");
       toast({
         title: "Excel ready",
-        description: products && images
-          ? `Uploaded ${images} image(s) across ${products} product folder(s) to Dropbox.`
-          : "Dropbox links Excel downloaded.",
+        description: `Uploaded ${done.imageCount} image(s) across ${done.productCount} product folder(s) to Dropbox.`,
       });
+      setProgress("");
     } catch (err) {
+      const description =
+        err instanceof ApiFetchError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Try again";
       toast({
         title: "URL Generator failed",
-        description: err instanceof Error ? err.message : "Try again",
+        description,
         variant: "destructive",
       });
+      setProgress("");
     } finally {
       setBusy(false);
     }
@@ -134,17 +289,11 @@ export default function UrlGeneratorPage() {
           <Link2 className="w-6 h-6 text-orange-500" />
           URL Generator
         </h1>
-        <p className="text-slate-500 text-sm mt-1">
-          Upload product folders, images, or a ZIP. We upload to Dropbox and download an Excel sheet of image URLs.
-        </p>
       </div>
 
       <Card className="border-slate-200 shadow-sm">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Upload</CardTitle>
-          <CardDescription>
-            Each top-level folder becomes one Excel row (Item SKU = folder name). Nested images are included.
-          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {!statusLoading && status && !status.dropboxConfigured && (
@@ -210,12 +359,39 @@ export default function UrlGeneratorPage() {
             onChange={(e) => onPick(e.target.files)}
           />
 
-          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
+          <div
+            onDragEnter={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              void collectDroppedFiles(e.dataTransfer).then((dropped) => {
+                if (dropped.length) setFiles(dropped);
+              });
+            }}
+            className={`w-full rounded-lg border border-dashed px-4 py-8 text-center transition-colors ${
+              dragOver
+                ? "border-orange-400 bg-orange-50"
+                : "border-slate-200 bg-slate-50"
+            }`}
+          >
             <Upload className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm font-medium text-slate-700">{summarizeSelection(files)}</p>
-            <p className="text-xs text-slate-400 mt-1">
-              Excel columns: Item SKU, Product folder, Image 1 name, Image 1…N Dropbox links
+            <p className="text-sm font-medium text-slate-700">
+              Supported: zip, images, normal folder
             </p>
+            {files.length > 0 && (
+              <p className="text-xs text-slate-500 mt-2">{summarizeSelection(files)}</p>
+            )}
           </div>
 
           <Button
@@ -227,7 +403,7 @@ export default function UrlGeneratorPage() {
             {busy ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Uploading & building Excel…
+                {progress || "Working…"}
               </>
             ) : (
               <>
