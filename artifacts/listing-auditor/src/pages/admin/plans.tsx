@@ -47,6 +47,7 @@ interface Plan {
   imageCredits: number;
   auditCredits: number;
   teamMembers: number;
+  maxWorkspaces: number;
   creditAllocations: Record<string, number> | null;
   features: string[];
   excludedFeatures: string[];
@@ -69,6 +70,7 @@ type PlanFormState = {
   textContentCredits: number;
   imageCredits: number;
   teamMembers: number;
+  maxWorkspaces: number;
   featuresText: string;
   excludedFeaturesText: string;
   enabledFeatures: PlanEnabledFeatures;
@@ -95,6 +97,7 @@ const emptyPlan: PlanFormState = {
   textContentCredits: 0,
   imageCredits: 0,
   teamMembers: 1,
+  maxWorkspaces: 1,
   featuresText: "",
   excludedFeaturesText: "",
   enabledFeatures: emptyEnabledFeatures(),
@@ -182,6 +185,20 @@ function PlanForm({
       <div>
         <Label className="text-xs">Team Members</Label>
         <Input className="mt-1 h-8 text-sm" type="number" value={form.teamMembers} onChange={f("teamMembers")} />
+      </div>
+      <div>
+        <Label className="text-xs">Workspace Limit</Label>
+        <Input
+          className="mt-1 h-8 text-sm"
+          type="number"
+          min={1}
+          max={50}
+          value={form.maxWorkspaces}
+          onChange={f("maxWorkspaces")}
+        />
+        <p className="text-[11px] text-slate-400 mt-1">
+          Max workspaces accounts on this plan can create (1–50). Requires Multiple workspaces on.
+        </p>
       </div>
 
       {/* Functional capabilities */}
@@ -397,6 +414,7 @@ export default function AdminPlans() {
         teamMembers: Number(form.teamMembers),
       },
       teamMembers: Number(form.teamMembers),
+      maxWorkspaces: Math.min(50, Math.max(1, Number(form.maxWorkspaces) || 1)),
       features: form.featuresText ? form.featuresText.split(",").map((s) => s.trim()).filter(Boolean) : [],
       excludedFeatures: form.excludedFeaturesText ? form.excludedFeaturesText.split(",").map((s) => s.trim()).filter(Boolean) : [],
       enabledFeatures: sanitizeEnabledFeaturesForPlan(form.name, form.enabledFeatures) ?? form.enabledFeatures,
@@ -420,6 +438,7 @@ export default function AdminPlans() {
       textContentCredits: counts.content,
       imageCredits: counts.images,
       teamMembers: counts.teamMembers,
+      maxWorkspaces: Math.min(50, Math.max(1, Number(plan.maxWorkspaces) || 1)),
       featuresText: (plan.features ?? []).join(", "),
       excludedFeaturesText: (plan.excludedFeatures ?? []).join(", "),
       enabledFeatures: mergeEnabledFeatures(plan),
@@ -533,6 +552,7 @@ export default function AdminPlans() {
                       { label: "Text Content", value: counts.content },
                       { label: "Image Credits", value: counts.images },
                       { label: "Team Members", value: counts.teamMembers },
+                      { label: "Workspaces", value: Math.min(50, Math.max(1, Number(plan.maxWorkspaces) || 1)) },
                     ];
                     return items.map((c) => (
                       <div key={c.label} className="bg-slate-50 rounded-lg p-2">

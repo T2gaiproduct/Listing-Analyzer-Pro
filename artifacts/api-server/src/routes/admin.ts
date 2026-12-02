@@ -934,7 +934,7 @@ router.get("/admin/plan-capabilities", requireAdmin, async (_req, res): Promise<
 });
 
 router.post("/admin/plans", requireAdmin, async (req, res): Promise<void> => {
-  const { name, description, priceMonthly, priceYearly, creditAllocations, teamMembers, features, excludedFeatures, enabledFeatures, isTrial, trialDays, tag, sortOrder, isHighlighted, ctaText } = req.body;
+  const { name, description, priceMonthly, priceYearly, creditAllocations, teamMembers, maxWorkspaces, features, excludedFeatures, enabledFeatures, isTrial, trialDays, tag, sortOrder, isHighlighted, ctaText } = req.body;
   if (!name || typeof name !== "string" || !name.trim()) {
     res.status(400).json({ error: "Plan name is required" });
     return;
@@ -943,6 +943,7 @@ router.post("/admin/plans", requireAdmin, async (req, res): Promise<void> => {
   try {
     const allocations = creditAllocations ?? {};
     const pools = await computePlanPoolsFromAllocations(allocations);
+    const maxWs = Math.min(50, Math.max(1, Number(maxWorkspaces) || 1));
     const [plan] = await db
       .insert(plansTable)
       .values({
@@ -954,6 +955,7 @@ router.post("/admin/plans", requireAdmin, async (req, res): Promise<void> => {
         imageCredits: pools.imageCredits,
         auditCredits: pools.auditCredits,
         teamMembers: teamMembers ?? 1,
+        maxWorkspaces: maxWs,
         creditAllocations: allocations,
         features: features ?? [],
         excludedFeatures: excludedFeatures ?? [],
@@ -982,13 +984,16 @@ router.post("/admin/plans", requireAdmin, async (req, res): Promise<void> => {
 router.patch("/admin/plans/:id", requireAdmin, async (req, res): Promise<void> => {
   const id = parseInt(String(req.params.id ?? ""));
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
-  const { name, description, priceMonthly, priceYearly, creditAllocations, teamMembers, features, excludedFeatures, enabledFeatures, isActive, isTrial, trialDays, tag, sortOrder, isHighlighted, ctaText } = req.body;
+  const { name, description, priceMonthly, priceYearly, creditAllocations, teamMembers, maxWorkspaces, features, excludedFeatures, enabledFeatures, isActive, isTrial, trialDays, tag, sortOrder, isHighlighted, ctaText } = req.body;
   const setObj: Record<string, unknown> = { updatedAt: new Date() };
   if (name !== undefined) setObj.name = typeof name === "string" ? name.trim() : name;
   if (description !== undefined) setObj.description = description;
   if (priceMonthly !== undefined) setObj.priceMonthly = priceMonthly;
   if (priceYearly !== undefined) setObj.priceYearly = priceYearly;
   if (teamMembers !== undefined) setObj.teamMembers = teamMembers;
+  if (maxWorkspaces !== undefined) {
+    setObj.maxWorkspaces = Math.min(50, Math.max(1, Number(maxWorkspaces) || 1));
+  }
   if (excludedFeatures !== undefined) setObj.excludedFeatures = excludedFeatures;
   if (isActive !== undefined) setObj.isActive = isActive;
   if (isTrial !== undefined) setObj.isTrial = isTrial;

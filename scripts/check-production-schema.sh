@@ -45,6 +45,7 @@ invoices:discount_amount
 subscriptions:coupon_code
 subscriptions:discount_amount
 plans:enabled_features
+plans:max_workspaces
 sellermate_agents:id
 sellermate_agents:model
 sellermate_agents:is_deleted

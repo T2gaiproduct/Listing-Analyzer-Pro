@@ -11,6 +11,8 @@ export const plansTable = pgTable("plans", {
   imageCredits: integer("image_credits").notNull().default(0),
   auditCredits: integer("audit_credits").notNull().default(0),
   teamMembers: integer("team_members").notNull().default(1),
+  /** Max workspaces the account may create on this plan (includes default). */
+  maxWorkspaces: integer("max_workspaces").notNull().default(1),
   creditAllocations: jsonb("credit_allocations").$type<Record<string, number>>().notNull().default({}),
   features: jsonb("features").$type<string[]>().notNull().default([]),
   excludedFeatures: jsonb("excluded_features").$type<string[]>().notNull().default([]),
