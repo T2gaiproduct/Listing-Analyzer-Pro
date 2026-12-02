@@ -16,19 +16,29 @@ async function fetchStatus(): Promise<StatusResponse> {
   return readApiJson<StatusResponse>(res);
 }
 
+type JobStatusResponse = {
+  jobId: string;
+  status: "queued" | "running" | "done" | "error";
+  productCount: number;
+  imageCount: number;
+  processedImages: number;
+  error?: string | null;
+  filename?: string | null;
+};
+
 async function readExportError(res: Response): Promise<string> {
   const text = await res.text();
   if (!text.trim()) {
     return res.status === 404
-      ? "URL Generator API is missing on the server. Deploy/restart the API from the pradyuman branch, then try again."
+      ? "URL Generator API is missing on the server. Deploy/restart the API, then try again."
       : `Server error (${res.status}) with empty body. Check API/pm2 logs and nginx upload limits.`;
   }
   if (text.trimStart().startsWith("<")) {
     if (res.status === 413) {
-      return "Upload rejected as too large (413). Lower nginx client_max_body_size or upload a smaller ZIP.";
+      return "Upload rejected as too large (413). Raise nginx client_max_body_size or upload a smaller ZIP.";
     }
     if (res.status === 502 || res.status === 503 || res.status === 504) {
-      return `API timed out or is unavailable (${res.status}). Dropbox upload may need a longer nginx/proxy timeout, or restart pm2.`;
+      return `API timed out or is unavailable (${res.status}) while uploading the ZIP. Raise nginx proxy_read_timeout / client_max_body_size, then retry.`;
     }
     return `API returned a web page instead of JSON (${res.status}). Redeploy/restart the API so /api/url-generator/export is live.`;
   }
@@ -38,6 +48,29 @@ async function readExportError(res: Response): Promise<string> {
   } catch {
     return text.slice(0, 240) || `Export failed (${res.status})`;
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function pollJobUntilDone(
+  jobId: string,
+  onProgress: (job: JobStatusResponse) => void,
+): Promise<JobStatusResponse> {
+  const started = Date.now();
+  const maxMs = 30 * 60 * 1000;
+  while (Date.now() - started < maxMs) {
+    const res = await apiFetch(`${basePath}/api/url-generator/jobs/${encodeURIComponent(jobId)}`);
+    const job = await readApiJson<JobStatusResponse>(res);
+    onProgress(job);
+    if (job.status === "done") return job;
+    if (job.status === "error") {
+      throw new Error(job.error?.trim() || "Dropbox URL generation failed");
+    }
+    await sleep(1500);
+  }
+  throw new Error("Timed out waiting for Dropbox uploads. Try fewer images or check Dropbox credentials.");
 }
 
 async function packFilesToZipBlob(files: File[]): Promise<Blob> {
@@ -80,6 +113,7 @@ export default function UrlGeneratorPage() {
   const imagesInputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string>("");
 
   const { data: status, isLoading: statusLoading } = useQuery({
     queryKey: ["url-generator-status"],
@@ -97,14 +131,16 @@ export default function UrlGeneratorPage() {
       return;
     }
     setBusy(true);
+    setProgress("Packing upload…");
     try {
       const zipBlob = await packFilesToZipBlob(files);
       const zipBytes = zipBlob instanceof Blob ? zipBlob : new Blob([zipBlob], { type: "application/zip" });
+      setProgress("Uploading ZIP to server…");
       const res = await apiFetch(`${basePath}/api/url-generator/export`, {
         method: "POST",
         headers: {
           "Content-Type": "application/zip",
-          Accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json",
+          Accept: "application/json",
         },
         body: zipBytes,
       });
@@ -113,10 +149,30 @@ export default function UrlGeneratorPage() {
         throw new Error(await readExportError(res));
       }
 
-      const blob = await res.blob();
-      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const started = await readApiJson<JobStatusResponse>(res);
+      if (!started.jobId) {
+        throw new Error("Server did not return a job id. Redeploy/restart the API and try again.");
+      }
+
+      setProgress(`Uploading to Dropbox (0/${started.imageCount || "?"})…`);
+      const done = await pollJobUntilDone(started.jobId, (job) => {
+        setProgress(
+          `Uploading to Dropbox (${job.processedImages}/${job.imageCount})…`,
+        );
+      });
+
+      setProgress("Downloading Excel…");
+      const downloadRes = await apiFetch(
+        `${basePath}/api/url-generator/jobs/${encodeURIComponent(done.jobId)}/download`,
+      );
+      if (!downloadRes.ok) {
+        throw new Error(await readExportError(downloadRes));
+      }
+
+      const blob = await downloadRes.blob();
+      const disposition = downloadRes.headers.get("Content-Disposition") ?? "";
       const match = /filename="([^"]+)"/i.exec(disposition);
-      const filename = match?.[1] ?? "url-generator.xlsx";
+      const filename = match?.[1] ?? done.filename ?? "url-generator.xlsx";
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -124,14 +180,11 @@ export default function UrlGeneratorPage() {
       a.click();
       URL.revokeObjectURL(url);
 
-      const products = res.headers.get("X-Url-Generator-Products");
-      const images = res.headers.get("X-Url-Generator-Images");
       toast({
         title: "Excel ready",
-        description: products && images
-          ? `Uploaded ${images} image(s) across ${products} product folder(s) to Dropbox.`
-          : "Dropbox links Excel downloaded.",
+        description: `Uploaded ${done.imageCount} image(s) across ${done.productCount} product folder(s) to Dropbox.`,
       });
+      setProgress("");
     } catch (err) {
       const description =
         err instanceof ApiFetchError
@@ -144,6 +197,7 @@ export default function UrlGeneratorPage() {
         description,
         variant: "destructive",
       });
+      setProgress("");
     } finally {
       setBusy(false);
     }
@@ -249,7 +303,7 @@ export default function UrlGeneratorPage() {
             {busy ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Uploading & building Excel…
+                {progress || "Working…"}
               </>
             ) : (
               <>
@@ -258,6 +312,11 @@ export default function UrlGeneratorPage() {
               </>
             )}
           </Button>
+          {busy && progress && (
+            <p className="text-xs text-slate-500">
+              Large folders upload in the background so nginx won’t time out (504). Keep this tab open.
+            </p>
+          )}
         </CardContent>
       </Card>
     </div>
