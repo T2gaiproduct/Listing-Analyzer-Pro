@@ -13,6 +13,7 @@ const SEED_PLANS = [
     imageCredits: 20,
     auditCredits: 10,
     teamMembers: 1,
+    maxWorkspaces: 1,
     features: [
       "10 listing audits/mo",
       "100 AI content credits",
@@ -39,6 +40,7 @@ const SEED_PLANS = [
     imageCredits: 100,
     auditCredits: 50,
     teamMembers: 3,
+    maxWorkspaces: 3,
     features: [
       "50 listing audits/mo",
       "500 AI content credits",
@@ -67,6 +69,7 @@ const SEED_PLANS = [
     imageCredits: 400,
     auditCredits: 999,
     teamMembers: 10,
+    maxWorkspaces: 2,
     features: [
       "Unlimited listing audits",
       "2,000 AI content credits",
@@ -95,6 +98,7 @@ const SEED_PLANS = [
     imageCredits: 999999,
     auditCredits: 999,
     teamMembers: 999,
+    maxWorkspaces: 50,
     features: [
       "Unlimited everything",
       "Custom AI credit allocation",

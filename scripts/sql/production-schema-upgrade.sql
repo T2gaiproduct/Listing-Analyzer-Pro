@@ -204,6 +204,10 @@ CREATE TABLE IF NOT EXISTS product_profiles (
 ALTER TABLE plans
   ADD COLUMN IF NOT EXISTS enabled_features jsonb;
 
+-- ─── plans (per-plan workspace creation limit) ───────────────────────────────
+ALTER TABLE plans
+  ADD COLUMN IF NOT EXISTS max_workspaces integer DEFAULT 1 NOT NULL;
+
 -- ─── admin invites (pending admin access before sign-up) ───────────────────
 CREATE TABLE IF NOT EXISTS admin_invites (
   id serial PRIMARY KEY,

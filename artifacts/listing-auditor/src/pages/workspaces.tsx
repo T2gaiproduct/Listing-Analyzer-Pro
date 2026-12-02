@@ -102,6 +102,8 @@ interface WorkspaceOverview {
   availableToFundWorkspaces?: CreditBuckets;
   workspaces: WorkspaceOverviewRow[];
   workspacesEnabled?: boolean;
+  maxWorkspaces?: number;
+  workspacesRemaining?: number;
 }
 
 function sumCredits(c?: CreditBuckets | null): number {
@@ -152,7 +154,6 @@ export default function WorkspacesPage() {
   const [poolForm, setPoolForm] = useState({ aiCredits: "0", imageCredits: "0", auditCredits: "0" });
   const [expandedWorkspaceIds, setExpandedWorkspaceIds] = useState<Set<number>>(new Set());
 
-  const canCreate = workspacesEnabled && (isAccountOwner || can("workspaces", "create"));
   const canEdit = workspacesEnabled && (isAccountOwner || can("workspaces", "edit"));
   const canDeleteWorkspace = workspacesEnabled && (isAccountOwner || can("workspaces", "delete"));
   const canFundPools = !workspacesLocked && isAccountOwner;
@@ -164,6 +165,16 @@ export default function WorkspacesPage() {
     staleTime: 15_000,
     refetchOnMount: "always",
   });
+
+  const atWorkspaceLimit = Boolean(
+    overview
+    && overview.maxWorkspaces != null
+    && overview.totalWorkspaces >= overview.maxWorkspaces,
+  );
+  const canCreate =
+    workspacesEnabled
+    && !atWorkspaceLimit
+    && (isAccountOwner || can("workspaces", "create"));
 
   const { data: sub } = useQuery<{
     planName: string | null;
@@ -439,8 +450,17 @@ export default function WorkspacesPage() {
             New workspace
           </Button>
         )}
-        {workspacesLocked && (
-          <Button variant="outline" disabled className="gap-2 cursor-not-allowed opacity-70" title={upgradeShort}>
+        {(workspacesLocked || atWorkspaceLimit) && (
+          <Button
+            variant="outline"
+            disabled
+            className="gap-2 cursor-not-allowed opacity-70"
+            title={
+              atWorkspaceLimit
+                ? `Plan limit reached (${overview?.maxWorkspaces ?? "?"} workspaces). Upgrade to Agencies to create more.`
+                : upgradeShort
+            }
+          >
             <Plus className="w-4 h-4" />
             New workspace
           </Button>
@@ -448,6 +468,13 @@ export default function WorkspacesPage() {
       </div>
 
       {workspacesLocked && <WorkspacesPlanUpgradeBanner />}
+      {!workspacesLocked && atWorkspaceLimit && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Your {planDisplayName} plan allows up to {overview?.maxWorkspaces ?? "?"} workspace
+          {(overview?.maxWorkspaces ?? 0) === 1 ? "" : "s"}. Upgrade to the Agencies plan to create more
+          workspaces.
+        </div>
+      )}
 
       {isAccountOwner && (
         <div className="space-y-4">
