@@ -1988,8 +1988,10 @@ export default function AuditWorkflow() {
       if (attrCheck && !attrCheck.ok) {
         setIsCreating(false);
         toast({
-          title: "Required attributes missing",
-          description: `Fill: ${attrCheck.missing.slice(0, 5).join(", ")}${attrCheck.missing.length > 5 ? ` (+${attrCheck.missing.length - 5} more)` : ""}`,
+          title: "Required attributes invalid",
+          description:
+            attrCheck.errors[0]?.message
+            ?? `Fix ${attrCheck.errors.length} attribute field(s) before continuing.`,
           variant: "destructive",
         });
         return;
@@ -2041,7 +2043,8 @@ export default function AuditWorkflow() {
                   analyzedAt: existingRef?.analyzedAt,
                   fetchErrors: existingRef?.fetchErrors,
                   brandLogoUrl: existingRef?.brandLogoUrl,
-                } satisfies ReferenceResearchData),
+                  enforceMandatoryAttributes: true,
+                }),
               });
               void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(audit.id) });
             }
@@ -2430,8 +2433,10 @@ export default function AuditWorkflow() {
       const attrCheck = uploadAttributesRef.current?.validateMandatory();
       if (attrCheck && !attrCheck.ok) {
         toast({
-          title: "Required attributes missing",
-          description: `Fill: ${attrCheck.missing.slice(0, 5).join(", ")}${attrCheck.missing.length > 5 ? ` (+${attrCheck.missing.length - 5} more)` : ""}`,
+          title: "Required attributes invalid",
+          description:
+            attrCheck.errors[0]?.message
+            ?? `Fix ${attrCheck.errors.length} attribute field(s) before continuing.`,
           variant: "destructive",
         });
         return;
@@ -2440,7 +2445,7 @@ export default function AuditWorkflow() {
         handleCreate();
         return;
       }
-      void uploadAttributesRef.current?.flushPersist();
+      void uploadAttributesRef.current?.flushPersist({ enforceMandatory: true });
     }
     const next = nextBuildBrandUiStep(activeStep, mergeGraphicsAplusSteps);
     if (next) {

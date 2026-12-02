@@ -6,34 +6,35 @@ export type MandatoryUploadAttributeDef = {
   unit?: string;
   placeholder?: string;
   inputMode?: "text" | "numeric" | "decimal";
+  kind: "text" | "integer" | "decimal";
 };
 
 /** Fixed required Amazon-style attributes on Build Your Brand → Upload. */
 export const MANDATORY_UPLOAD_ATTRIBUTES: MandatoryUploadAttributeDef[] = [
-  { name: "SKU", placeholder: "e.g. SKU-001" },
-  { name: "Item Name", placeholder: "Product title / item name" },
-  { name: "Brand Name", placeholder: "Brand" },
-  { name: "Model Number", placeholder: "Model number" },
-  { name: "Model Name", placeholder: "Model name" },
-  { name: "Manufacturer", placeholder: "Manufacturer" },
-  { name: "Style", placeholder: "Style" },
-  { name: "Material", placeholder: "e.g. ABS plastic" },
-  { name: "Number of Items", placeholder: "e.g. 1", inputMode: "numeric" },
-  { name: "Item Package Quantity", placeholder: "e.g. 1", inputMode: "numeric" },
-  { name: "Color", placeholder: "Color" },
-  { name: "Part Number", placeholder: "Part number" },
-  { name: "Warranty Type", placeholder: "e.g. Manufacturer" },
-  { name: "Item Length", unit: "cm", placeholder: "e.g. 24", inputMode: "decimal" },
-  { name: "Item Width", unit: "cm", placeholder: "e.g. 18", inputMode: "decimal" },
-  { name: "Item Height", unit: "cm", placeholder: "e.g. 5", inputMode: "decimal" },
-  { name: "Item Weight", unit: "kg", placeholder: "e.g. 0.45", inputMode: "decimal" },
-  { name: "Package Item Length", unit: "cm", placeholder: "e.g. 26", inputMode: "decimal" },
-  { name: "Package Item Width", unit: "cm", placeholder: "e.g. 20", inputMode: "decimal" },
-  { name: "Package Item Height", unit: "cm", placeholder: "e.g. 8", inputMode: "decimal" },
-  { name: "Package Item Weight", unit: "kg", placeholder: "e.g. 0.6", inputMode: "decimal" },
-  { name: "Number of Boxes", placeholder: "e.g. 1", inputMode: "numeric" },
-  { name: "Handling Time (AE)", placeholder: "e.g. 2", inputMode: "numeric" },
-  { name: "Country of Origin", placeholder: "e.g. India" },
+  { name: "SKU", placeholder: "e.g. SKU-001", kind: "text" },
+  { name: "Item Name", placeholder: "Product title / item name", kind: "text" },
+  { name: "Brand Name", placeholder: "Brand", kind: "text" },
+  { name: "Model Number", placeholder: "Model number", kind: "text" },
+  { name: "Model Name", placeholder: "Model name", kind: "text" },
+  { name: "Manufacturer", placeholder: "Manufacturer", kind: "text" },
+  { name: "Style", placeholder: "Style", kind: "text" },
+  { name: "Material", placeholder: "e.g. ABS plastic", kind: "text" },
+  { name: "Number of Items", placeholder: "e.g. 1", inputMode: "numeric", kind: "integer" },
+  { name: "Item Package Quantity", placeholder: "e.g. 1", inputMode: "numeric", kind: "integer" },
+  { name: "Color", placeholder: "Color", kind: "text" },
+  { name: "Part Number", placeholder: "Part number", kind: "text" },
+  { name: "Warranty Type", placeholder: "e.g. Manufacturer", kind: "text" },
+  { name: "Item Length", unit: "cm", placeholder: "e.g. 24", inputMode: "decimal", kind: "decimal" },
+  { name: "Item Width", unit: "cm", placeholder: "e.g. 18", inputMode: "decimal", kind: "decimal" },
+  { name: "Item Height", unit: "cm", placeholder: "e.g. 5", inputMode: "decimal", kind: "decimal" },
+  { name: "Item Weight", unit: "kg", placeholder: "e.g. 0.45", inputMode: "decimal", kind: "decimal" },
+  { name: "Package Item Length", unit: "cm", placeholder: "e.g. 26", inputMode: "decimal", kind: "decimal" },
+  { name: "Package Item Width", unit: "cm", placeholder: "e.g. 20", inputMode: "decimal", kind: "decimal" },
+  { name: "Package Item Height", unit: "cm", placeholder: "e.g. 8", inputMode: "decimal", kind: "decimal" },
+  { name: "Package Item Weight", unit: "kg", placeholder: "e.g. 0.6", inputMode: "decimal", kind: "decimal" },
+  { name: "Number of Boxes", placeholder: "e.g. 1", inputMode: "numeric", kind: "integer" },
+  { name: "Handling Time (AE)", placeholder: "e.g. 2", inputMode: "numeric", kind: "integer" },
+  { name: "Country of Origin", placeholder: "e.g. India", kind: "text" },
 ];
 
 export const MANDATORY_UPLOAD_ATTRIBUTE_NAMES = MANDATORY_UPLOAD_ATTRIBUTES.map((d) => d.name);
@@ -52,7 +53,6 @@ export function formatAttributeValueWithUnit(value: string, unit?: string): stri
   if (new RegExp(`\\b${unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(trimmed)) {
     return trimmed;
   }
-  // Bare number (optionally with decimal) → append unit
   if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
     return `${trimmed} ${unit}`;
   }
@@ -98,23 +98,92 @@ export function applyUnitsToUploadAttributes(rows: SellerProductDetail[]): Selle
   });
 }
 
+export type MandatoryAttributeValidationError = {
+  field: string;
+  message: string;
+};
+
+export type MandatoryAttributeValidationResult = {
+  ok: boolean;
+  missing: string[];
+  errors: MandatoryAttributeValidationError[];
+  errorByField: Record<string, string>;
+};
+
+function extractNumber(raw: string): number | null {
+  const match = raw.trim().match(/-?\d+(\.\d+)?/);
+  if (!match) return null;
+  const n = Number(match[0]);
+  return Number.isFinite(n) ? n : null;
+}
+
+function validateValue(def: MandatoryUploadAttributeDef, value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return def.unit ? `${def.name} (${def.unit}) is required` : `${def.name} is required`;
+  }
+  if (trimmed.length > 200) {
+    return `${def.name} must be 200 characters or fewer`;
+  }
+  if (def.kind === "integer") {
+    const n = extractNumber(trimmed);
+    if (n == null || !Number.isInteger(n) || n < 0) {
+      return `${def.name} must be a whole number (0 or greater)`;
+    }
+    return null;
+  }
+  if (def.kind === "decimal") {
+    const n = extractNumber(trimmed);
+    if (n == null || n < 0) {
+      return `${def.name} must be a number${def.unit ? ` in ${def.unit}` : ""} (0 or greater)`;
+    }
+    return null;
+  }
+  if (def.name === "Country of Origin" && !/^[a-zA-Z][a-zA-Z\s.'-]{1,80}$/.test(trimmed)) {
+    return "Country of Origin must be a valid country name";
+  }
+  return null;
+}
+
+export function validateMandatoryUploadAttributes(
+  rows: SellerProductDetail[] | undefined,
+): MandatoryAttributeValidationResult {
+  const withUnits = applyUnitsToUploadAttributes(normalizeMandatoryUploadAttributes(rows));
+  const byKey = new Map<string, string>();
+  for (const row of withUnits) {
+    byKey.set(row.attribute.toLowerCase(), row.value.trim());
+  }
+
+  const missing: string[] = [];
+  const errors: MandatoryAttributeValidationError[] = [];
+  const errorByField: Record<string, string> = {};
+
+  for (const def of MANDATORY_UPLOAD_ATTRIBUTES) {
+    const value = byKey.get(def.name.toLowerCase()) ?? "";
+    const message = validateValue(def, value);
+    if (!message) continue;
+    const label = def.unit ? `${def.name} (${def.unit})` : def.name;
+    if (!value) missing.push(label);
+    errors.push({ field: def.name, message });
+    errorByField[def.name] = message;
+  }
+
+  return {
+    ok: errors.length === 0,
+    missing,
+    errors,
+    errorByField,
+  };
+}
+
 export function missingMandatoryUploadAttributes(
   rows: SellerProductDetail[] | undefined,
 ): string[] {
-  const byKey = new Map<string, string>();
-  for (const row of rows ?? []) {
-    const attribute = row.attribute?.trim() ?? "";
-    if (!attribute) continue;
-    byKey.set(attribute.toLowerCase(), (row.value ?? "").trim());
-  }
-  return MANDATORY_UPLOAD_ATTRIBUTES.filter((def) => {
-    const value = byKey.get(def.name.toLowerCase()) ?? "";
-    return !value;
-  }).map((def) => (def.unit ? `${def.name} (${def.unit})` : def.name));
+  return validateMandatoryUploadAttributes(rows).missing;
 }
 
 export function areMandatoryUploadAttributesComplete(
   rows: SellerProductDetail[] | undefined,
 ): boolean {
-  return missingMandatoryUploadAttributes(rows).length === 0;
+  return validateMandatoryUploadAttributes(rows).ok;
 }

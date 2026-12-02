@@ -7,6 +7,7 @@ import {
   MANDATORY_UPLOAD_ATTRIBUTES,
   missingMandatoryUploadAttributes,
   normalizeMandatoryUploadAttributes,
+  validateMandatoryUploadAttributes,
 } from "./mandatory-upload-attributes.ts";
 
 test("mandatory list has expected Amazon fields", () => {
@@ -34,18 +35,34 @@ test("normalize seeds all mandatory rows and keeps custom extras", () => {
   assert.equal(rows.at(-1)?.attribute, "Custom Spec");
 });
 
-test("missing mandatory detection", () => {
-  const missing = missingMandatoryUploadAttributes([
+test("validate rejects empty and invalid numeric fields", () => {
+  const partial = validateMandatoryUploadAttributes([
     { attribute: "SKU", value: "A1" },
+    { attribute: "Number of Items", value: "abc" },
+    { attribute: "Item Length", value: "-5" },
   ]);
-  assert.ok(missing.length >= 20);
+  assert.equal(partial.ok, false);
+  assert.ok(partial.errors.some((e) => e.field === "Number of Items"));
+  assert.ok(partial.errors.some((e) => e.field === "Item Length"));
+  assert.ok(partial.missing.length > 0);
   assert.equal(areMandatoryUploadAttributesComplete([{ attribute: "SKU", value: "A1" }]), false);
+});
 
+test("validate accepts a complete valid set", () => {
   const filled = MANDATORY_UPLOAD_ATTRIBUTES.map((d) => ({
     attribute: d.name,
-    value: "x",
+    value:
+      d.kind === "integer"
+        ? "2"
+        : d.kind === "decimal"
+          ? "1.5"
+          : d.name === "Country of Origin"
+            ? "India"
+            : "Sample",
   }));
-  assert.equal(areMandatoryUploadAttributesComplete(filled), true);
+  const result = validateMandatoryUploadAttributes(filled);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.errors, []);
   assert.deepEqual(missingMandatoryUploadAttributes(filled), []);
 });
 

@@ -16,8 +16,8 @@ import {
   applyUnitsToUploadAttributes,
   areMandatoryUploadAttributesComplete,
   MANDATORY_UPLOAD_ATTRIBUTES,
-  missingMandatoryUploadAttributes,
   normalizeMandatoryUploadAttributes,
+  validateMandatoryUploadAttributes,
 } from "@/lib/mandatory-upload-attributes";
 import {
   REFERENCE_RESEARCH_SLOT_COUNT,
@@ -54,8 +54,10 @@ function slotsForApi(dynamicSlots: ReferenceResearchSlot[]): ReferenceResearchSl
 
 export type BuildBrandUploadAttributesHandle = {
   getProductDetails: () => SellerProductDetail[];
-  validateMandatory: () => { ok: true } | { ok: false; missing: string[] };
-  flushPersist: () => Promise<ReferenceResearchData | null>;
+  validateMandatory: () =>
+    | { ok: true }
+    | { ok: false; missing: string[]; errors: Array<{ field: string; message: string }> };
+  flushPersist: (opts?: { enforceMandatory?: boolean }) => Promise<ReferenceResearchData | null>;
 };
 
 export const BuildBrandUploadAttributesSection = forwardRef<
@@ -89,15 +91,15 @@ export const BuildBrandUploadAttributesSection = forwardRef<
   const [fetchErrors, setFetchErrors] = useState(initialData?.fetchErrors);
   const [saving, setSaving] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
-  const [showMissing, setShowMissing] = useState(false);
+  const [showValidation, setShowValidation] = useState(false);
 
   const hasAnalyzeInput = useMemo(
     () => referenceSlots.some((s) => s.url.trim() || s.notes.trim()),
     [referenceSlots],
   );
 
-  const missingFields = useMemo(
-    () => missingMandatoryUploadAttributes(productDetails),
+  const validation = useMemo(
+    () => validateMandatoryUploadAttributes(productDetails),
     [productDetails],
   );
 
@@ -110,20 +112,36 @@ export const BuildBrandUploadAttributesSection = forwardRef<
     async (overrides?: {
       productDetails?: SellerProductDetail[];
       slots?: ReferenceResearchSlot[];
+      enforceMandatory?: boolean;
     }) => {
+      const nextDetails = applyUnitsToUploadAttributes(
+        overrides?.productDetails ?? productDetails,
+      );
+      if (overrides?.enforceMandatory) {
+        const check = validateMandatoryUploadAttributes(nextDetails);
+        if (!check.ok) {
+          setShowValidation(true);
+          setProductDetails(normalizeMandatoryUploadAttributes(nextDetails));
+          toast({
+            title: "Required attributes invalid",
+            description: check.errors[0]?.message
+              ?? `Fix ${check.errors.length} attribute field(s) before continuing.`,
+            variant: "destructive",
+          });
+          return null;
+        }
+      }
       const id = await resolveAuditId();
       if (!id) return null;
       setSaving(true);
       try {
-        const nextDetails = applyUnitsToUploadAttributes(
-          overrides?.productDetails ?? productDetails,
-        );
         setProductDetails(normalizeMandatoryUploadAttributes(nextDetails));
-        const payload: ReferenceResearchData = {
+        const payload: ReferenceResearchData & { enforceMandatoryAttributes?: boolean } = {
           slots: slotsForApi(overrides?.slots ?? referenceSlots),
           productDetails: trimProductDetailsForSave(nextDetails),
           analyzedAt,
           fetchErrors,
+          ...(overrides?.enforceMandatory ? { enforceMandatoryAttributes: true } : {}),
         };
         const saved = await fetchJson<ReferenceResearchData>(
           `${basePath}/api/audits/${id}/reference-research`,
@@ -154,15 +172,14 @@ export const BuildBrandUploadAttributesSection = forwardRef<
     () => ({
       getProductDetails: () => applyUnitsToUploadAttributes(productDetails),
       validateMandatory: () => {
-        const missing = missingMandatoryUploadAttributes(productDetails);
-        if (missing.length) {
-          setShowMissing(true);
-          return { ok: false as const, missing };
+        const check = validateMandatoryUploadAttributes(productDetails);
+        setShowValidation(true);
+        if (!check.ok) {
+          return { ok: false as const, missing: check.missing, errors: check.errors };
         }
-        setShowMissing(false);
         return { ok: true as const };
       },
-      flushPersist: () => persist(),
+      flushPersist: (opts) => persist({ enforceMandatory: opts?.enforceMandatory === true }),
     }),
     [persist, productDetails],
   );
@@ -238,7 +255,6 @@ export const BuildBrandUploadAttributesSection = forwardRef<
 
   const updateRowValue = (index: number, value: string) => {
     setProductDetails((prev) => prev.map((r, i) => (i === index ? { ...r, value } : r)));
-    if (showMissing) setShowMissing(false);
   };
 
   const updateCustomAttributeName = (index: number, attribute: string) => {
@@ -265,12 +281,12 @@ export const BuildBrandUploadAttributesSection = forwardRef<
       <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-3">
         {MANDATORY_UPLOAD_ATTRIBUTES.map((def, index) => {
           const row = productDetails[index] ?? { attribute: def.name, value: "" };
-          const empty = showMissing && !row.value.trim();
+          const fieldError = showValidation ? validation.errorByField[def.name] : undefined;
           return (
             <label
               key={def.name}
               className={`block space-y-1 min-w-0 rounded-xl border p-3 sm:p-4 ${
-                empty ? "border-red-300 bg-red-50/40" : "border-border bg-muted/20"
+                fieldError ? "border-red-300 bg-red-50/40" : "border-border bg-muted/20"
               }`}
             >
               <span className="text-xs font-medium text-foreground">
@@ -287,7 +303,10 @@ export const BuildBrandUploadAttributesSection = forwardRef<
                   inputMode={def.inputMode}
                   required
                   aria-required
-                  className={`${UPLOAD_TAB_FIELD_CLASS} h-10 sm:h-11 text-sm ${def.unit ? "pr-12" : ""}`}
+                  aria-invalid={Boolean(fieldError)}
+                  className={`${UPLOAD_TAB_FIELD_CLASS} h-10 sm:h-11 text-sm ${def.unit ? "pr-12" : ""} ${
+                    fieldError ? "border-red-400 focus-visible:ring-red-200" : ""
+                  }`}
                   onChange={(e) => updateRowValue(index, e.target.value)}
                   onBlur={() => void persist()}
                 />
@@ -297,6 +316,9 @@ export const BuildBrandUploadAttributesSection = forwardRef<
                   </span>
                 ) : null}
               </div>
+              {fieldError ? (
+                <p className="text-[11px] text-red-600">{fieldError}</p>
+              ) : null}
             </label>
           );
         })}
@@ -370,10 +392,11 @@ export const BuildBrandUploadAttributesSection = forwardRef<
         Add attribute
       </Button>
 
-      {showMissing && missingFields.length > 0 && (
+      {showValidation && !validation.ok && (
         <p className="text-xs text-red-600">
-          Fill required attributes: {missingFields.slice(0, 6).join(", ")}
-          {missingFields.length > 6 ? ` (+${missingFields.length - 6} more)` : ""}.
+          Fix {validation.errors.length} required attribute
+          {validation.errors.length === 1 ? "" : "s"} before Save & Continue
+          {validation.errors[0] ? `: ${validation.errors[0].message}` : ""}.
         </p>
       )}
 
@@ -485,7 +508,7 @@ export const BuildBrandUploadAttributesSection = forwardRef<
       <p className="text-[11px] text-muted-foreground">
         {areMandatoryUploadAttributesComplete(productDetails)
           ? "Required attributes complete. Tab out of a field to save."
-          : `${missingFields.length} required attribute${missingFields.length === 1 ? "" : "s"} still empty.`}
+          : `${validation.errors.length} required attribute${validation.errors.length === 1 ? "" : "s"} still need valid values.`}
       </p>
     </div>
   );
