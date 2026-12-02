@@ -8,8 +8,12 @@ import {
   uploadBufferAndCreateDropboxShareUrl,
 } from "./dropbox-export-images.js";
 
-/** Parallel Dropbox uploads — keeps gateway requests under timeout. */
-const DROPBOX_UPLOAD_CONCURRENCY = 6;
+/**
+ * Keep Dropbox write concurrency low — Dropbox returns
+ * too_many_write_operations when many uploads hit the same namespace.
+ * Background jobs already avoid nginx 504, so speed is less critical than reliability.
+ */
+const DROPBOX_UPLOAD_CONCURRENCY = 2;
 
 const IMAGE_EXT = new Set([
   ".jpg",
