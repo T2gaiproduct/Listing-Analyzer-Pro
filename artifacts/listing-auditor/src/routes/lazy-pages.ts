@@ -50,6 +50,7 @@ export const ProjectsPage = lazyWithRetry(() => import("@/pages/projects"));
 export const CreateProject = lazyWithRetry(() => import("@/pages/projects/create"));
 export const ProjectDetail = lazyWithRetry(() => import("@/pages/projects/detail"));
 export const GeneratingPage = lazyWithRetry(() => import("@/pages/projects/generating"));
+export const UrlGeneratorPage = lazyWithRetry(() => import("@/pages/url-generator"));
 export const ArchivePage = lazyWithRetry(() => import("@/pages/archive"));
 export const NotificationsPage = lazyWithRetry(() => import("@/pages/notifications"));
 export const VideosPage = lazyWithRetry(() => import("@/pages/videos"));

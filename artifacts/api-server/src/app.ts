@@ -28,6 +28,7 @@ import { clerkMiddlewareOptionsForRequest } from "./lib/clerk-middleware-options
 import { WebhookHandlers } from "./webhookHandlers";
 import { handleJsonParseError } from "./middlewares/json-parse-error";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware } from "./middlewares/clerkProxyMiddleware.js";
+import { handleUrlGeneratorExport } from "./lib/url-generator-handler.js";
 
 const app: Express = express();
 
@@ -106,6 +107,21 @@ app.post(
 );
 
 app.use(cookieParser());
+
+// URL Generator ZIP upload (raw body before JSON parser) — up to 100MB
+app.post(
+  "/api/url-generator/export",
+  express.raw({
+    type: ["application/zip", "application/x-zip-compressed", "application/octet-stream"],
+    limit: "100mb",
+  }),
+  clerkMiddlewareSafe((req) => clerkMiddlewareOptionsForRequest(req)),
+  nativeAuthMiddleware,
+  (req, res) => {
+    void handleUrlGeneratorExport(req, res);
+  },
+);
+
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(handleJsonParseError);

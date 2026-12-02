@@ -38,6 +38,7 @@ import {
   MessageSquare,
   Eye,
   Sparkles,
+  Link2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { SiteLogo, SiteLogoMark, SiteLogoIcon } from "@/components/site-logo";
@@ -99,6 +100,7 @@ const mainNavItems: Array<{
   { icon: Package, label: "Product Explorer", href: "/products", feature: "build_brand" },
   { icon: FileSearch, label: "Audit Listing", href: "/audit-listings", feature: "audits" },
   { icon: Palette, label: "Create Graphics", href: "/projects", feature: "graphics" },
+  { icon: Link2, label: "URL Generator", href: "/url-generator", feature: "graphics" },
   { icon: Video, label: "Create Video", href: "/videos", feature: "videos", comingSoon: CREATE_VIDEOS_COMING_SOON },
   { icon: Folder, label: "Recent Projects", href: "/recent-projects", feature: "recent_projects" },
   { icon: Sparkles, label: "__AI__", href: "/ai", feature: "sellermate_ai" },
@@ -168,6 +170,7 @@ function getPageTitle(location: string, appName: string): string {
   if (location.endsWith("/generating")) return "Generating Graphics";
   if (location.startsWith("/projects/")) return "Project Details";
   if (location === "/projects") return "Create Graphics";
+  if (location === "/url-generator") return "URL Generator";
   if (location === "/videos") return "Create Videos";
   if (location === "/ads" || location.startsWith("/ads/")) return "Manage Ads";
   if (location === "/billing") return "Billing";
@@ -879,6 +882,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 (href === "/products" && (location === "/products" || location.startsWith("/products/"))) ||
                 (href === "/audits/new" && isBuildYourBrandNavActive(location, search)) ||
                 (href === "/projects" && isCreateGraphicsNavActive(location, search)) ||
+                (href === "/url-generator" && location === "/url-generator") ||
                 (href === "/videos" && location === "/videos");
               const navDisabled = Boolean(comingSoon && !isActive);
               if (collapsed) {

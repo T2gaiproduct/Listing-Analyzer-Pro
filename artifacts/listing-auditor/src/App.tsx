@@ -76,6 +76,7 @@ import {
   CreateProject,
   ProjectDetail,
   GeneratingPage,
+  UrlGeneratorPage,
   ArchivePage,
   NotificationsPage,
   VideosPage,
@@ -1159,6 +1160,9 @@ function Router() {
       </Route>
       <Route path="/projects">
         <WorkspaceProtectedRoute><ProjectsPage /></WorkspaceProtectedRoute>
+      </Route>
+      <Route path="/url-generator">
+        <WorkspaceProtectedRoute><UrlGeneratorPage /></WorkspaceProtectedRoute>
       </Route>
       <Route path="/projects/create">
         <WorkspaceProtectedRoute requireCreate><CreateProject /></WorkspaceProtectedRoute>

@@ -235,6 +235,66 @@ async function uploadBufferToDropbox(buffer: Buffer, dropboxPath: string): Promi
   return getOrCreateSharedLink(dropboxPath);
 }
 
+/** Upload bytes and return a Dropbox share URL (www.dropbox.com style, not dl.direct). */
+export async function uploadBufferAndCreateDropboxShareUrl(
+  buffer: Buffer,
+  dropboxPath: string,
+): Promise<string> {
+  const token = await getDropboxBearerTokenForExport();
+  const res = await fetch("https://content.dropboxapi.com/2/files/upload", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/octet-stream",
+      "Dropbox-API-Arg": JSON.stringify({
+        path: dropboxPath,
+        mode: "overwrite",
+        autorename: false,
+        mute: true,
+      }),
+    },
+    body: buffer,
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw mapDropboxApiError(res.status, errText.slice(0, 300));
+  }
+
+  try {
+    const created = await dropboxApiWithBearer<{ url: string }>(
+      "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings",
+      {
+        path: dropboxPath,
+        settings: {
+          requested_visibility: "public",
+          audience: "public",
+          access: "viewer",
+        },
+      },
+    );
+    if (created.url) return created.url;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/shared_link_already_exists|already_has_a_shared_link/i.test(msg)) {
+      throw err;
+    }
+  }
+
+  const listed = await dropboxApiWithBearer<{ links: Array<{ url: string }> }>(
+    "https://api.dropboxapi.com/2/sharing/list_shared_links",
+    { path: dropboxPath, direct_only: true },
+  );
+  const existing = listed.links?.[0]?.url;
+  if (!existing) {
+    throw new Error("Dropbox shared link missing after upload");
+  }
+  return existing;
+}
+
+export function getDropboxExportPrefix(): string {
+  return dropboxExportPrefix();
+}
+
 export function isDropboxUrl(url: string): boolean {
   const lower = url.trim().toLowerCase();
   return lower.includes("dropbox.com") || lower.includes("dropboxusercontent.com");
