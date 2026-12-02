@@ -116,7 +116,7 @@ app.post(
     type: () => true,
     limit: "100mb",
   }),
-  (err: unknown, _req, res, next) => {
+  (err: unknown, _req: Request, res: Response, next: NextFunction) => {
     const payloadErr = err as { type?: string; status?: number; message?: string };
     if (payloadErr?.type === "entity.too.large" || payloadErr?.status === 413) {
       res.status(413).json({
@@ -134,7 +134,7 @@ app.post(
   },
   clerkMiddlewareSafe((req) => clerkMiddlewareOptionsForRequest(req)),
   nativeAuthMiddleware,
-  (req, res) => {
+  (req: Request, res: Response) => {
     void handleUrlGeneratorExport(req, res);
   },
 );

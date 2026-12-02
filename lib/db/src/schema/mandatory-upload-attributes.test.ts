@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   MANDATORY_UPLOAD_ATTRIBUTES,
   validateMandatoryUploadProductDetails,
-} from "./mandatory-upload-attributes.ts";
+} from "./mandatory-upload-attributes.js";
 
 test("API validator rejects incomplete attributes", () => {
   const result = validateMandatoryUploadProductDetails([

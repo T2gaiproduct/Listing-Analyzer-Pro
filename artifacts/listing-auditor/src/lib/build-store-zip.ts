@@ -114,7 +114,10 @@ export function buildStoreZip(entries: ZipEntryInput[]): Blob {
     u16(0),
   ]);
 
-  return new Blob([concat([...localParts, central, end])], { type: "application/zip" });
+  const zipBytes = concat([...localParts, central, end]);
+  // Copy into a fresh ArrayBuffer-backed view so BlobPart typing accepts it under TS 5.9 DOM libs.
+  const blobPart = Uint8Array.from(zipBytes);
+  return new Blob([blobPart], { type: "application/zip" });
 }
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|tiff?|avif)$/i;

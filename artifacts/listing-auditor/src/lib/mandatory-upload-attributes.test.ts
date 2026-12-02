@@ -8,7 +8,7 @@ import {
   missingMandatoryUploadAttributes,
   normalizeMandatoryUploadAttributes,
   validateMandatoryUploadAttributes,
-} from "./mandatory-upload-attributes.ts";
+} from "./mandatory-upload-attributes.js";
 
 test("mandatory list has expected Amazon fields", () => {
   assert.equal(MANDATORY_UPLOAD_ATTRIBUTES.length, 24);

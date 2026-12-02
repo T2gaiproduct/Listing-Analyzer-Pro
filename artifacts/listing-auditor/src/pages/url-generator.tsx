@@ -170,10 +170,11 @@ async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> 
 
   const collected: File[] = [];
   for (const item of items) {
-    const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntryLike | null })
-      .webkitGetAsEntry?.();
-    if (entry) {
-      collected.push(...(await walk(entry, "")));
+    const rawEntry = (
+      item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }
+    ).webkitGetAsEntry?.();
+    if (rawEntry) {
+      collected.push(...(await walk(rawEntry as unknown as FileSystemEntryLike, "")));
       continue;
     }
     const file = item.getAsFile();
