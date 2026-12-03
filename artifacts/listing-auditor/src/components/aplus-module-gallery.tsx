@@ -31,7 +31,9 @@ export interface AplusModuleItem {
   headline: string;
   body: string;
   imageUrl: string;
-  aspectRatio?: "970:300" | "16:10" | "9:16" | "1:1";
+  aspectRatio?: string;
+  imageWidth?: number;
+  imageHeight?: number;
   versions?: AplusModuleVersion[];
 }
 
@@ -40,6 +42,15 @@ type NormalizedAplusModuleItem = AplusModuleItem & { versions: AplusModuleVersio
 function normalizeModule(module: AplusModuleItem): NormalizedAplusModuleItem {
   const aspectRatio = module.aspectRatio ?? "970:300";
   return { ...module, aspectRatio, versions: module.versions ?? [] };
+}
+
+/** CSS aspect-ratio from module metadata (falls back to Standard A+ 970×300). */
+function moduleAspectStyle(module: AplusModuleItem): { aspectRatio: string } {
+  if (module.imageWidth && module.imageHeight && module.imageWidth > 0 && module.imageHeight > 0) {
+    return { aspectRatio: `${module.imageWidth} / ${module.imageHeight}` };
+  }
+  const raw = (module.aspectRatio ?? "970:300").replace(":", " / ");
+  return { aspectRatio: raw };
 }
 
 function ActionBtn({ icon, title, onClick }: { icon: React.ReactNode; title: string; onClick: (e: React.MouseEvent) => void }) {
@@ -119,11 +130,14 @@ function AplusImageCard({
 
   return (
     <div className="w-full max-w-xl mx-auto border border-slate-200 rounded-xl overflow-hidden hover:border-orange-300 hover:shadow-sm transition-all bg-white">
-      <div className="group relative w-full aspect-[970/300] bg-slate-100">
+      <div
+        className="group relative w-full bg-slate-100"
+        style={moduleAspectStyle(normalized)}
+      >
         <ProtectedAppImage
           src={normalized.imageUrl}
           alt={normalized.title}
-          className="w-full h-full object-cover"
+          className="w-full h-full object-contain"
         />
         {isLoading && (
           <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2">
