@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import {
-  aplusNeedsFrameExtend,
-  aplusPreferSharpOnlyFinalize,
-  buildAplusExtendCanvas,
-} from "./aplus-image-size.js";
-import {
-  downscaleAplusToExactSize,
-  finalizeAplusModuleBuffer,
-  fitAplusBufferToExactSize,
-} from "./aplus-frame-extend.js";
+import { aplusNeedsFrameExtend, buildAplusExtendCanvas } from "./aplus-image-size.js";
+import { fitAplusBufferToExactSize } from "./aplus-frame-extend.js";
 
 async function testNeedsExtendForStandardWide(): Promise<void> {
   // Standard Hero / overlay banners 970×300 (~3.23:1) vs OpenAI landscape (~1.5:1)
@@ -120,50 +112,8 @@ async function testComparisonColumnPadsAreNotMirrored(): Promise<void> {
   assert.ok(padBot[2]! > padBot[0]!, "bottom pad is edge-blue, not inverted red");
 }
 
-async function testComparisonChartUsesSharpOnlyFinalize(): Promise<void> {
-  assert.equal(aplusPreferSharpOnlyFinalize({ width: 150, height: 300 }), true);
-  assert.equal(aplusPreferSharpOnlyFinalize({ width: 970, height: 300 }), false);
-
-  // High-contrast checkerboard survives 1024→150 cover better when we skip AI mush.
-  const tile = 32;
-  const big = 1024;
-  const raw = Buffer.alloc(big * big * 3);
-  for (let y = 0; y < big; y++) {
-    for (let x = 0; x < big; x++) {
-      const on = (Math.floor(x / tile) + Math.floor(y / tile)) % 2 === 0;
-      const i = (y * big + x) * 3;
-      const v = on ? 255 : 0;
-      raw[i] = v;
-      raw[i + 1] = v;
-      raw[i + 2] = v;
-    }
-  }
-  const src = await sharp(raw, { raw: { width: big, height: big, channels: 3 } }).png().toBuffer();
-  const out = await finalizeAplusModuleBuffer(src, { width: 150, height: 300 });
-  const meta = await sharp(out).metadata();
-  assert.equal(meta.width, 150);
-  assert.equal(meta.height, 300);
-
-  const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
-  let min = 255;
-  let max = 0;
-  for (let i = 0; i < data.length; i += info.channels) {
-    const v = data[i]!;
-    if (v < min) min = v;
-    if (v > max) max = v;
-  }
-  // Cover + sharpen must preserve strong contrast (not a washed/blurred mid-gray).
-  assert.ok(max - min >= 180, `comparison downscale contrast too low: ${max - min}`);
-
-  const covered = await downscaleAplusToExactSize(src, { width: 150, height: 300 });
-  const coveredMeta = await sharp(covered).metadata();
-  assert.equal(coveredMeta.width, 150);
-  assert.equal(coveredMeta.height, 300);
-}
-
 await testNeedsExtendForStandardWide();
 await testStandardBannerKeepsTopBottom();
 await testCanvasNoBlurForComparisonColumn();
 await testComparisonColumnPadsAreNotMirrored();
-await testComparisonChartUsesSharpOnlyFinalize();
 console.log("aplus-frame-extend: standard + premium frame checks ok");

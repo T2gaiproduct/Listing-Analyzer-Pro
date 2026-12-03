@@ -147,13 +147,7 @@ async function generateModuleBuffer(
     );
   }
   const basePrompt = data.prompt ?? spec.buildPrompt(productDesc, data.content);
-  // Tiny Amazon slots (Comparison Chart) need explicit acuity language; always high API quality.
-  const promptQuality =
-    Math.min(spec.imageWidth, spec.imageHeight) <= 220 ? "hd" : (data.quality ?? "standard");
-  const prompt = applyQualityToPrompt(
-    `${basePrompt} ${APLUS_SAFE_MARGIN_PROMPT}`,
-    promptQuality,
-  );
+  const prompt = `${basePrompt} ${APLUS_SAFE_MARGIN_PROMPT}`;
   const apiQuality = aplusApiImageQuality();
   const imageOpts: { quality: "high" } = { quality: apiQuality };
 
