@@ -11,7 +11,7 @@ export async function getGatewaySettings(): Promise<Record<string, string>> {
   return m;
 }
 
-function normalizePayPalMode(mode: string | undefined): "live" | "sandbox" {
+export function normalizePayPalMode(mode: string | undefined): "live" | "sandbox" {
   return mode?.trim().toLowerCase() === "live" ? "live" : "sandbox";
 }
 

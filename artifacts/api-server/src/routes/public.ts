@@ -21,7 +21,6 @@ import { sumCreditTotals, sumWorkspaceCreditsFundedForOwner } from "../lib/team-
 import { upsertUserProfile, syncUserLoginEmail } from "../lib/user-profile";
 import { resolveUserAccountRole } from "../lib/user-role";
 import { findPendingWorkspaceInviteForEmail } from "../lib/workspace-invite.js";
-import { getGatewaySettings } from "./payment";
 import { reconcileUserPendingPayPalPayments } from "../lib/paypal-capture";
 import { DEFAULT_PLATFORM_NAME } from "../lib/default-platform-name.js";
 import { enrichPaymentCouponAsync } from "../lib/gateway-payment";
@@ -1136,45 +1135,36 @@ router.post("/buy-credits", requireAuth, async (req, res): Promise<void> => {
   }
 
   if (method === "paypal") {
-    const { getPayPalAccessToken } = await import("./payment");
+    const { createPayPalCheckoutOrder } = await import("../lib/paypal-order-create");
     const base = resolvePublicAppBaseUrl({ origin, req });
-    let token: string, baseUrl: string;
+    let created;
     try {
-      ({ token, baseUrl } = await getPayPalAccessToken());
+      created = await createPayPalCheckoutOrder({
+        amountDollars: pack.priceCents / 100,
+        currency: "USD",
+        returnUrl: `${base}/checkout/paypal-success`,
+        cancelUrl: `${base}/checkout/cancel`,
+        description: pack.label ?? `${pack.quantity} ${pack.creditType} credits`,
+      });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message }); return;
     }
-    const orderRes = await fetch(`${baseUrl}/v2/checkout/orders`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        intent: "CAPTURE",
-        purchase_units: [{
-          amount: { currency_code: "USD", value: (pack.priceCents / 100).toFixed(2) },
-          description: pack.label ?? `${pack.quantity} ${pack.creditType} credits`,
-        }],
-        application_context: {
-          brand_name: "Ecommerce Guru",
-          user_action: "PAY_NOW",
-          return_url: `${base}/checkout/paypal-success`,
-          cancel_url: `${base}/checkout/cancel`,
-        },
-      }),
-    });
-    const order = await orderRes.json() as { id?: string; links?: Array<{ rel: string; href: string }>; message?: string };
-    if (!order.id) { res.status(400).json({ error: order.message ?? "Failed to create PayPal order" }); return; }
     await recordPendingGatewayPayment({
       userId,
       gateway: "paypal",
-      gatewayOrderId: order.id,
+      gatewayOrderId: created.orderId,
       amountCents: pack.priceCents,
       currency: "USD",
       intent: { type: "credit_pack", packId: pack.id },
     });
-    const s = await getGatewaySettings();
-    const clientId = s.paypal_client_id ?? "";
-    const approvalUrl = order.links?.find((l) => l.rel === "approve" || l.rel === "payer-action")?.href ?? "";
-    res.json({ orderId: order.id, approvalUrl, clientId, packId: pack.id, packLabel: pack.label });
+    res.json({
+      orderId: created.orderId,
+      approvalUrl: created.approvalUrl,
+      clientId: created.clientId,
+      mode: created.mode,
+      packId: pack.id,
+      packLabel: pack.label,
+    });
     return;
   }
 
@@ -1235,45 +1225,36 @@ router.post("/buy-custom-credits", requireAuth, async (req, res): Promise<void> 
   }
 
   if (method === "paypal") {
-    const { getPayPalAccessToken } = await import("./payment");
+    const { createPayPalCheckoutOrder } = await import("../lib/paypal-order-create");
     const base = resolvePublicAppBaseUrl({ origin, req });
-    let token: string, baseUrl: string;
+    let created;
     try {
-      ({ token, baseUrl } = await getPayPalAccessToken());
+      created = await createPayPalCheckoutOrder({
+        amountDollars: priceCents / 100,
+        currency: "USD",
+        returnUrl: `${base}/checkout/paypal-success`,
+        cancelUrl: `${base}/checkout/cancel`,
+        description: `${amount} ${creditType} credits`,
+      });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message }); return;
     }
-    const orderRes = await fetch(`${baseUrl}/v2/checkout/orders`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        intent: "CAPTURE",
-        purchase_units: [{
-          amount: { currency_code: "USD", value: (priceCents / 100).toFixed(2) },
-          description: `${amount} ${creditType} credits`,
-        }],
-        application_context: {
-          brand_name: "Ecommerce Guru",
-          user_action: "PAY_NOW",
-          return_url: `${base}/checkout/paypal-success`,
-          cancel_url: `${base}/checkout/cancel`,
-        },
-      }),
-    });
-    const order = await orderRes.json() as { id?: string; links?: Array<{ rel: string; href: string }>; message?: string };
-    if (!order.id) { res.status(400).json({ error: order.message ?? "Failed to create PayPal order" }); return; }
     await recordPendingGatewayPayment({
       userId,
       gateway: "paypal",
-      gatewayOrderId: order.id,
+      gatewayOrderId: created.orderId,
       amountCents: priceCents,
       currency: "USD",
       intent: { type: "custom_credit", creditType: creditType as "ai" | "image" | "audit", creditAmount: amount },
     });
-    const s = await getGatewaySettings();
-    const clientId = s.paypal_client_id ?? "";
-    const approvalUrl = order.links?.find((l) => l.rel === "approve" || l.rel === "payer-action")?.href ?? "";
-    res.json({ orderId: order.id, approvalUrl, clientId, creditType, creditAmount: amount });
+    res.json({
+      orderId: created.orderId,
+      approvalUrl: created.approvalUrl,
+      clientId: created.clientId,
+      mode: created.mode,
+      creditType,
+      creditAmount: amount,
+    });
     return;
   }
 

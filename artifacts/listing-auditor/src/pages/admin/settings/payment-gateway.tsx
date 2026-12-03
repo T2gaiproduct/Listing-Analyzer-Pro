@@ -281,6 +281,14 @@ export default function AdminSettingsPaymentGateway() {
                     Sandbox mode: customers must pay with a PayPal <strong>sandbox buyer</strong> account. Real PayPal logins will not complete checkout.
                   </p>
                 )}
+                {form.paypal_mode === "live" && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                    Live mode checklist: use the PayPal Developer app <strong>Live</strong> Client ID and Secret (not Sandbox),
+                    paste the new secret if the field is masked, Save, then Test. The Live business account must be verified
+                    and able to receive <strong>USD</strong>. “Test connection” only checks OAuth — checkout can still fail
+                    if the Live account cannot accept payments.
+                  </p>
+                )}
                 <Button
                   type="button"
                   variant="outline"
