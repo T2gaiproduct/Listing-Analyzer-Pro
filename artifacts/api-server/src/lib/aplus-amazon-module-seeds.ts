@@ -15,7 +15,7 @@ export type AplusModuleSeed = {
 };
 
 function dimPrompt(w: number, h: number, layoutHint: string): string {
-  return `Amazon A+ module artwork at exactly ${w}x${h} px (${w}:${h} proportions). ${layoutHint}`;
+  return `Amazon A+ module artwork at exactly ${w}x${h} px (${w}:${h} proportions). ${layoutHint} Design for this exact wide/shallow frame: keep the full product, headline, icons, and all copy inside safe margins with no edge clipping or extreme close-up crop.`;
 }
 
 /**
