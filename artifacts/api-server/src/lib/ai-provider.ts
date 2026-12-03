@@ -98,6 +98,11 @@ type ImageSize = "1024x1024" | "1792x1024" | "1024x1792" | "512x512" | "256x256"
 export type ImageGenerateOptions = {
   /** OpenAI gpt-image: high | standard (medium). DALL·E: hd | standard. */
   quality?: "high" | "standard";
+  /**
+   * Force gpt-image edit/generate size. Use `auto` when the input canvas aspect
+   * must be preserved (e.g. A+ Premium side-extension outpaint).
+   */
+  gptImageSize?: "1024x1024" | "1536x1024" | "1024x1536" | "auto";
 };
 
 function mapGptImageQuality(quality?: ImageGenerateOptions["quality"]): "high" | "medium" | undefined {
@@ -412,7 +417,7 @@ export async function generateImageWithReference(
     prompt,
   };
   if (isGptImageModel(model)) {
-    editParams.size = mapSizeForGptImage(size);
+    editParams.size = options?.gptImageSize ?? mapSizeForGptImage(size);
     const gptQuality = mapGptImageQuality(options?.quality);
     if (gptQuality) {
       (editParams as { quality?: "high" | "medium" }).quality = gptQuality;
