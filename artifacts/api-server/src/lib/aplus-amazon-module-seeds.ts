@@ -83,7 +83,7 @@ export const APLUS_AMAZON_MODULE_SEEDS: AplusModuleSeed[] = [
       imageCount: 1,
       amazonModuleName: "Comparison Chart",
     },
-    promptTemplate: `${dimPrompt(150, 300, "Tall narrow product portrait for a comparison chart column (portrait 1:2). Fill the full vertical frame with one upright product; no mirrored bands, no upside-down logos, no letterboxing.")} for {{productDesc}}. Chart title "{{gridTitle}}". Clean product on white or light studio background. Keep all branding readable and right-side up.`,
+    promptTemplate: `${dimPrompt(150, 300, "Tall narrow product portrait for a comparison chart column (portrait 1:2). Fill the full vertical frame edge-to-edge with one upright product; no mirrored bands, no upside-down logos, no letterboxing, no soft blur.")} for {{productDesc}}. Chart title "{{gridTitle}}". Clean product on white or light studio background. Crystal-clear commercial photography: razor-sharp product edges, crisp readable branding, high micro-contrast, no motion blur or soft focus.`,
   },
   // ── Brand Story (4 production elements — separate Amazon content type) ──
   // Universal prompts: category-agnostic layout language inspired by premium From-the-Brand

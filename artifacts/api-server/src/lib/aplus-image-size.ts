@@ -29,6 +29,23 @@ export function openAiSizeForAplusDims(width: number, height: number): "1792x102
   return "1024x1024";
 }
 
+/** High-res working canvas matching the OpenAI size token for a module. */
+export function openAiWorkingSize(target: AplusExportSize): AplusExportSize {
+  const token = openAiSizeForAplusDims(target.width, target.height);
+  const [w, h] = token.split("x").map((part) => Number(part));
+  return { width: w || 1024, height: h || 1024 };
+}
+
+/**
+ * Tiny Amazon frames (e.g. Comparison Chart 150×300) must never run AI side-extend
+ * from export-resolution pixels — that re-renders a soft 150px seed and looks blurry.
+ */
+export function aplusPreferSharpOnlyFinalize(target: AplusExportSize): boolean {
+  const minSide = Math.min(target.width, target.height);
+  const area = target.width * target.height;
+  return minSide <= 220 || area <= 80_000;
+}
+
 const ASPECT_GAP_THRESHOLD = 1.08;
 
 /** True when the Amazon frame is meaningfully wider (or taller) than the generated art. */

@@ -5,8 +5,10 @@ import sharp from "sharp";
 import { generateImageWithReferenceProxy } from "./openai-image.js";
 import {
   aplusNeedsFrameExtend,
+  aplusPreferSharpOnlyFinalize,
   buildAplusExtendCanvas,
   openAiSizeForAplusDims,
+  openAiWorkingSize,
   resolveAplusExportSize,
   type AplusExportSize,
 } from "./aplus-image-size.js";
@@ -20,8 +22,34 @@ const SIDE_EXTEND_PROMPT = [
   "ONLY paint into the solid-color LEFT/RIGHT and/or TOP/BOTTOM margin regions so the scene continues naturally to every edge.",
   "Never create upside-down, mirrored, or duplicated logos/text in the margins.",
   "Match lighting, colors, props, and background from the center. No blurred bars, no letterboxing, no empty margins, no watermarks, no UI chrome.",
-  "Final image must be a clear, full-bleed module filling the entire frame edge-to-edge with upright content only.",
+  "Final image must be a clear, full-bleed module filling the entire frame edge-to-edge with upright content only. Ultra-sharp commercial detail.",
 ].join(" ");
+
+/**
+ * One high-quality cover downscale to Amazon pixels.
+ * Large shrinks (e.g. 1024→150 Comparison Chart) get a mild unsharp mask so text stays crisp.
+ */
+export async function downscaleAplusToExactSize(
+  buffer: Buffer,
+  target: AplusExportSize,
+): Promise<Buffer> {
+  const meta = await sharp(buffer).metadata();
+  const sw = Math.max(1, meta.width ?? target.width);
+  const sh = Math.max(1, meta.height ?? target.height);
+  const scale = Math.min(target.width / sw, target.height / sh);
+
+  let pipeline = sharp(buffer).resize(target.width, target.height, {
+    fit: "cover",
+    position: "centre",
+    kernel: sharp.kernel.lanczos3,
+  });
+
+  if (scale < 0.55) {
+    pipeline = pipeline.sharpen({ sigma: 0.85, m1: 1.15, m2: 0.55 });
+  }
+
+  return pipeline.png({ compressionLevel: 6, adaptiveFiltering: true }).toBuffer();
+}
 
 /** Fit buffer to exact module pixels without blurring; avoid cover-crop when aspect still mismatches. */
 export async function fitAplusBufferToExactSize(
@@ -33,18 +61,17 @@ export async function fitAplusBufferToExactSize(
   const sh = meta.height ?? target.height;
 
   if (!aplusNeedsFrameExtend(sw, sh, target, ASPECT_MATCH_THRESHOLD)) {
-    return sharp(buffer)
-      .resize(target.width, target.height, {
-        fit: "cover",
-        position: "centre",
-        kernel: sharp.kernel.lanczos3,
-      })
-      .png({ compressionLevel: 6, adaptiveFiltering: true })
-      .toBuffer();
+    return downscaleAplusToExactSize(buffer, target);
   }
 
   // Keep full subject visible; solid edge-color pads instead of blur/crop/mirror.
-  return buildAplusExtendCanvas(buffer, target);
+  const padded = await buildAplusExtendCanvas(buffer, target);
+  const scale = Math.min(target.width / Math.max(sw, 1), target.height / Math.max(sh, 1));
+  if (scale >= 0.55) return padded;
+  return sharp(padded)
+    .sharpen({ sigma: 0.85, m1: 1.15, m2: 0.55 })
+    .png({ compressionLevel: 6, adaptiveFiltering: true })
+    .toBuffer();
 }
 
 async function aiExtendAplusFrame(
@@ -52,20 +79,30 @@ async function aiExtendAplusFrame(
   target: AplusExportSize,
   options?: { quality?: "high" | "standard" },
 ): Promise<Buffer> {
-  const canvas = await buildAplusExtendCanvas(source, target);
+  // Always seed AI from a high-res working canvas (never Amazon export pixels like 150×300).
+  const work = openAiWorkingSize(target);
+  const canvas = await buildAplusExtendCanvas(source, work);
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "aplus-extend-"));
   const tmpFile = path.join(tmpDir, "canvas.png");
   try {
     await fs.promises.writeFile(tmpFile, canvas);
-    // Match OpenAI canvas to the Amazon module aspect (portrait for Comparison Chart, etc.)
     const openAiSize = openAiSizeForAplusDims(target.width, target.height);
     const extended = await generateImageWithReferenceProxy(
       SIDE_EXTEND_PROMPT,
       tmpFile,
       openAiSize,
-      { quality: options?.quality ?? "high", gptImageSize: "auto" },
+      {
+        quality: options?.quality ?? "high",
+        // Pin size — "auto" can return a softer mismatched canvas for tall modules.
+        gptImageSize:
+          openAiSize === "1792x1024"
+            ? "1536x1024"
+            : openAiSize === "1024x1792"
+              ? "1024x1536"
+              : "1024x1024",
+      },
     );
-    return fitAplusBufferToExactSize(extended, target);
+    return downscaleAplusToExactSize(extended, target);
   } finally {
     await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -73,9 +110,10 @@ async function aiExtendAplusFrame(
 
 /**
  * Finalize A+ art (Standard / Premium / Brand Story) to Amazon module pixels:
+ * - Tiny frames (Comparison Chart 150×300) → sharp-only cover + sharpen (no AI re-render)
  * - Near-matching aspect → cover-fit
- * - Aspect gap → AI edge extension, then exact fit without blur crop
- * - AI failure → edge-color padded canvas (no blur, no mirrored logos)
+ * - Wide/tall aspect gap on large modules → AI edge extension at high-res working size, then one downscale
+ * - AI failure → edge-color padded canvas
  */
 export async function finalizeAplusModuleBuffer(
   buffer: Buffer,
@@ -87,6 +125,12 @@ export async function finalizeAplusModuleBuffer(
   const sw = meta.width ?? target.width;
   const sh = meta.height ?? target.height;
 
+  // Comparison Chart and other tiny Amazon slots: one lanczos cover from the
+  // high-res generation — AI-extend from a 150px seed was the blur source.
+  if (aplusPreferSharpOnlyFinalize(target)) {
+    return downscaleAplusToExactSize(buffer, target);
+  }
+
   if (!aplusNeedsFrameExtend(sw, sh, target)) {
     return fitAplusBufferToExactSize(buffer, target);
   }
@@ -94,6 +138,6 @@ export async function finalizeAplusModuleBuffer(
   try {
     return await aiExtendAplusFrame(buffer, target, options);
   } catch {
-    return buildAplusExtendCanvas(buffer, target);
+    return fitAplusBufferToExactSize(buffer, target);
   }
 }
