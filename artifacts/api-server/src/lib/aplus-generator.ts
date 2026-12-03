@@ -13,8 +13,8 @@ import {
 import {
   APLUS_SAFE_MARGIN_PROMPT,
   openAiSizeForAplusDims,
-  resizeAplusModuleBuffer,
 } from "./aplus-image-size.js";
+import { finalizeAplusModuleBuffer } from "./aplus-frame-extend.js";
 import {
   getRuntimeAplusModuleSpec,
   getRuntimeAplusModuleSpecs,
@@ -199,7 +199,7 @@ async function generateModuleBuffer(
       }
     }
   }
-  return resizeAplusModuleBuffer(raw, exportSize);
+  return finalizeAplusModuleBuffer(raw, exportSize, { quality: "high" });
 }
 
 function buildAplusModuleFromSpec(
@@ -299,10 +299,11 @@ export async function editAplusModule(data: {
   const filePath = path.join(dir, filename);
   const edited = await editImagesProxy([sourceFilePath, ...refPaths], data.editPrompt.trim(), filePath);
   if (!edited?.length) throw new Error("No image data returned from AI edit");
-  const buffer = await resizeAplusModuleBuffer(edited, {
-    width: spec.imageWidth,
-    height: spec.imageHeight,
-  });
+  const buffer = await finalizeAplusModuleBuffer(
+    edited,
+    { width: spec.imageWidth, height: spec.imageHeight },
+    { quality: "high" },
+  );
   fs.writeFileSync(filePath, buffer);
 
   const imageUrl = urlPath(data.auditId, filename);
