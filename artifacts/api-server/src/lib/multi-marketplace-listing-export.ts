@@ -1,5 +1,12 @@
 import ExcelJS from "exceljs";
-import type { Audit, AuditContentVariantGenerated, GeneratedContent, ImageRecord } from "@workspace/db";
+import type {
+  Audit,
+  AuditContentVariantGenerated,
+  GeneratedContent,
+  ImageRecord,
+  ReferenceIntelligenceRow,
+  SellerProductDetail,
+} from "@workspace/db";
 import { buildSourceListingSnapshot } from "./source-listing-content.js";
 import {
   defaultFieldSourcesAi,
@@ -82,8 +89,82 @@ export function dedupeAttributeRows(
   return out;
 }
 
-/** One Excel column per listing attribute (header = attribute name, cell = value). */
-export function buildMarketplaceSheetRow(content: GeneratedContent): {
+/**
+ * Specs & Features for Excel: unique attribute names only.
+ * Same merge as listing preview — generated attrs first (win on conflict), then
+ * remaining upload productDetails / research rows so nothing unique is dropped.
+ */
+export function collectUniqueSpecificationAttributes(opts: {
+  generatedAttributes?: Array<{ attribute: string; value: string }> | null;
+  productDetails?: SellerProductDetail[] | null;
+  intelligence?: ReferenceIntelligenceRow[] | null;
+}): Array<{ attribute: string; value: string }> {
+  const fromGenerated = (opts.generatedAttributes ?? [])
+    .map((row) => ({
+      attribute: row.attribute?.trim() ?? "",
+      value: row.value?.trim() ?? "",
+    }))
+    .filter((row) => row.attribute && row.value);
+
+  const sellerByKey = new Map<string, { attribute: string; value: string }>();
+  for (const row of opts.productDetails ?? []) {
+    const attribute = row.attribute?.trim() ?? "";
+    const value = row.value?.trim() ?? "";
+    if (!attribute || !value) continue;
+    sellerByKey.set(attribute.toLowerCase(), { attribute, value });
+  }
+
+  const fromResearch: Array<{ attribute: string; value: string }> = [];
+  const researchSeen = new Set<string>();
+  for (const row of opts.intelligence ?? []) {
+    const attribute = row.attribute?.trim() ?? "";
+    if (!attribute) continue;
+    const key = attribute.toLowerCase();
+    researchSeen.add(key);
+    const seller = sellerByKey.get(key);
+    const value = (seller?.value ?? row.referencePatternNotes?.trim() ?? "").trim();
+    if (!value) continue;
+    fromResearch.push({ attribute: seller?.attribute ?? attribute, value });
+  }
+  for (const { attribute, value } of sellerByKey.values()) {
+    const key = attribute.toLowerCase();
+    if (researchSeen.has(key)) continue;
+    researchSeen.add(key);
+    fromResearch.push({ attribute, value });
+  }
+
+  if (fromGenerated.length === 0) {
+    return dedupeAttributeRows(fromResearch);
+  }
+
+  const byKey = new Map<string, { attribute: string; value: string }>();
+  for (const row of fromResearch) {
+    byKey.set(row.attribute.toLowerCase(), row);
+  }
+  for (const row of fromGenerated) {
+    byKey.set(row.attribute.toLowerCase(), row);
+  }
+  const generatedKeys = fromGenerated.map((r) => r.attribute.toLowerCase());
+  const extraKeys = fromResearch
+    .map((r) => r.attribute.toLowerCase())
+    .filter((k) => !generatedKeys.includes(k));
+
+  return dedupeAttributeRows([
+    ...generatedKeys.map((k) => byKey.get(k)!),
+    ...extraKeys.map((k) => byKey.get(k)!),
+  ]);
+}
+
+export type MarketplaceSheetAttributeSources = {
+  productDetails?: SellerProductDetail[] | null;
+  intelligence?: ReferenceIntelligenceRow[] | null;
+};
+
+/** One Excel column per unique Specs attribute (header = attribute name, cell = value). */
+export function buildMarketplaceSheetRow(
+  content: GeneratedContent,
+  attributeSources?: MarketplaceSheetAttributeSources,
+): {
   headers: string[];
   values: string[];
 } {
@@ -93,7 +174,11 @@ export function buildMarketplaceSheetRow(content: GeneratedContent): {
   const description = stripHtml(
     htmlForListingExport(content.htmlDescription?.trim() ?? "", 8000),
   );
-  const attrRows = dedupeAttributeRows(content.attributes ?? []);
+  const attrRows = collectUniqueSpecificationAttributes({
+    generatedAttributes: content.attributes,
+    productDetails: attributeSources?.productDetails,
+    intelligence: attributeSources?.intelligence,
+  });
   const attributeHeaders = attrRows.map((row, index) => {
     const name = row.attribute?.trim();
     return name || `Attribute ${index + 1}`;
@@ -143,6 +228,10 @@ export async function buildMultiMarketplaceExcelBuffer(opts: {
   const { audit, variants, marketplaces } = opts;
   const sourceListing = (audit.sourceListingContent as GeneratedContent | null)
     ?? buildSourceListingSnapshot(audit);
+  const attributeSources: MarketplaceSheetAttributeSources = {
+    productDetails: audit.referenceResearch?.productDetails ?? null,
+    intelligence: audit.referenceResearch?.intelligence ?? null,
+  };
 
   const marketplaceById = new Map(marketplaces.map((m) => [m.id, m]));
 
@@ -249,7 +338,7 @@ export async function buildMultiMarketplaceExcelBuffer(opts: {
 
   for (const sheet of sheets) {
     const ws = workbook.addWorksheet(excelSheetName(sheet.slug));
-    const { headers, values } = buildMarketplaceSheetRow(sheet.content);
+    const { headers, values } = buildMarketplaceSheetRow(sheet.content, attributeSources);
     ws.addRow(headers);
     ws.addRow(values);
     boldHeaderRow(ws);
