@@ -45,9 +45,41 @@ export function aplusNeedsFrameExtend(
   return wider >= threshold || taller >= threshold;
 }
 
+async function sampleEdgeFillColor(
+  image: Buffer,
+  region: { left: number; top: number; width: number; height: number },
+): Promise<{ r: number; g: number; b: number }> {
+  const { data, info } = await sharp(image)
+    .extract(region)
+    .resize(1, 1, { fit: "fill", kernel: sharp.kernel.nearest })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  void info;
+  return { r: data[0] ?? 245, g: data[1] ?? 245, b: data[2] ?? 245 };
+}
+
+async function solidPad(
+  width: number,
+  height: number,
+  color: { r: number; g: number; b: number },
+): Promise<Buffer> {
+  return sharp({
+    create: {
+      width: Math.max(1, width),
+      height: Math.max(1, height),
+      channels: 3,
+      background: color,
+    },
+  })
+    .png()
+    .toBuffer();
+}
+
 /**
- * Place source art fully visible (contain) on an exact module canvas and seed
- * empty side/top bands with mirrored edge strips (sharp — not blurred).
+ * Place source art fully visible (contain) on an exact module canvas.
+ * Empty bands are filled with a sampled edge color — never mirrored/flipped
+ * strips (those inverted logos/text on tall modules like Comparison Chart).
  */
 export async function buildAplusExtendCanvas(
   source: Buffer,
@@ -71,47 +103,43 @@ export async function buildAplusExtendCanvas(
   const composites: sharp.OverlayOptions[] = [];
 
   if (left > 0) {
-    const stripW = Math.min(fw, Math.max(12, Math.min(left, 160)));
-    const leftStrip = await sharp(foreground)
-      .extract({ left: 0, top: 0, width: stripW, height: fh })
-      .flop()
-      .resize(left, fh, { fit: "fill", kernel: sharp.kernel.lanczos3 })
-      .png()
-      .toBuffer();
-    composites.push({ input: leftStrip, left: 0, top });
+    const color = await sampleEdgeFillColor(foreground, {
+      left: 0,
+      top: 0,
+      width: Math.min(fw, 8),
+      height: fh,
+    });
+    composites.push({ input: await solidPad(left, fh, color), left: 0, top });
   }
 
   if (rightPad > 0) {
-    const stripW = Math.min(fw, Math.max(12, Math.min(rightPad, 160)));
-    const rightStrip = await sharp(foreground)
-      .extract({ left: Math.max(0, fw - stripW), top: 0, width: stripW, height: fh })
-      .flop()
-      .resize(rightPad, fh, { fit: "fill", kernel: sharp.kernel.lanczos3 })
-      .png()
-      .toBuffer();
-    composites.push({ input: rightStrip, left: left + fw, top });
+    const color = await sampleEdgeFillColor(foreground, {
+      left: Math.max(0, fw - 8),
+      top: 0,
+      width: Math.min(fw, 8),
+      height: fh,
+    });
+    composites.push({ input: await solidPad(rightPad, fh, color), left: left + fw, top });
   }
 
   if (top > 0) {
-    const stripH = Math.min(fh, Math.max(12, Math.min(top, 120)));
-    const topStrip = await sharp(foreground)
-      .extract({ left: 0, top: 0, width: fw, height: stripH })
-      .flip()
-      .resize(fw, top, { fit: "fill", kernel: sharp.kernel.lanczos3 })
-      .png()
-      .toBuffer();
-    composites.push({ input: topStrip, left, top: 0 });
+    const color = await sampleEdgeFillColor(foreground, {
+      left: 0,
+      top: 0,
+      width: fw,
+      height: Math.min(fh, 8),
+    });
+    composites.push({ input: await solidPad(fw, top, color), left, top: 0 });
   }
 
   if (bottomPad > 0) {
-    const stripH = Math.min(fh, Math.max(12, Math.min(bottomPad, 120)));
-    const bottomStrip = await sharp(foreground)
-      .extract({ left: 0, top: Math.max(0, fh - stripH), width: fw, height: stripH })
-      .flip()
-      .resize(fw, bottomPad, { fit: "fill", kernel: sharp.kernel.lanczos3 })
-      .png()
-      .toBuffer();
-    composites.push({ input: bottomStrip, left, top: top + fh });
+    const color = await sampleEdgeFillColor(foreground, {
+      left: 0,
+      top: Math.max(0, fh - 8),
+      width: fw,
+      height: Math.min(fh, 8),
+    });
+    composites.push({ input: await solidPad(fw, bottomPad, color), left, top: top + fh });
   }
 
   composites.push({ input: foreground, left, top });
@@ -131,7 +159,7 @@ export async function buildAplusExtendCanvas(
 
 /**
  * Sharp-only fit when AI extend is unavailable.
- * Keeps the full subject visible with sharp mirrored edges — no blur, no cover-crop.
+ * Keeps the full subject visible with edge-color padding — no blur, no mirrored content.
  */
 export async function resizeAplusModuleBuffer(
   buffer: Buffer,

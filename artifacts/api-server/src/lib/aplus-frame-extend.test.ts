@@ -62,7 +62,58 @@ async function testCanvasNoBlurForComparisonColumn(): Promise<void> {
   assert.equal(meta.height, 300);
 }
 
+/**
+ * Regression: tall Comparison Chart pads must NOT use flip/flop mirrors.
+ * Distinct top/bottom markers would invert into the opposite pad if flip were used.
+ */
+async function testComparisonColumnPadsAreNotMirrored(): Promise<void> {
+  const w = 200;
+  const h = 200;
+  const topBand = await sharp({
+    create: { width: w, height: 40, channels: 3, background: { r: 255, g: 0, b: 0 } },
+  }).png().toBuffer();
+  const mid = await sharp({
+    create: { width: w, height: h - 80, channels: 3, background: { r: 240, g: 240, b: 240 } },
+  }).png().toBuffer();
+  const botBand = await sharp({
+    create: { width: w, height: 40, channels: 3, background: { r: 0, g: 0, b: 255 } },
+  }).png().toBuffer();
+  const src = await sharp({
+    create: { width: w, height: h, channels: 3, background: { r: 0, g: 0, b: 0 } },
+  })
+    .composite([
+      { input: topBand, top: 0, left: 0 },
+      { input: mid, top: 40, left: 0 },
+      { input: botBand, top: h - 40, left: 0 },
+    ])
+    .png()
+    .toBuffer();
+
+  // Portrait target forces top+bottom letterbox pads (200×200 → 150×300 contain).
+  const canvas = await buildAplusExtendCanvas(src, { width: 150, height: 300 });
+  const { data, info } = await sharp(canvas).raw().toBuffer({ resolveWithObject: true });
+  const sample = (x: number, y: number) => {
+    const i = (y * info.width + x) * info.channels;
+    return [data[i]!, data[i + 1]!, data[i + 2]!];
+  };
+
+  // Center of contained art should still show red top / blue bottom (upright).
+  const artTop = sample(75, 85);
+  const artBot = sample(75, 215);
+  assert.ok(artTop[0]! > 200 && artTop[2]! < 80, "art top band stays red (upright)");
+  assert.ok(artBot[2]! > 200 && artBot[0]! < 80, "art bottom band stays blue (upright)");
+
+  // Pad regions above/below art must be solid edge color — NOT a flipped blue/red strip.
+  const padTop = sample(75, 5);
+  const padBot = sample(75, 295);
+  // Top pad samples the art's top edge → red-ish solid, never blue (would mean flipped bottom).
+  assert.ok(padTop[0]! > padTop[2]!, "top pad is edge-red, not inverted blue");
+  // Bottom pad samples the art's bottom edge → blue-ish solid, never red (would mean flipped top).
+  assert.ok(padBot[2]! > padBot[0]!, "bottom pad is edge-blue, not inverted red");
+}
+
 await testNeedsExtendForStandardWide();
 await testStandardBannerKeepsTopBottom();
 await testCanvasNoBlurForComparisonColumn();
+await testComparisonColumnPadsAreNotMirrored();
 console.log("aplus-frame-extend: standard + premium frame checks ok");
