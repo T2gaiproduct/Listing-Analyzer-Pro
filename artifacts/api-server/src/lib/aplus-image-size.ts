@@ -29,39 +29,114 @@ export function openAiSizeForAplusDims(width: number, height: number): "1792x102
   return "1024x1024";
 }
 
+const ASPECT_GAP_THRESHOLD = 1.08;
+
+/** True when the Amazon frame is meaningfully wider (or taller) than the generated art. */
+export function aplusNeedsFrameExtend(
+  sourceWidth: number,
+  sourceHeight: number,
+  target: AplusExportSize,
+  threshold = ASPECT_GAP_THRESHOLD,
+): boolean {
+  const sourceRatio = sourceWidth / Math.max(sourceHeight, 1);
+  const targetRatio = target.width / Math.max(target.height, 1);
+  const wider = targetRatio / sourceRatio;
+  const taller = sourceRatio / targetRatio;
+  return wider >= threshold || taller >= threshold;
+}
+
 /**
- * Fit generated art into the Amazon module pixel size without cropping subjects.
- * OpenAI wide output (~1.5:1) is much taller than Premium 1464×600 (~2.44:1), so
- * cover-crop was cutting headlines and product packaging. Contain the full image
- * and fill empty bands with a soft blurred extension of the same art.
+ * Place source art fully visible (contain) on an exact module canvas and seed
+ * empty side/top bands with mirrored edge strips (sharp — not blurred).
+ */
+export async function buildAplusExtendCanvas(
+  source: Buffer,
+  target: AplusExportSize,
+): Promise<Buffer> {
+  const { width, height } = target;
+  const foreground = await sharp(source)
+    .resize(width, height, { fit: "inside", kernel: sharp.kernel.lanczos3 })
+    .ensureAlpha()
+    .png()
+    .toBuffer();
+
+  const fgMeta = await sharp(foreground).metadata();
+  const fw = fgMeta.width ?? width;
+  const fh = fgMeta.height ?? height;
+  const left = Math.max(0, Math.floor((width - fw) / 2));
+  const top = Math.max(0, Math.floor((height - fh) / 2));
+  const rightPad = Math.max(0, width - fw - left);
+  const bottomPad = Math.max(0, height - fh - top);
+
+  const composites: sharp.OverlayOptions[] = [];
+
+  if (left > 0) {
+    const stripW = Math.min(fw, Math.max(12, Math.min(left, 160)));
+    const leftStrip = await sharp(foreground)
+      .extract({ left: 0, top: 0, width: stripW, height: fh })
+      .flop()
+      .resize(left, fh, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer();
+    composites.push({ input: leftStrip, left: 0, top });
+  }
+
+  if (rightPad > 0) {
+    const stripW = Math.min(fw, Math.max(12, Math.min(rightPad, 160)));
+    const rightStrip = await sharp(foreground)
+      .extract({ left: Math.max(0, fw - stripW), top: 0, width: stripW, height: fh })
+      .flop()
+      .resize(rightPad, fh, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer();
+    composites.push({ input: rightStrip, left: left + fw, top });
+  }
+
+  if (top > 0) {
+    const stripH = Math.min(fh, Math.max(12, Math.min(top, 120)));
+    const topStrip = await sharp(foreground)
+      .extract({ left: 0, top: 0, width: fw, height: stripH })
+      .flip()
+      .resize(fw, top, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer();
+    composites.push({ input: topStrip, left, top: 0 });
+  }
+
+  if (bottomPad > 0) {
+    const stripH = Math.min(fh, Math.max(12, Math.min(bottomPad, 120)));
+    const bottomStrip = await sharp(foreground)
+      .extract({ left: 0, top: Math.max(0, fh - stripH), width: fw, height: stripH })
+      .flip()
+      .resize(fw, bottomPad, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer();
+    composites.push({ input: bottomStrip, left, top: top + fh });
+  }
+
+  composites.push({ input: foreground, left, top });
+
+  return sharp({
+    create: {
+      width,
+      height,
+      channels: 3,
+      background: { r: 245, g: 245, b: 245 },
+    },
+  })
+    .composite(composites)
+    .png()
+    .toBuffer();
+}
+
+/**
+ * Sharp-only fit when AI extend is unavailable.
+ * Keeps the full subject visible with sharp mirrored edges — no blur, no cover-crop.
  */
 export async function resizeAplusModuleBuffer(
   buffer: Buffer,
   size?: AplusExportSize | null,
 ): Promise<Buffer> {
-  const { width, height } = resolveAplusExportSize(size?.width, size?.height);
-
-  const foreground = await sharp(buffer)
-    .resize(width, height, {
-      fit: "inside",
-      kernel: sharp.kernel.lanczos3,
-    })
-    .png()
-    .toBuffer();
-
-  const background = await sharp(buffer)
-    .resize(width, height, {
-      fit: "cover",
-      position: "centre",
-      kernel: sharp.kernel.lanczos3,
-    })
-    .blur(28)
-    .modulate({ brightness: 0.94, saturation: 1.04 })
-    .png()
-    .toBuffer();
-
-  return sharp(background)
-    .composite([{ input: foreground, gravity: "centre" }])
-    .png({ compressionLevel: 6, adaptiveFiltering: true })
-    .toBuffer();
+  const target = resolveAplusExportSize(size?.width, size?.height);
+  return buildAplusExtendCanvas(buffer, target);
 }
