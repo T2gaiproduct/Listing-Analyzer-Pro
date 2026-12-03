@@ -810,14 +810,20 @@ export function AplusContentWizard({
                 <div key={module.id} className="group relative rounded-lg border overflow-hidden bg-white">
                   <button
                     type="button"
-                    className="w-full aspect-[970/300] relative overflow-hidden bg-slate-100 block cursor-zoom-in"
+                    className="w-full relative overflow-hidden bg-slate-100 block cursor-zoom-in"
+                    style={{
+                      aspectRatio:
+                        module.imageWidth && module.imageHeight
+                          ? `${module.imageWidth} / ${module.imageHeight}`
+                          : (module.aspectRatio ?? "970:300").replace(":", " / "),
+                    }}
                     onClick={() => setFullscreenUrl(module.imageUrl)}
                     aria-label={`View ${module.title} full screen`}
                   >
                     <ProtectedAppImage
                       src={module.imageUrl}
                       alt={module.title}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                     />
                     <div className="absolute inset-0 bg-black/55 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 pointer-events-none">
                       <span className="p-2 rounded-full bg-white/90 text-slate-800 shadow-sm">
