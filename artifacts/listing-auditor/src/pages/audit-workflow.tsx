@@ -595,6 +595,9 @@ export default function AuditWorkflow() {
   const [location, nav] = useLocation();
   const search          = useSearch();
   const isWalmartWorkflow = location === "/walmart";
+  const { user, isSignedIn } = useUser();
+  /** Public /walmart signed-out: advance locally without API session. */
+  const isWalmartGuest = isWalmartWorkflow && !isSignedIn;
   const { toast }       = useToast();
   const queryClient     = useQueryClient();
   const { isTeamMember, memberCredits, canEditGraphics } = useTeam();
@@ -760,6 +763,10 @@ export default function AuditWorkflow() {
     aplusModuleCount?: number;
   }): Promise<number | null> => {
     if (!apiAuthReady) {
+      if (isWalmartGuest) {
+        // Guest /walmart: no server draft — callers must allow local-only progress.
+        return null;
+      }
       toast({
         title: "Session loading",
         description: "Wait a moment for sign-in to finish, then try again.",
@@ -804,6 +811,7 @@ export default function AuditWorkflow() {
     }
   }, [
     apiAuthReady,
+    isWalmartGuest,
     currentAuditId,
     projectName,
     productName,
@@ -1099,8 +1107,6 @@ export default function AuditWorkflow() {
     const interval = setInterval(() => void poll(), 1500);
     return () => clearInterval(interval);
   }, [currentAuditId, aplusStatus, apiAuthReady, queryClient, toast]);
-
-  const { user } = useUser();
 
   const fetchGraphicsProjectForAudit = useCallback(async (auditId: number) => {
     const data = await fetchJson<{ projects?: Array<{ id: number; createdByUserId?: string | null }> }>(
@@ -1474,6 +1480,14 @@ export default function AuditWorkflow() {
       });
       return;
     }
+    if (isWalmartGuest) {
+      toast({
+        title: "Sign in to generate",
+        description: "Browse steps freely — sign in to run AI optimize for Walmart.",
+        variant: "destructive",
+      });
+      return;
+    }
     void (async () => {
       const auditId = await ensureAuditDraft();
       if (!auditId) return;
@@ -1543,6 +1557,7 @@ export default function AuditWorkflow() {
   }, [
     productName,
     category,
+    isWalmartGuest,
     ensureAuditDraft,
     contentMarketplaceId,
     generateListingContent,
@@ -2033,6 +2048,15 @@ export default function AuditWorkflow() {
       }
       if (!apiAuthReady) {
         setIsCreating(false);
+        if (isWalmartGuest) {
+          // Auth-free /walmart: keep details in local state and continue.
+          setActiveStep(3);
+          toast({
+            title: "Saved",
+            description: "Your product details are ready. Continue optimizing your Walmart listing.",
+          });
+          return;
+        }
         toast({
           title: "Session loading",
           description: "Wait a moment for sign-in to finish, then try again.",
@@ -2186,7 +2210,7 @@ export default function AuditWorkflow() {
       });
 
     }
-  }, [activeStep, mergeGraphicsAplusSteps, graphicsStepPanel, handleWorkflowOptimizeContent, contentMarketplaceId, selectedImageTypes, productName, projectName, category, uploadedImages, graphicsTypeConfigsPayload, getImageTypeConfig, brandName, ensureAuditDraft, fetchGraphicsProjectForAudit, startGraphicsGeneration, existingGraphicsProject, toast, isTeamMember, memberCredits?.imageCredits, accountImageCredits, aplusImageCostPerModule, generateListingFromUploadContext, persistWorkflowStep, queryClient, scratchWorkflowImageUrls]);
+  }, [activeStep, mergeGraphicsAplusSteps, graphicsStepPanel, handleWorkflowOptimizeContent, contentMarketplaceId, selectedImageTypes, productName, projectName, category, uploadedImages, graphicsTypeConfigsPayload, getImageTypeConfig, brandName, ensureAuditDraft, fetchGraphicsProjectForAudit, startGraphicsGeneration, existingGraphicsProject, toast, isTeamMember, memberCredits?.imageCredits, accountImageCredits, aplusImageCostPerModule, generateListingFromUploadContext, persistWorkflowStep, queryClient, scratchWorkflowImageUrls, apiAuthReady, isWalmartGuest]);
 
   const handleGenerateAplus = useCallback(() => {
     if (generateAplus.isPending || aplusStatus === "generating" || isCreating) return;
@@ -2385,6 +2409,10 @@ export default function AuditWorkflow() {
   const handleStepClick = useCallback((step: StepId) => {
     setIsCreating(false);
     if (step >= 4) {
+      if (isWalmartGuest) {
+        setActiveStep(step);
+        return;
+      }
       void ensureAuditDraft().then((auditId) => {
         if (!auditId) return;
         setActiveStep(step);
@@ -2394,7 +2422,7 @@ export default function AuditWorkflow() {
     }
     setActiveStep(step);
     if (step > 1) persistWorkflowStep(step);
-  }, [persistWorkflowStep, ensureAuditDraft]);
+  }, [persistWorkflowStep, ensureAuditDraft, isWalmartGuest]);
 
   /* ── Bottom bar ── */
   function handleBack() {
