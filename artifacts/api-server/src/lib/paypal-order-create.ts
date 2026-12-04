@@ -1,58 +1,34 @@
-import { getGatewaySettings, getPayPalAccessToken, normalizePayPalMode } from "./paypal-client.js";
+import { logger } from "./logger.js";
+import {
+  clientIdPrefix,
+  formatParsedPayPalApiError,
+  parsePayPalApiError,
+  paypalErrorLogFields,
+  type PayPalApiErrorBody,
+  type ParsedPayPalApiError,
+} from "./paypal-api-error.js";
+import {
+  fetchPayPalMerchantIdentity,
+  getGatewaySettings,
+  getPayPalAccessToken,
+  normalizePayPalMode,
+  paypalCredentialSummary,
+  requestPayPalAccessToken,
+} from "./paypal-client.js";
 
-export type PayPalOrderCreateErrorBody = {
-  id?: string;
-  name?: string;
-  message?: string;
-  details?: Array<{
-    issue?: string;
-    description?: string;
-    field?: string;
-  }>;
-  links?: Array<{ rel: string; href: string }>;
-};
+export type { PayPalApiErrorBody as PayPalOrderCreateErrorBody };
 
-const LIVE_HINT =
-  "If you just switched Sandbox → Live: set Mode to Live, paste the Live Client ID and Live Secret from the same PayPal app, save, then Test PayPal connection. The Live business account must be able to receive USD.";
-
-/** Human-readable PayPal checkout/orders create failure (includes issue codes when present). */
+/** @deprecated Prefer formatParsedPayPalApiError — kept for existing unit tests. */
 export function formatPayPalOrderCreateError(
-  body: PayPalOrderCreateErrorBody,
+  body: PayPalApiErrorBody,
   fallback = "Failed to create PayPal order",
   mode?: string,
 ): string {
-  const issue = body.details?.[0]?.issue?.trim();
-  const description = body.details?.[0]?.description?.trim();
-  const message = body.message?.trim();
-  const name = body.name?.trim();
-
-  const parts: string[] = [];
-  if (issue) parts.push(issue);
-  if (description) parts.push(description);
-  else if (message) parts.push(message);
-  else if (name) parts.push(name);
-
-  let text = parts.length > 0 ? parts.join(": ") : fallback;
-
-  const normalized = normalizePayPalMode(mode);
-  const looksGenericBusinessValidation =
-    /semantically incorrect|failed business validation/i.test(text);
-
-  if (issue === "CURRENCY_NOT_SUPPORTED" || /CURRENCY_NOT_SUPPORTED/i.test(text)) {
-    text += " Enable receiving USD on the Live PayPal business account, or change checkout currency.";
-  } else if (
-    issue === "PAYEE_ACCOUNT_RESTRICTED" ||
-    issue === "PAYEE_ACCOUNT_NOT_VERIFIED" ||
-    /PAYEE_ACCOUNT/i.test(text)
-  ) {
-    text += " Complete PayPal business verification and remove account restrictions in Live.";
-  } else if (looksGenericBusinessValidation && normalized === "live") {
-    text += ` ${LIVE_HINT}`;
-  } else if (looksGenericBusinessValidation && normalized === "sandbox") {
-    text += " Use a Sandbox buyer account, or switch Admin PayPal Mode to Live with Live credentials.";
-  }
-
-  return text;
+  const parsed = parsePayPalApiError(body, 0, null);
+  return formatParsedPayPalApiError(parsed, fallback, {
+    mode,
+    clientIdPrefix: undefined,
+  });
 }
 
 export function assertPayPalChargeableAmount(amountDollars: number): void {
@@ -64,6 +40,38 @@ export function assertPayPalChargeableAmount(amountDollars: number): void {
   if (amountDollars < 0.01) {
     throw new Error("PayPal order amount must be at least $0.01.");
   }
+}
+
+type CreateOrderParams = {
+  amountDollars: number;
+  currency: string;
+  returnUrl: string;
+  cancelUrl: string;
+  description?: string;
+  /** Optional auth override (admin diagnostics). */
+  access?: { token: string; baseUrl: string; mode: "live" | "sandbox"; clientId: string };
+};
+
+function buildOrderPayload(params: CreateOrderParams) {
+  const currency = (params.currency || "USD").trim().toUpperCase() || "USD";
+  // Intentionally omit purchase_units[].payee — PayPal uses the merchant that owns the OAuth app.
+  return {
+    intent: "CAPTURE" as const,
+    purchase_units: [{
+      amount: {
+        currency_code: currency,
+        value: params.amountDollars.toFixed(2),
+      },
+      ...(params.description ? { description: params.description.slice(0, 127) } : {}),
+    }],
+    application_context: {
+      brand_name: "Ecommerce Guru",
+      user_action: "PAY_NOW" as const,
+      return_url: params.returnUrl,
+      cancel_url: params.cancelUrl,
+      shipping_preference: "NO_SHIPPING" as const,
+    },
+  };
 }
 
 export async function createPayPalCheckoutOrder(params: {
@@ -81,46 +89,140 @@ export async function createPayPalCheckoutOrder(params: {
     throw new Error("PayPal is not enabled in payment gateway settings");
   }
 
+  const clientId = (s.paypal_client_id ?? "").trim();
   const { token, baseUrl } = await getPayPalAccessToken();
-  const currency = (params.currency || "USD").trim().toUpperCase() || "USD";
+  const payload = buildOrderPayload({ ...params, access: { token, baseUrl, mode, clientId } });
 
   const orderRes = await fetch(`${baseUrl}/v2/checkout/orders`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({
-      intent: "CAPTURE",
-      purchase_units: [{
-        amount: {
-          currency_code: currency,
-          value: params.amountDollars.toFixed(2),
-        },
-        ...(params.description ? { description: params.description.slice(0, 127) } : {}),
-      }],
-      application_context: {
-        brand_name: "Ecommerce Guru",
-        user_action: "PAY_NOW",
-        return_url: params.returnUrl,
-        cancel_url: params.cancelUrl,
-        shipping_preference: "NO_SHIPPING",
-      },
-    }),
+    body: JSON.stringify(payload),
   });
 
-  const order = await orderRes.json() as PayPalOrderCreateErrorBody;
-  if (!order.id) {
-    throw new Error(formatPayPalOrderCreateError(order, `Failed to create PayPal order (${orderRes.status})`, mode));
+  const orderJson = await orderRes.json() as PayPalApiErrorBody & {
+    id?: string;
+    links?: Array<{ rel: string; href: string }>;
+    status?: string;
+  };
+
+  if (!orderJson.id || !orderRes.ok) {
+    const parsed = parsePayPalApiError(orderJson, orderRes.status, orderRes.headers);
+    logger.warn(
+      paypalErrorLogFields(parsed, {
+        ...paypalCredentialSummary(clientId, mode),
+        endpoint: `${baseUrl}/v2/checkout/orders`,
+        currency: payload.purchase_units[0]?.amount.currency_code,
+        amount: payload.purchase_units[0]?.amount.value,
+        intent: payload.intent,
+        payeeConfigured: false,
+      }),
+      "PayPal create order failed",
+    );
+    throw new Error(
+      formatParsedPayPalApiError(
+        parsed,
+        `Failed to create PayPal order (${orderRes.status})`,
+        { mode, clientIdPrefix: clientIdPrefix(clientId) },
+      ),
+    );
   }
 
   const approvalUrl =
-    order.links?.find((l) => l.rel === "approve" || l.rel === "payer-action")?.href ?? "";
+    orderJson.links?.find((l) => l.rel === "approve" || l.rel === "payer-action")?.href ?? "";
   if (!approvalUrl) {
     throw new Error("PayPal order created but no approval URL was returned. Check Live app Checkout permissions.");
   }
 
   return {
-    orderId: order.id,
+    orderId: orderJson.id,
     approvalUrl,
-    clientId: (s.paypal_client_id ?? "").trim(),
+    clientId,
     mode,
+  };
+}
+
+export type PayPalOrderCreateProbeResult = {
+  ok: boolean;
+  mode: "live" | "sandbox";
+  apiHost: string;
+  clientIdPrefix: string;
+  merchant?: { payerId: string | null; email: string | null } | null;
+  orderId?: string;
+  orderStatus?: string;
+  error?: ParsedPayPalApiError & { formatted: string };
+};
+
+/**
+ * Admin diagnostic: OAuth + identity + create a tiny unpaid order (no capture).
+ * Does not charge anyone — CREATED orders expire if never approved.
+ */
+export async function probePayPalOrderCreate(overrides?: {
+  clientId?: string;
+  clientSecret?: string;
+  mode?: string;
+  currency?: string;
+}): Promise<PayPalOrderCreateProbeResult> {
+  const s = await getGatewaySettings();
+  const mode = normalizePayPalMode(overrides?.mode?.trim() || s.paypal_mode || "sandbox");
+  const clientId = overrides?.clientId?.trim() || s.paypal_client_id?.trim() || "";
+  const clientSecret = overrides?.clientSecret?.trim() || s.paypal_client_secret?.trim() || "";
+  const summary = paypalCredentialSummary(clientId, mode);
+
+  if (!clientId || !clientSecret) {
+    throw new Error("PayPal Client ID and Client Secret are required.");
+  }
+
+  const { token, baseUrl } = await requestPayPalAccessToken({ clientId, clientSecret, mode });
+  const merchant = await fetchPayPalMerchantIdentity(token, baseUrl);
+
+  const currency = (overrides?.currency || s.default_currency || "USD").trim().toUpperCase() || "USD";
+  const payload = buildOrderPayload({
+    amountDollars: 1,
+    currency,
+    returnUrl: "https://example.com/paypal-probe-return",
+    cancelUrl: "https://example.com/paypal-probe-cancel",
+    description: "Ecommerce Guru PayPal order-create probe (do not pay)",
+  });
+
+  const orderRes = await fetch(`${baseUrl}/v2/checkout/orders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  });
+  const orderJson = await orderRes.json() as PayPalApiErrorBody & { id?: string; status?: string };
+
+  if (!orderRes.ok || !orderJson.id) {
+    const parsed = parsePayPalApiError(orderJson, orderRes.status, orderRes.headers);
+    logger.warn(
+      paypalErrorLogFields(parsed, {
+        ...summary,
+        endpoint: `${baseUrl}/v2/checkout/orders`,
+        probe: true,
+        merchantPayerId: merchant?.payerId ?? null,
+        merchantEmail: merchant?.email ?? null,
+        payeeConfigured: false,
+      }),
+      "PayPal order-create probe failed",
+    );
+    return {
+      ok: false,
+      ...summary,
+      merchant,
+      error: {
+        ...parsed,
+        formatted: formatParsedPayPalApiError(parsed, `PayPal order create failed (${orderRes.status})`, {
+          mode,
+          clientIdPrefix: summary.clientIdPrefix,
+        }),
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    ...summary,
+    merchant,
+    orderId: orderJson.id,
+    orderStatus: orderJson.status ?? "CREATED",
   };
 }

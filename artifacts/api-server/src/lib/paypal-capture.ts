@@ -1,8 +1,18 @@
 import { and, eq } from "drizzle-orm";
 import { db, paymentsTable } from "@workspace/db";
-import { getGatewaySettings, requestPayPalAccessToken } from "./paypal-client";
+import {
+  fetchPayPalMerchantIdentity,
+  getGatewaySettings,
+  paypalCredentialSummary,
+  requestPayPalAccessToken,
+} from "./paypal-client.js";
 import { fulfillGatewayPaymentIntent } from "./gateway-payment";
 import { logger } from "./logger";
+import {
+  formatParsedPayPalApiError,
+  parsePayPalApiError,
+  paypalErrorLogFields,
+} from "./paypal-api-error.js";
 
 type PayPalCaptureUnit = {
   id: string;
@@ -34,15 +44,15 @@ async function fetchPayPalOrder(token: string, baseUrl: string, orderId: string)
   });
   const data = await res.json() as PayPalOrder;
   if (!res.ok) {
-    const detail = data.details?.[0]?.description ?? data.message ?? data.name;
-    throw new Error(detail ?? `PayPal API error (${res.status})`);
+    const parsed = parsePayPalApiError(data, res.status, res.headers);
+    throw new Error(formatParsedPayPalApiError(parsed, `PayPal API error (${res.status})`));
   }
   return data;
 }
 
-function formatPayPalError(order: PayPalOrder, fallback: string): string {
-  const detail = order.details?.[0]?.description ?? order.details?.[0]?.issue;
-  return detail ?? order.message ?? order.name ?? fallback;
+function formatPayPalError(order: PayPalOrder, fallback: string, httpStatus = 400): string {
+  const parsed = parsePayPalApiError(order, httpStatus, null);
+  return formatParsedPayPalApiError(parsed, fallback);
 }
 
 /** Capture an approved PayPal order or return details when already completed. */
@@ -78,7 +88,12 @@ export async function resolvePayPalOrderCapture(
   }
 
   if (!captureRes.ok) {
-    throw new Error(formatPayPalError(capture, `PayPal capture failed (${captureRes.status})`));
+    const parsed = parsePayPalApiError(capture, captureRes.status, captureRes.headers);
+    logger.warn(
+      paypalErrorLogFields(parsed, { orderId, endpoint: "capture" }),
+      "PayPal capture failed",
+    );
+    throw new Error(formatParsedPayPalApiError(parsed, `PayPal capture failed (${captureRes.status})`));
   }
 
   const refreshed = await fetchPayPalOrder(token, baseUrl, orderId);
@@ -201,7 +216,13 @@ export async function testPayPalCredentials(overrides?: {
   clientId?: string;
   clientSecret?: string;
   mode?: string;
-}): Promise<{ ok: true; mode: string }> {
+}): Promise<{
+  ok: true;
+  mode: string;
+  clientIdPrefix: string;
+  apiHost: string;
+  merchant: { payerId: string | null; email: string | null } | null;
+}> {
   const s = await getGatewaySettings();
   const mode = overrides?.mode?.trim() || s.paypal_mode || "sandbox";
   const clientId = overrides?.clientId?.trim() || s.paypal_client_id?.trim() || "";
@@ -215,5 +236,13 @@ export async function testPayPalCredentials(overrides?: {
   }
 
   const result = await requestPayPalAccessToken({ clientId, clientSecret, mode });
-  return { ok: true, mode: result.mode };
+  const merchant = await fetchPayPalMerchantIdentity(result.token, result.baseUrl);
+  const summary = paypalCredentialSummary(clientId, result.mode);
+  return {
+    ok: true,
+    mode: result.mode,
+    clientIdPrefix: summary.clientIdPrefix,
+    apiHost: summary.apiHost,
+    merchant,
+  };
 }
