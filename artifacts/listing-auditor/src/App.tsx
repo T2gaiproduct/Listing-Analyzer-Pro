@@ -69,6 +69,7 @@ import {
   AuditInDetail,
   GraphicsInDetail,
   AuditWorkflow,
+  WalmartPage,
   Billing,
   Team,
   Profile,
@@ -1147,6 +1148,9 @@ function Router() {
       </Route>
       <Route path="/audits/workflow">
         <WorkspaceProtectedRoute requireCreate><AuditWorkflow /></WorkspaceProtectedRoute>
+      </Route>
+      <Route path="/walmart">
+        <WorkspaceProtectedRoute requireCreate><WalmartPage /></WorkspaceProtectedRoute>
       </Route>
       <Route path="/audits/:id">
         {params => (

@@ -136,6 +136,7 @@ function NotificationIcon({ collapsed }: { collapsed: boolean }) {
 /** Build Your Brand nav stays active for the landing page and all BYB entry/workflow routes. */
 function isBuildYourBrandNavActive(location: string, search = ""): boolean {
   if (location === "/audits/new") return true;
+  if (location === "/walmart") return true;
   if (location === "/audits/import-from-link") {
     return !isImportFromLinkForAuditListings(search);
   }
@@ -159,6 +160,7 @@ function getPageTitle(location: string, appName: string): string {
   if (location.startsWith("/products/")) return "Product Details";
   if (location === "/recent-projects") return "Recent Projects";
   if (location === "/audits/new") return "Create Listing";
+  if (location === "/walmart") return "Walmart Listing";
   if (location === "/audits/import-from-link") return "Import from link";
   if (location === "/audits/workflow") return "Create Listing";
   if (location.startsWith("/audits/") && location.includes("/competitors/")) return "Add Competitor";
@@ -194,6 +196,7 @@ function isRibbonVisible(location: string): boolean {
   if (location === "/products") return false;
   if (location.startsWith("/products/")) return false;
   if (location === "/audits/new") return false;
+  if (location === "/walmart") return false;
   if (location === "/audits/import-from-link") return false;
   if (location === "/projects") return false;
   if (location === "/videos") return false;
@@ -218,7 +221,7 @@ function isRibbonVisible(location: string): boolean {
 function parseProjectContext(location: string): { type: string; id: number } | null {
   const searchParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
   const resumeId = searchParams.get("resume");
-  if (location === "/audits/workflow" && resumeId) {
+  if ((location === "/audits/workflow" || location === "/walmart") && resumeId) {
     const id = parseInt(resumeId, 10);
     if (!isNaN(id)) return { type: "listing", id };
   }
@@ -317,7 +320,7 @@ export function Layout({ children }: { children: ReactNode }) {
       navigate("/projects");
       return;
     }
-    if (location === "/audits/workflow" && params.get("resume")) {
+    if ((location === "/audits/workflow" || location === "/walmart") && params.get("resume")) {
       navigate(homeHref);
       return;
     }

@@ -587,8 +587,9 @@ export default function AuditWorkflow() {
     () => visibleAplusModuleCards.map((m) => m.id),
     [visibleAplusModuleCards],
   );
-  const [, nav]         = useLocation();
+  const [location, nav] = useLocation();
   const search          = useSearch();
+  const isWalmartWorkflow = location === "/walmart";
   const { toast }       = useToast();
   const queryClient     = useQueryClient();
   const { isTeamMember, memberCredits, canEditGraphics } = useTeam();
@@ -613,7 +614,14 @@ export default function AuditWorkflow() {
     return `${n} AI credit${n === 1 ? "" : "s"}`;
   }, [creditRules]);
 
-  const [workflowEntry] = useState(() => parseWorkflowEntry(search));
+  const [workflowEntry] = useState(() => {
+    // /walmart is always the scratch Create Listing flow.
+    if (typeof window !== "undefined") {
+      const path = window.location.pathname.replace(/\/$/, "");
+      if (path.endsWith("/walmart")) return "scratch" as const;
+    }
+    return parseWorkflowEntry(search);
+  });
   const mergeGraphicsAplusSteps = workflowEntry === "scratch";
   const [graphicsStepPanel, setGraphicsStepPanel] = useState<BuildBrandGraphicsStepPanel>("graphics");
 
@@ -642,8 +650,11 @@ export default function AuditWorkflow() {
   const returnTo = useMemo(() => {
     if (workflowFromAuditListings) return "/audit-listings";
     if (workflowFromCreateGraphics) return "/projects";
+    if (isWalmartWorkflow) {
+      return getSafeReturnTo(search, resumeAuditId ? "/dashboard" : "/walmart");
+    }
     return getSafeReturnTo(search, resumeAuditId ? "/dashboard" : "/audits/new");
-  }, [search, resumeAuditId, workflowFromAuditListings, workflowFromCreateGraphics]);
+  }, [search, resumeAuditId, workflowFromAuditListings, workflowFromCreateGraphics, isWalmartWorkflow]);
 
   const [activeStep, setActiveStep] = useState<StepId>(() => {
     if (resumeAuditId && !isNaN(resumeAuditId)) return 2;
@@ -718,10 +729,17 @@ export default function AuditWorkflow() {
 
   useEffect(() => {
     if (!contentMarketplaces.length) return;
-    setContentMarketplaceId((prev) =>
-      pickDefaultMarketplaceId(contentMarketplaces, prev) ?? contentMarketplaces[0]?.id,
-    );
-  }, [contentMarketplaces]);
+    setContentMarketplaceId((prev) => {
+      if (prev != null && contentMarketplaces.some((m) => m.id === prev)) return prev;
+      if (isWalmartWorkflow) {
+        const walmart = contentMarketplaces.find(
+          (m) => /walmart/i.test(m.slug) || /walmart/i.test(m.name),
+        );
+        if (walmart) return walmart.id;
+      }
+      return pickDefaultMarketplaceId(contentMarketplaces, prev) ?? contentMarketplaces[0]?.id;
+    });
+  }, [contentMarketplaces, isWalmartWorkflow]);
 
   const selectedMarketplace = contentMarketplaces.find((m) => m.id === contentMarketplaceId);
 

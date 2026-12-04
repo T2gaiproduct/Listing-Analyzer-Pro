@@ -33,7 +33,7 @@ export function isSharedProjectDeepLink(path: string, search = ""): boolean {
   const p = path.split("?")[0] ?? path;
   if (p.startsWith("/products/")) return true;
   if (p.startsWith("/projects/") && p !== "/projects/create") return true;
-  if (p === "/audits/workflow") {
+  if (p === "/audits/workflow" || p === "/walmart") {
     return new URLSearchParams(search).has("resume");
   }
   if (p.startsWith("/audits/") && p !== "/audits/new" && p !== "/audits/workflow") {

@@ -43,6 +43,7 @@ export const AuditListings = lazyWithRetry(() => import("@/pages/audit-listings"
 export const AuditInDetail = lazyWithRetry(() => import("@/pages/audit-in-detail"));
 export const GraphicsInDetail = lazyWithRetry(() => import("@/pages/graphics-in-detail"));
 export const AuditWorkflow = lazyWithRetry(() => import("@/pages/audit-workflow"));
+export const WalmartPage = lazyWithRetry(() => import("@/pages/walmart"));
 export const Billing = lazyWithRetry(() => import("@/pages/billing"));
 export const Team = lazyWithRetry(() => import("@/pages/team"));
 export const Profile = lazyWithRetry(() => import("@/pages/profile"));

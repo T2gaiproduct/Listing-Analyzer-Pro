@@ -13,7 +13,7 @@ export function viewFeatureForPath(path: string): WorkspaceFeature | null {
   if (p.startsWith("/products/")) return "build_brand";
   if (p === "/recent-projects") return "recent_projects";
   if (p === "/audit-listings" || p === "/audit-in-detail") return "audits";
-  if (p === "/audits/new" || p === "/audits/workflow") return "build_brand";
+  if (p === "/audits/new" || p === "/audits/workflow" || p === "/walmart") return "build_brand";
   if (p.startsWith("/audits/")) return "audits";
   if (p === "/graphics-in-detail") return "graphics";
   if (p === "/projects" || p === "/projects/create") return "graphics";
@@ -48,7 +48,7 @@ export function canViewPath(
   // Direct project viewing via shared link (e.g. /audits/:id, /projects/:id, /audits/workflow?resume=..., /products/:id):
   // Any authenticated user with the direct link can view the project in read-only mode.
   // Full project creation and edits remain strictly enforced by permission checks.
-  if (p.startsWith("/audits/") || p.startsWith("/projects/") || p.startsWith("/products/")) {
+  if (p.startsWith("/audits/") || p.startsWith("/projects/") || p.startsWith("/products/") || p === "/walmart") {
     return true;
   }
 
@@ -93,8 +93,8 @@ export function canCreateForPath(
 ): boolean {
   if (isWorkspaceAccountOwner || isBillingAccountOwner) return true;
   const p = path.split("?")[0] ?? path;
-  if (p === "/audits/workflow") {
-    // Opening an existing project via /audits/workflow?resume=... is viewing an existing workflow project,
+  if (p === "/audits/workflow" || p === "/walmart") {
+    // Opening an existing project via ?resume=... is viewing an existing workflow project,
     // not creating a new one. Full creation permission is enforced when creating new drafts.
     const search = typeof window !== "undefined" ? window.location.search : "";
     const params = new URLSearchParams(search);
