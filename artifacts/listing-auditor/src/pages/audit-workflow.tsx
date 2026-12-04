@@ -596,8 +596,12 @@ export default function AuditWorkflow() {
   const search          = useSearch();
   const isWalmartWorkflow = location === "/walmart";
   const { user, isSignedIn } = useUser();
-  /** Public /walmart signed-out: advance locally without API session. */
+  /**
+   * Public /walmart without an API session: keep the whole Create Listing flow
+   * auth-free (local state only). AI generate still prompts to sign in.
+   */
   const isWalmartGuest = isWalmartWorkflow && !isSignedIn;
+  const [guestProductDetails, setGuestProductDetails] = useState<SellerProductDetail[] | null>(null);
   const { toast }       = useToast();
   const queryClient     = useQueryClient();
   const { isTeamMember, memberCredits, canEditGraphics } = useTeam();
@@ -763,8 +767,8 @@ export default function AuditWorkflow() {
     aplusModuleCount?: number;
   }): Promise<number | null> => {
     if (!apiAuthReady) {
-      if (isWalmartGuest) {
-        // Guest /walmart: no server draft — callers must allow local-only progress.
+      if (isWalmartWorkflow) {
+        // Public /walmart: never block on session — local-only progress.
         return null;
       }
       toast({
@@ -811,7 +815,7 @@ export default function AuditWorkflow() {
     }
   }, [
     apiAuthReady,
-    isWalmartGuest,
+    isWalmartWorkflow,
     currentAuditId,
     projectName,
     productName,
@@ -1270,8 +1274,9 @@ export default function AuditWorkflow() {
   const scratchUploadProductDetails = useMemo((): SellerProductDetail[] | null => {
     const rows = (auditData as { referenceResearch?: ReferenceResearchData | null } | undefined)
       ?.referenceResearch?.productDetails;
-    return rows?.length ? rows : null;
-  }, [auditData]);
+    if (rows?.length) return rows;
+    return guestProductDetails?.length ? guestProductDetails : null;
+  }, [auditData, guestProductDetails]);
 
   const scratchExistingListingContent = useMemo((): ListingContentView | null => {
     if (!mergeGraphicsAplusSteps) return null;
@@ -2048,8 +2053,10 @@ export default function AuditWorkflow() {
       }
       if (!apiAuthReady) {
         setIsCreating(false);
-        if (isWalmartGuest) {
+        if (isWalmartWorkflow) {
           // Auth-free /walmart: keep details in local state and continue.
+          const details = uploadAttributesRef.current?.getProductDetails();
+          if (details?.length) setGuestProductDetails(details);
           setActiveStep(3);
           toast({
             title: "Saved",
@@ -2161,6 +2168,15 @@ export default function AuditWorkflow() {
         toast({ title: "Select image types", description: "Please select at least one image type.", variant: "destructive" });
         return;
       }
+      if (isWalmartWorkflow && !apiAuthReady) {
+        setIsCreating(false);
+        toast({
+          title: "Sign in to generate",
+          description: "Browse steps freely — sign in to generate Walmart listing images.",
+          variant: "destructive",
+        });
+        return;
+      }
       const graphicsCreditsNeeded = selectedImageTypes.length * aplusImageCostPerModule;
       if (!hasTeamAwareImageCredits(isTeamMember, memberCredits?.imageCredits, accountImageCredits, graphicsCreditsNeeded)) {
         setIsCreating(false);
@@ -2210,7 +2226,7 @@ export default function AuditWorkflow() {
       });
 
     }
-  }, [activeStep, mergeGraphicsAplusSteps, graphicsStepPanel, handleWorkflowOptimizeContent, contentMarketplaceId, selectedImageTypes, productName, projectName, category, uploadedImages, graphicsTypeConfigsPayload, getImageTypeConfig, brandName, ensureAuditDraft, fetchGraphicsProjectForAudit, startGraphicsGeneration, existingGraphicsProject, toast, isTeamMember, memberCredits?.imageCredits, accountImageCredits, aplusImageCostPerModule, generateListingFromUploadContext, persistWorkflowStep, queryClient, scratchWorkflowImageUrls, apiAuthReady, isWalmartGuest]);
+  }, [activeStep, mergeGraphicsAplusSteps, graphicsStepPanel, handleWorkflowOptimizeContent, contentMarketplaceId, selectedImageTypes, productName, projectName, category, uploadedImages, graphicsTypeConfigsPayload, getImageTypeConfig, brandName, ensureAuditDraft, fetchGraphicsProjectForAudit, startGraphicsGeneration, existingGraphicsProject, toast, isTeamMember, memberCredits?.imageCredits, accountImageCredits, aplusImageCostPerModule, generateListingFromUploadContext, persistWorkflowStep, queryClient, scratchWorkflowImageUrls, apiAuthReady, isWalmartWorkflow]);
 
   const handleGenerateAplus = useCallback(() => {
     if (generateAplus.isPending || aplusStatus === "generating" || isCreating) return;
@@ -2409,7 +2425,7 @@ export default function AuditWorkflow() {
   const handleStepClick = useCallback((step: StepId) => {
     setIsCreating(false);
     if (step >= 4) {
-      if (isWalmartGuest) {
+      if (isWalmartWorkflow && !apiAuthReady) {
         setActiveStep(step);
         return;
       }
@@ -2422,7 +2438,7 @@ export default function AuditWorkflow() {
     }
     setActiveStep(step);
     if (step > 1) persistWorkflowStep(step);
-  }, [persistWorkflowStep, ensureAuditDraft, isWalmartGuest]);
+  }, [persistWorkflowStep, ensureAuditDraft, isWalmartWorkflow, apiAuthReady]);
 
   /* ── Bottom bar ── */
   function handleBack() {
