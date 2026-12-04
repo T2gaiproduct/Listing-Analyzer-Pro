@@ -7,6 +7,10 @@ import {
   type AmazonMarketplaceId,
   downloadAuditExport,
 } from "@/lib/amazon-export";
+import {
+  downloadWalmartGuestExport,
+  walmartGuestExportPreviewUrl,
+} from "@/lib/walmart-guest-api";
 
 const DEFAULT_EXPORT_MARKETPLACE: AmazonMarketplaceId = "US";
 import { fetchJson } from "@/lib/api-fetch";
@@ -95,6 +99,7 @@ function StatusPill({ status }: { status: ExportPreviewRow["status"] }) {
 export function BuildBrandExportStep({
   auditId,
   marketplace = DEFAULT_EXPORT_MARKETPLACE,
+  guestToken,
   onSaveProduct,
   isSaving,
   showSaveProduct = true,
@@ -102,6 +107,8 @@ export function BuildBrandExportStep({
   auditId: number;
   /** Used for export preview/download field mapping (defaults to US). */
   marketplace?: AmazonMarketplaceId;
+  /** Public /walmart guest export (no session). */
+  guestToken?: string;
   onSaveProduct?: () => void;
   isSaving?: boolean;
   showSaveProduct?: boolean;
@@ -110,11 +117,15 @@ export function BuildBrandExportStep({
   const { toast } = useToast();
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["audit-export-preview", auditId, marketplace],
+    queryKey: ["audit-export-preview", auditId, marketplace, guestToken ?? ""],
     queryFn: () =>
-      fetchJson<ExportPreviewResponse>(
-        `${basePath}/api/audits/${auditId}/export/preview?marketplace=${marketplace}`,
-      ),
+      guestToken
+        ? fetchJson<ExportPreviewResponse>(
+            walmartGuestExportPreviewUrl(auditId, guestToken, marketplace),
+          )
+        : fetchJson<ExportPreviewResponse>(
+            `${basePath}/api/audits/${auditId}/export/preview?marketplace=${marketplace}`,
+          ),
     enabled: auditId > 0,
     staleTime: 10_000,
   });
@@ -122,13 +133,22 @@ export function BuildBrandExportStep({
   async function handleDownload(format: "csv" | "excel") {
     setDownloading(format);
     try {
-      await downloadAuditExport({
-        auditId,
-        format,
-        platform: "amazon",
-        marketplace,
-        basePath,
-      });
+      if (guestToken) {
+        await downloadWalmartGuestExport({
+          auditId,
+          guestToken,
+          format,
+          marketplace,
+        });
+      } else {
+        await downloadAuditExport({
+          auditId,
+          format,
+          platform: "amazon",
+          marketplace,
+          basePath,
+        });
+      }
     } catch (err) {
       toast({
         title: "Export failed",
