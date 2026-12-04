@@ -17,6 +17,7 @@ const PUBLIC_PATHS = [
   "/enterprise",
   "/terms",
   "/privacy",
+  "/walmart",
 ];
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");

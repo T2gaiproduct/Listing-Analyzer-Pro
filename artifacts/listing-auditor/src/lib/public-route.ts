@@ -16,6 +16,7 @@ const PUBLIC_CMS_PREFIXES = [
   "/sign-in",
   "/sign-up",
   "/listing-preview",
+  "/walmart",
 ];
 
 const PRIVATE_PREFIXES = [

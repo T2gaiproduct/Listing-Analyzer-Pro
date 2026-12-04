@@ -1,5 +1,4 @@
-import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
-import { requireAuth, type AuthedRequest } from "../lib/require-auth.js";
+import { Router, type IRouter } from "express";
 import {
   listEnabledContentMarketplaces,
   serializeContentMarketplaceForClient,
@@ -7,8 +6,8 @@ import {
 
 const router: IRouter = Router();
 
-
-router.get("/content-marketplaces", requireAuth, async (_req, res): Promise<void> => {
+/** Public read of enabled marketplace tabs (no secrets) — used by public /walmart workflow UI. */
+router.get("/content-marketplaces", async (_req, res): Promise<void> => {
   const rows = await listEnabledContentMarketplaces();
   res.json({ marketplaces: rows.map(serializeContentMarketplaceForClient) });
 });

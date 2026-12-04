@@ -37,6 +37,7 @@ import {
 } from "@/lib/onboarding-gate";
 import { isCloudflareQuickPreviewHost } from "@/lib/cloudflare-preview";
 import { normalizeAdminPath } from "@workspace/admin-permissions";
+import { PublicNav } from "@/components/public-layout";
 import {
   Layout,
   AdminLayout,
@@ -724,6 +725,18 @@ function AdminHomeRedirect() {
   return <Redirect to={defaultRoute} />;
 }
 
+/** Signed-out shell for the public /walmart Create Listing flow. */
+function WalmartPublicShell() {
+  return (
+    <div className="min-h-[100dvh] flex flex-col bg-background">
+      <PublicNav />
+      <div className="flex-1 min-h-0 overflow-hidden">
+        <WalmartPage />
+      </div>
+    </div>
+  );
+}
+
 function Router() {
   return (
     <Switch>
@@ -1149,8 +1162,16 @@ function Router() {
       <Route path="/audits/workflow">
         <WorkspaceProtectedRoute requireCreate><AuditWorkflow /></WorkspaceProtectedRoute>
       </Route>
+      {/* /walmart is public — same scratch workflow UI; actions that need a session prompt sign-in */}
       <Route path="/walmart">
-        <WorkspaceProtectedRoute requireCreate><WalmartPage /></WorkspaceProtectedRoute>
+        <Show when="signed-in">
+          <Layout>
+            <WalmartPage />
+          </Layout>
+        </Show>
+        <Show when="signed-out">
+          <WalmartPublicShell />
+        </Show>
       </Route>
       <Route path="/audits/:id">
         {params => (
