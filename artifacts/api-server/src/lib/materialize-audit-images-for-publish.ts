@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Audit, ImageRecord } from "@workspace/db";
 import { db, auditsTable } from "@workspace/db";
-import { collectGeneratedProductImages } from "./listing-export-shared.js";
+import { collectAplusImages, collectGeneratedProductImages } from "./listing-export-shared.js";
 import {
   ensureDropboxExportUrlForSource,
   isDropboxExcelExportEnabled,
@@ -207,4 +207,98 @@ export async function resolveListingExportImageUrlsFromAudit(opts: {
   }
 
   return resolved;
+}
+
+/**
+ * Generated A+ module images for Excel/CSV export columns (after product images).
+ * Uses Dropbox when configured, otherwise signed publish URLs.
+ */
+export async function resolveAplusExportImageUrlsFromAudit(opts: {
+  audit: Audit;
+  graphicsProjectId?: number | null;
+  publicBaseUrl?: string;
+  maxImages?: number;
+}): Promise<Array<{ url: string; moduleId: string }>> {
+  const aplusImages = collectAplusImages(opts.audit);
+  const max = opts.maxImages ?? 9;
+  const resolved: Array<{ url: string; moduleId: string }> = [];
+  const seen = new Set<string>();
+
+  for (const [index, img] of aplusImages.entries()) {
+    if (resolved.length >= max) break;
+    const source = prepareExportSourceUrl(opts.audit.id, img.url, 200 + index);
+    let url: string | null = null;
+
+    if (isDropboxExcelExportEnabled()) {
+      url = await ensureDropboxExportUrlForSource({
+        auditId: opts.audit.id,
+        sourceUrl: source,
+        graphicsProjectId: opts.graphicsProjectId ?? null,
+        index: 200 + index,
+      });
+      if (!url) {
+        throw new Error(
+          `Could not upload A+ image (${img.moduleId}) to Dropbox. Check DROPBOX_REFRESH_TOKEN, DROPBOX_APP_KEY, DROPBOX_APP_SECRET, and scopes files.content.write and sharing.write.`,
+        );
+      }
+    } else {
+      url = resolvePublishImageCandidate({
+        auditId: opts.audit.id,
+        sourceUrl: source,
+        publicBaseUrl: opts.publicBaseUrl,
+        graphicsProjectId: opts.graphicsProjectId,
+        index: 200 + index,
+        exportListing: true,
+      });
+    }
+
+    const safe = sanitizeMarketplacePublishImageUrl(url);
+    if (safe && !seen.has(safe)) {
+      resolved.push({ url: safe, moduleId: img.moduleId });
+      seen.add(safe);
+    }
+  }
+
+  return resolved;
+}
+
+/** Product graphics first, then A+ modules — for Image Order / flat-file image URL columns. */
+export async function resolveListingAndAplusExportImageUrlsFromAudit(opts: {
+  audit: Audit;
+  graphicsImageRecords?: ImageRecord[];
+  graphicsProjectId?: number | null;
+  publicBaseUrl?: string;
+  maxImages?: number;
+}): Promise<{
+  productUrls: string[];
+  aplusUrls: Array<{ url: string; moduleId: string }>;
+  allUrls: string[];
+}> {
+  const max = opts.maxImages ?? 9;
+  const productUrls = await resolveListingExportImageUrlsFromAudit({
+    ...opts,
+    maxImages: max,
+  });
+  const remaining = Math.max(0, max - productUrls.length);
+  const aplusUrls = remaining > 0
+    ? await resolveAplusExportImageUrlsFromAudit({
+      audit: opts.audit,
+      graphicsProjectId: opts.graphicsProjectId,
+      publicBaseUrl: opts.publicBaseUrl,
+      maxImages: remaining,
+    })
+    : [];
+
+  const seen = new Set(productUrls);
+  const uniqueAplus = aplusUrls.filter((a) => {
+    if (seen.has(a.url)) return false;
+    seen.add(a.url);
+    return true;
+  });
+
+  return {
+    productUrls,
+    aplusUrls: uniqueAplus,
+    allUrls: [...productUrls, ...uniqueAplus.map((a) => a.url)].slice(0, max),
+  };
 }

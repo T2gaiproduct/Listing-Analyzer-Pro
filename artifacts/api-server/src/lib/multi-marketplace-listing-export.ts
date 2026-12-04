@@ -13,9 +13,14 @@ import {
   mergeListingContentByFieldSources,
   resolveAiSnapshot,
 } from "./listing-content-field-merge.js";
-import { htmlForListingExport, slugify, stripHtml } from "./listing-export-shared.js";
-import { resolveListingExportImageUrlsFromAudit } from "./materialize-audit-images-for-publish.js";
-import { collectGeneratedProductImages } from "./listing-export-shared.js";
+import {
+  collectAplusImages,
+  collectGeneratedProductImages,
+  htmlForListingExport,
+  slugify,
+  stripHtml,
+} from "./listing-export-shared.js";
+import { resolveListingAndAplusExportImageUrlsFromAudit } from "./materialize-audit-images-for-publish.js";
 
 const MARKETPLACE_SHEET_NAMES: Record<string, string> = {
   amazon: "amazon_3p",
@@ -269,7 +274,8 @@ export async function buildMultiMarketplaceExcelBuffer(opts: {
     audit,
     opts.graphicsImageRecords,
   );
-  const publishUrls = await resolveListingExportImageUrlsFromAudit({
+  const aplusModules = collectAplusImages(audit);
+  const { allUrls: publishUrls } = await resolveListingAndAplusExportImageUrlsFromAudit({
     audit,
     graphicsImageRecords: opts.graphicsImageRecords,
     graphicsProjectId: opts.graphicsProjectId ?? null,
@@ -277,9 +283,10 @@ export async function buildMultiMarketplaceExcelBuffer(opts: {
     maxImages: 6,
   });
 
-  const imageNotes: string[] = generatedProductImages.slice(0, 6).map((img, index) => {
-    return `${index + 1}. (${img.type})`;
-  });
+  const imageNotes: string[] = [
+    ...generatedProductImages.map((img, index) => `${index + 1}. (${img.type})`),
+    ...aplusModules.map((img, index) => `${generatedProductImages.length + index + 1}. (aplus:${img.moduleId})`),
+  ].slice(0, 6);
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Ecommerce Guru";

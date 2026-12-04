@@ -13,7 +13,7 @@ import {
 } from "./listing-export-shared.js";
 import {
   resolvePublishImageCandidate,
-  resolveListingExportImageUrlsFromAudit,
+  resolveListingAndAplusExportImageUrlsFromAudit,
   resolvePublishImageUrlsFromAudit,
 } from "./materialize-audit-images-for-publish.js";
 import { bulletsToHtmlDescription, resolveListingContentForExport } from "./resolve-listing-content.js";
@@ -76,6 +76,8 @@ export function buildAuditExportBundleWithPublishUrls(
     profileSku?: string | null;
   },
   publishUrls: string[],
+  /** Pre-resolved A+ export URLs (Dropbox/signed). When omitted, resolved from audit modules. */
+  aplusPublishUrls?: Array<{ url: string; moduleId: string }>,
 ): AuditExportBundle {
   const content = resolveListingContentForExport(opts.audit);
   if (!content.title.trim()) {
@@ -98,15 +100,20 @@ export function buildAuditExportBundleWithPublishUrls(
 
   const aplusImages = collectAplusImages(opts.audit);
   const aplusAssets: ExportImageAsset[] = [];
+  const resolvedAplusForExcel: Array<{ url: string; moduleId: string }> = [];
+
   for (const [index, img] of aplusImages.entries()) {
-    const absoluteUrl = resolvePublishImageCandidate({
-      auditId: opts.audit.id,
-      sourceUrl: img.url,
-      publicBaseUrl: opts.publicBaseUrl,
-      graphicsProjectId: opts.graphicsProjectId ?? null,
-      index: 200 + index,
-      exportListing: true,
-    });
+    const provided = aplusPublishUrls?.find((a) => a.moduleId === img.moduleId)?.url
+      ?? aplusPublishUrls?.[index]?.url;
+    const absoluteUrl = provided
+      ?? resolvePublishImageCandidate({
+        auditId: opts.audit.id,
+        sourceUrl: img.url,
+        publicBaseUrl: opts.publicBaseUrl,
+        graphicsProjectId: opts.graphicsProjectId ?? null,
+        index: 200 + index,
+        exportListing: true,
+      });
     if (!absoluteUrl) continue;
     aplusAssets.push({
       id: `aplus-${img.moduleId}`,
@@ -115,6 +122,7 @@ export function buildAuditExportBundleWithPublishUrls(
       zipPath: `aplus/${img.moduleId}.jpg`,
       kind: "aplus",
     });
+    resolvedAplusForExcel.push({ url: absoluteUrl, moduleId: img.moduleId });
   }
 
   const images = [...productAssets, ...aplusAssets];
@@ -129,8 +137,24 @@ export function buildAuditExportBundleWithPublishUrls(
     || bulletsToHtmlDescription(content.bulletPoints);
   const description = htmlForListingExport(descriptionSource, DESCRIPTION_MAX);
 
+  // Product graphics first, then A+ modules in remaining Amazon image URL slots.
+  const excelImageUrls: string[] = [];
+  const seenExcel = new Set<string>();
+  for (const url of publishUrls) {
+    if (excelImageUrls.length >= 9) break;
+    if (!url || seenExcel.has(url)) continue;
+    seenExcel.add(url);
+    excelImageUrls.push(url);
+  }
+  for (const aplus of resolvedAplusForExcel) {
+    if (excelImageUrls.length >= 9) break;
+    if (!aplus.url || seenExcel.has(aplus.url)) continue;
+    seenExcel.add(aplus.url);
+    excelImageUrls.push(aplus.url);
+  }
+
   const imageUrlColumns: string[] = ["", "", "", "", "", "", "", "", ""];
-  publishUrls.forEach((url, index) => {
+  excelImageUrls.forEach((url, index) => {
     if (index === 0) imageUrlColumns[0] = url;
     else if (index <= 8) imageUrlColumns[index] = url;
   });
@@ -195,13 +219,14 @@ export async function buildAuditExportBundleForExcel(opts: {
   publicBaseUrl?: string;
   profileSku?: string | null;
 }): Promise<AuditExportBundle> {
-  const publishUrls = await resolveListingExportImageUrlsFromAudit({
+  const { productUrls, aplusUrls } = await resolveListingAndAplusExportImageUrlsFromAudit({
     audit: opts.audit,
     graphicsImageRecords: opts.graphicsImageRecords,
     graphicsProjectId: opts.graphicsProjectId ?? null,
     publicBaseUrl: opts.publicBaseUrl,
+    maxImages: 9,
   });
-  return buildAuditExportBundleWithPublishUrls(opts, publishUrls);
+  return buildAuditExportBundleWithPublishUrls(opts, productUrls, aplusUrls);
 }
 
 function csvEscapeCell(value: string): string {
