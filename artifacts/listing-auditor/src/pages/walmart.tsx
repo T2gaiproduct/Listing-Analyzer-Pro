@@ -3,9 +3,9 @@ import { Redirect, useSearch } from "wouter";
 import AuditWorkflow from "./audit-workflow";
 
 /**
- * Walmart Create Listing channel (public, auth-free browsing).
+ * Walmart Create Listing channel (public, fully auth-free).
  * Same steps as `/audits/workflow?entry=scratch`.
- * Save & Continue works without sign-in (local state). AI generate still needs a session.
+ * Guests can save, generate content/graphics, preview, and export via /api/public/walmart/*.
  */
 export default function WalmartPage() {
   const search = useSearch();
