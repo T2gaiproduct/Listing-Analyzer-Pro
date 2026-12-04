@@ -10,6 +10,7 @@ import {
 } from "@workspace/api-zod";
 import { analyzeCompetitorWithAI } from "../lib/analyzer";
 import { deductCreditsTeamAware, hasCreditsTeamAware, getCreditCost, insufficientCreditsMessage, type TeamAwareContext } from "../lib/credits";
+import { createNotification } from "../lib/notifications.js";
 import { type TeamAuthedRequest } from "../middlewares/team-auth";
 import {
   resolveTeamAndWorkspace,
@@ -132,6 +133,14 @@ router.post("/audits/:id/competitors", requireAuth, resolveTeamAndWorkspace, req
       .returning();
 
     await deductCreditsTeamAware(creditCtx, cost.creditType, cost.creditsRequired, cost.activityName, "competitors", { auditId: params.data.id });
+
+    void createNotification({
+      userId: (req as AuthedRequest).userId,
+      type: "competitor_added",
+      title: "Competitor analyzed",
+      message: `"${productName}" was added to your audit (score ${analysis.overallScore}/100).`,
+      link: `/audits/${params.data.id}`,
+    });
 
     res.status(201).json({ ...competitor, weaknesses: competitor.weaknesses ?? [] });
   } catch (err) {

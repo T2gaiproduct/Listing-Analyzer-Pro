@@ -1908,7 +1908,7 @@ router.post("/admin/notifications", requireAdmin, async (req, res): Promise<void
     return;
   }
 
-  const row = await createNotification({
+  const result = await createNotification({
     userId: targetUserId,
     type: type as NotificationType,
     title,
@@ -1916,7 +1916,7 @@ router.post("/admin/notifications", requireAdmin, async (req, res): Promise<void
     link,
   });
 
-  if (!row) {
+  if (!result.deliveredInApp && !result.deliveredEmail) {
     res.status(200).json({
       skipped: true,
       reason: "User has disabled this notification category in their preferences",
@@ -1924,7 +1924,17 @@ router.post("/admin/notifications", requireAdmin, async (req, res): Promise<void
     return;
   }
 
-  res.status(201).json(row);
+  res.status(201).json({
+    ...(result.notification ?? {
+      userId: targetUserId,
+      type,
+      title,
+      message,
+      link,
+    }),
+    deliveredInApp: result.deliveredInApp,
+    deliveredEmail: result.deliveredEmail,
+  });
 });
 
 router.patch("/admin/notifications/:id/read", requireAdmin, async (req, res): Promise<void> => {

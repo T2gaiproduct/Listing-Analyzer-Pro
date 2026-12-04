@@ -17,6 +17,22 @@ import { planRowToGrantCredits } from "./plan-credits";
 import { upsertUserProfile } from "./user-profile";
 import { ensureSubscriberDefaultWorkspace } from "./ensure-workspaces.js";
 import { incrementCouponUsage } from "./coupon-validation.js";
+import { createNotification } from "./notifications.js";
+
+async function notifyPaymentReceived(
+  userId: string,
+  title: string,
+  message: string,
+  type: "payment_received" | "subscription_renewed" = "payment_received",
+): Promise<void> {
+  void createNotification({
+    userId,
+    type,
+    title,
+    message,
+    link: "/billing",
+  });
+}
 
 export const CUSTOM_CREDIT_CENTS = 10;
 
@@ -431,6 +447,12 @@ export async function fulfillGatewayPaymentIntent(params: {
       })
       .where(eq(paymentsTable.id, pending.id));
 
+    await notifyPaymentReceived(
+      params.userId,
+      "Payment received",
+      `Your purchase of ${intent.creditAmount} ${intent.creditType} credits was confirmed.`,
+    );
+
     return {
       success: true,
       alreadyProcessed: false,
@@ -471,6 +493,12 @@ export async function fulfillGatewayPaymentIntent(params: {
       })
       .where(eq(paymentsTable.id, pending.id));
 
+    await notifyPaymentReceived(
+      params.userId,
+      "Payment received",
+      `Your purchase of ${pack.quantity} ${pack.creditType} credits (${pack.label ?? `Pack #${pack.id}`}) was confirmed.`,
+    );
+
     return {
       success: true,
       alreadyProcessed: false,
@@ -488,6 +516,7 @@ export async function fulfillGatewayPaymentIntent(params: {
   periodEnd.setMonth(periodEnd.getMonth() + (intent.billingCycle === "yearly" ? 12 : 1));
 
   const [existingSub] = await db.select().from(subscriptionsTable).where(eq(subscriptionsTable.userId, params.userId));
+  const wasRenewal = Boolean(existingSub && existingSub.status === "active");
   const couponCode = intent.appliedCouponCode
     ?? intent.couponCode
     ?? existingSub?.couponCode
@@ -580,6 +609,15 @@ export async function fulfillGatewayPaymentIntent(params: {
       updatedAt: now,
     })
     .where(eq(paymentsTable.id, pending.id));
+
+  await notifyPaymentReceived(
+    params.userId,
+    wasRenewal ? "Subscription renewed" : "Payment received",
+    wasRenewal
+      ? `Your ${plan.name} plan (${intent.billingCycle}) was renewed successfully.`
+      : `Your ${plan.name} plan (${intent.billingCycle}) payment was confirmed.`,
+    wasRenewal ? "subscription_renewed" : "payment_received",
+  );
 
   return { success: true, alreadyProcessed: false, payer: params.payerEmail };
 }
