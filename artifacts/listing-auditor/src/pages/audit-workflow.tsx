@@ -64,6 +64,15 @@ import {
 } from "@/lib/listing-content-format";
 import { ApiFetchError, describeApiError, fetchJson } from "@/lib/api-fetch";
 import { postAuditDraft } from "@/lib/create-audit-draft";
+import {
+  createWalmartGuestDraft,
+  generateWalmartGuestContent,
+  patchWalmartGuestResearch,
+  pollWalmartGuestGraphics,
+  readWalmartGuestSession,
+  startWalmartGuestGraphics,
+  writeWalmartGuestSession,
+} from "@/lib/walmart-guest-api";
 import { useApiAuthReady } from "@/components/api-token-bridge";
 import type {
   ReferenceIntelligenceRow,
@@ -602,6 +611,10 @@ export default function AuditWorkflow() {
    */
   const isWalmartGuest = isWalmartWorkflow && !isSignedIn;
   const [guestProductDetails, setGuestProductDetails] = useState<SellerProductDetail[] | null>(null);
+  const [walmartGuestToken, setWalmartGuestToken] = useState<string | null>(() =>
+    readWalmartGuestSession()?.guestToken ?? null,
+  );
+  const [guestContentPending, setGuestContentPending] = useState(false);
   const { toast }       = useToast();
   const queryClient     = useQueryClient();
   const { isTeamMember, memberCredits, canEditGraphics } = useTeam();
@@ -767,16 +780,57 @@ export default function AuditWorkflow() {
     aplusModuleCount?: number;
   }): Promise<number | null> => {
     if (!apiAuthReady) {
-      if (isWalmartWorkflow) {
-        // Public /walmart: never block on session — local-only progress.
+      if (!isWalmartWorkflow) {
+        toast({
+          title: "Session loading",
+          description: "Wait a moment for sign-in to finish, then try again.",
+          variant: "destructive",
+        });
         return null;
       }
-      toast({
-        title: "Session loading",
-        description: "Wait a moment for sign-in to finish, then try again.",
-        variant: "destructive",
-      });
-      return null;
+      // Public /walmart guest: create/reuse server draft under guest token (no Clerk session).
+      const existingSession = readWalmartGuestSession();
+      if (currentAuditId && walmartGuestToken) {
+        writeWalmartGuestSession({ auditId: currentAuditId, guestToken: walmartGuestToken });
+        return currentAuditId;
+      }
+      if (existingSession?.auditId && existingSession.guestToken) {
+        setCurrentAuditId(existingSession.auditId);
+        setWalmartGuestToken(existingSession.guestToken);
+        return existingSession.auditId;
+      }
+      const data = buildAuditDraftBody(projectName, productName, brandName, category, uploadedImages, productDescription);
+      if (!data) {
+        toast({
+          title: "Upload step incomplete",
+          description: "Enter a product name and category on the Upload step before continuing.",
+          variant: "destructive",
+        });
+        return null;
+      }
+      try {
+        const audit = await createWalmartGuestDraft(data);
+        setCurrentAuditId(audit.id);
+        setWalmartGuestToken(audit.guestToken);
+        const details = uploadAttributesRef.current?.getProductDetails() ?? guestProductDetails;
+        if (details?.length) {
+          setGuestProductDetails(details);
+          await patchWalmartGuestResearch(audit.id, audit.guestToken, {
+            slots: Array.from({ length: 6 }, () => ({ url: "", notes: "" })),
+            productDetails: details
+              .map((row) => ({ attribute: row.attribute.trim(), value: row.value.trim() }))
+              .filter((row) => row.attribute && row.value),
+          }).catch(() => undefined);
+        }
+        return audit.id;
+      } catch (err) {
+        toast({
+          title: "Failed to save project",
+          description: await describeApiError(err),
+          variant: "destructive",
+        });
+        return null;
+      }
     }
     if (currentAuditId) return currentAuditId;
     const data = buildAuditDraftBody(projectName, productName, brandName, category, uploadedImages, productDescription);
@@ -817,6 +871,8 @@ export default function AuditWorkflow() {
     apiAuthReady,
     isWalmartWorkflow,
     currentAuditId,
+    walmartGuestToken,
+    guestProductDetails,
     projectName,
     productName,
     brandName,
@@ -827,18 +883,41 @@ export default function AuditWorkflow() {
     toast,
   ]);
 
-  const { data: auditData } = useGetAudit(currentAuditId ?? 0, {
+  const { data: signedInAuditData } = useGetAudit(currentAuditId ?? 0, {
     query: {
       enabled: currentAuditId !== null && apiAuthReady,
       queryKey: getGetAuditQueryKey(currentAuditId ?? 0),
     },
   });
 
+  const { data: guestAuditData } = useQuery({
+    queryKey: ["walmart-guest-audit", currentAuditId, walmartGuestToken],
+    enabled: Boolean(isWalmartGuest && currentAuditId && walmartGuestToken),
+    queryFn: async () => {
+      const res = await fetch(
+        `${basePath}/api/public/walmart/${currentAuditId}?guestToken=${encodeURIComponent(walmartGuestToken!)}`,
+      );
+      if (!res.ok) throw new Error("Could not load guest listing");
+      return res.json();
+    },
+    staleTime: 5_000,
+  });
+
+  const auditData = (isWalmartGuest ? guestAuditData : signedInAuditData) as typeof signedInAuditData;
+
   useEffect(() => {
     if (resumeAuditId && !isNaN(resumeAuditId)) {
       setCurrentAuditId(resumeAuditId);
     }
   }, [resumeAuditId]);
+
+  useEffect(() => {
+    if (!isWalmartGuest || currentAuditId) return;
+    const session = readWalmartGuestSession();
+    if (!session) return;
+    setCurrentAuditId(session.auditId);
+    setWalmartGuestToken(session.guestToken);
+  }, [isWalmartGuest, currentAuditId]);
 
   useEffect(() => {
     if (!currentAuditId) return;
@@ -1485,14 +1564,6 @@ export default function AuditWorkflow() {
       });
       return;
     }
-    if (isWalmartGuest) {
-      toast({
-        title: "Sign in to generate",
-        description: "Browse steps freely — sign in to run AI optimize for Walmart.",
-        variant: "destructive",
-      });
-      return;
-    }
     void (async () => {
       const auditId = await ensureAuditDraft();
       if (!auditId) return;
@@ -1507,48 +1578,83 @@ export default function AuditWorkflow() {
         });
         return;
       }
+
+      const applyGenerated = (payload: {
+        title: string;
+        bulletPoints: string[];
+        keywords: string[];
+        htmlDescription: string;
+        contentMarketplaceId?: number;
+        contentVariants?: ContentVariantRow[];
+        batchResults?: Array<{ contentMarketplaceId: number; ok: boolean; error?: string }>;
+      }) => {
+        const generated: GeneratedContent = {
+          title: payload.title,
+          bulletPoints: payload.bulletPoints,
+          keywords: payload.keywords,
+          htmlDescription: payload.htmlDescription,
+        };
+        setGeneratedContent(generated);
+        if (currentAuditId !== auditId) setCurrentAuditId(auditId);
+        queryClient.setQueryData<GetAuditQueryResult | undefined>(
+          getGetAuditQueryKey(auditId),
+          (current) => (current
+            ? {
+                ...current,
+                generatedContent: generated,
+                contentMarketplaceId: payload.contentMarketplaceId ?? current.contentMarketplaceId,
+                contentVariants: payload.contentVariants ?? current.contentVariants,
+              }
+            : current),
+        );
+        setContentMarketplaceId((prev) => {
+          if (prev != null && ids.includes(prev)) return prev;
+          return payload.contentMarketplaceId ?? prev;
+        });
+        persistWorkflowStep(3);
+        if (!isWalmartGuest) refreshCreditBalances(queryClient);
+        void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(auditId) });
+        void queryClient.invalidateQueries({ queryKey: ["walmart-guest-audit", auditId] });
+        const okCount = payload.batchResults?.filter((r) => r.ok).length ?? ids.length;
+        const failCount = payload.batchResults?.filter((r) => !r.ok).length ?? 0;
+        toast({
+          title: failCount > 0 ? "Partially generated" : "Optimized content ready",
+          description: failCount > 0
+            ? `${okCount} marketplace(s) succeeded, ${failCount} failed.`
+            : `${okCount} marketplace(s) updated.`,
+        });
+      };
+
+      if (isWalmartGuest) {
+        const token = walmartGuestToken ?? readWalmartGuestSession()?.guestToken;
+        if (!token) {
+          toast({
+            title: "Could not start generate",
+            description: "Refresh the page and try Save & Continue again.",
+            variant: "destructive",
+          });
+          return;
+        }
+        setGuestContentPending(true);
+        try {
+          const payload = await generateWalmartGuestContent(auditId, token, ids);
+          applyGenerated(payload as Parameters<typeof applyGenerated>[0]);
+        } catch (err) {
+          toast({
+            title: "Optimize failed",
+            description: formatWorkflowOptimizeError(err),
+            variant: "destructive",
+          });
+        } finally {
+          setGuestContentPending(false);
+        }
+        return;
+      }
+
       generateListingContent.mutate(
         { auditId, contentMarketplaceIds: ids },
         {
-          onSuccess: (payload) => {
-            const generated: GeneratedContent = {
-              title: payload.title,
-              bulletPoints: payload.bulletPoints,
-              keywords: payload.keywords,
-              htmlDescription: payload.htmlDescription,
-            };
-            setGeneratedContent(generated);
-            if (currentAuditId !== auditId) setCurrentAuditId(auditId);
-
-            queryClient.setQueryData<GetAuditQueryResult | undefined>(
-              getGetAuditQueryKey(auditId),
-              (current) => (current
-                ? {
-                    ...current,
-                    generatedContent: generated,
-                    contentMarketplaceId: payload.contentMarketplaceId ?? current.contentMarketplaceId,
-                    contentVariants: payload.contentVariants ?? current.contentVariants,
-                  }
-                : current),
-            );
-
-            setContentMarketplaceId((prev) => {
-              if (prev != null && ids.includes(prev)) return prev;
-              return payload.contentMarketplaceId ?? prev;
-            });
-            persistWorkflowStep(3);
-            refreshCreditBalances(queryClient);
-            void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(auditId) });
-
-            const okCount = payload.batchResults?.filter((r) => r.ok).length ?? ids.length;
-            const failCount = payload.batchResults?.filter((r) => !r.ok).length ?? 0;
-            toast({
-              title: failCount > 0 ? "Partially generated" : "Optimized content ready",
-              description: failCount > 0
-                ? `${okCount} marketplace(s) succeeded, ${failCount} failed.`
-                : `${okCount} marketplace(s) updated.`,
-            });
-          },
+          onSuccess: applyGenerated,
           onError: (err) => {
             toast({
               title: "Optimize failed",
@@ -1563,6 +1669,7 @@ export default function AuditWorkflow() {
     productName,
     category,
     isWalmartGuest,
+    walmartGuestToken,
     ensureAuditDraft,
     contentMarketplaceId,
     generateListingContent,
@@ -1874,9 +1981,7 @@ export default function AuditWorkflow() {
 
     const poll = async () => {
       try {
-        const res = await fetch(`${basePath}/api/graphics/projects/${activeGraphicsProjectId}`, { credentials: "include" });
-        if (!res.ok) return;
-        const project = await res.json() as {
+        let project: {
           status: string;
           generatedCount: number;
           lifestyleCount: number;
@@ -1884,6 +1989,15 @@ export default function AuditWorkflow() {
           imageRecords?: Array<{ id?: string; currentUrl?: string; type?: string; index?: number }>;
           errorMessage?: string | null;
         };
+        if (isWalmartGuest) {
+          const token = walmartGuestToken ?? readWalmartGuestSession()?.guestToken;
+          if (!token) return;
+          project = await pollWalmartGuestGraphics(activeGraphicsProjectId, token);
+        } else {
+          const res = await fetch(`${basePath}/api/graphics/projects/${activeGraphicsProjectId}`, { credentials: "include" });
+          if (!res.ok) return;
+          project = await res.json();
+        }
         setGraphicsStatus(project.status);
         if (project.status === "generating") {
           hasSeenGeneratingRef.current = true;
@@ -1911,13 +2025,13 @@ export default function AuditWorkflow() {
         }
         if (project.status === "completed") {
           setIsCreating(false);
-          refreshCreditBalances(queryClient);
+          if (!isWalmartGuest) refreshCreditBalances(queryClient);
           if (hasSeenGeneratingRef.current && !completionToastShownRef.current) {
             completionToastShownRef.current = true;
             toast({ title: "Graphics ready!", description: `${total} images generated successfully.` });
           }
           // Persist completed graphics directly from poll data (avoids stale state)
-          if (currentAuditId && project.imageRecords) {
+          if (currentAuditId && project.imageRecords && !isWalmartGuest) {
             const imageRecords = project.imageRecords
               .filter((r) => r.currentUrl)
               .map((r) => ({
@@ -1937,7 +2051,7 @@ export default function AuditWorkflow() {
         }
         if (project.status === "failed") {
           setIsCreating(false);
-          void queryClient.invalidateQueries({ queryKey: getGetRecentsQueryKey() });
+          if (!isWalmartGuest) void queryClient.invalidateQueries({ queryKey: getGetRecentsQueryKey() });
           toast({ title: "Generation failed", description: project.errorMessage || "Something went wrong", variant: "destructive" });
         }
       } catch { /* ignore poll errors */ }
@@ -1946,7 +2060,7 @@ export default function AuditWorkflow() {
     poll();
     const interval = setInterval(poll, 1500);
     return () => clearInterval(interval);
-  }, [graphicsProjectId, existingGraphicsProject, graphicsStatus, toast, queryClient, currentAuditId, patchAudit]);
+  }, [graphicsProjectId, existingGraphicsProject, graphicsStatus, toast, queryClient, currentAuditId, patchAudit, isWalmartGuest, walmartGuestToken]);
 
   /* ── Sync graphics status when resuming an existing project ── */
   useEffect(() => {
@@ -2052,18 +2166,31 @@ export default function AuditWorkflow() {
         return;
       }
       if (!apiAuthReady) {
-        setIsCreating(false);
         if (isWalmartWorkflow) {
-          // Auth-free /walmart: keep details in local state and continue.
-          const details = uploadAttributesRef.current?.getProductDetails();
-          if (details?.length) setGuestProductDetails(details);
-          setActiveStep(3);
-          toast({
-            title: "Saved",
-            description: "Your product details are ready. Continue optimizing your Walmart listing.",
-          });
+          void (async () => {
+            try {
+              const details = uploadAttributesRef.current?.getProductDetails();
+              if (details?.length) setGuestProductDetails(details);
+              const auditId = await ensureAuditDraft();
+              setIsCreating(false);
+              if (!auditId) return;
+              setActiveStep(3);
+              toast({
+                title: "Saved",
+                description: "Your product details are ready. Continue optimizing your Walmart listing.",
+              });
+            } catch (err) {
+              setIsCreating(false);
+              toast({
+                title: "Failed to save",
+                description: await describeApiError(err),
+                variant: "destructive",
+              });
+            }
+          })();
           return;
         }
+        setIsCreating(false);
         toast({
           title: "Session loading",
           description: "Wait a moment for sign-in to finish, then try again.",
@@ -2168,13 +2295,64 @@ export default function AuditWorkflow() {
         toast({ title: "Select image types", description: "Please select at least one image type.", variant: "destructive" });
         return;
       }
-      if (isWalmartWorkflow && !apiAuthReady) {
-        setIsCreating(false);
-        toast({
-          title: "Sign in to generate",
-          description: "Browse steps freely — sign in to generate Walmart listing images.",
-          variant: "destructive",
-        });
+      if (isWalmartGuest || (isWalmartWorkflow && !apiAuthReady)) {
+        void (async () => {
+          try {
+            const auditId = await ensureAuditDraft({ graphicsImageCount: selectedImageTypes.length });
+            const token = walmartGuestToken ?? readWalmartGuestSession()?.guestToken;
+            if (!auditId || !token) {
+              setIsCreating(false);
+              toast({
+                title: "Could not start graphics",
+                description: "Save your product details first, then try again.",
+                variant: "destructive",
+              });
+              return;
+            }
+            if (uploadedImages.length === 0 && scratchWorkflowImageUrls.length === 0) {
+              setIsCreating(false);
+              toast({
+                title: "Product images required",
+                description: "Upload at least one product photo on Upload before generating graphics.",
+                variant: "destructive",
+              });
+              return;
+            }
+            const sourceImageUrls =
+              scratchWorkflowImageUrls.length > 0 ? scratchWorkflowImageUrls : uploadedImages;
+            const started = await startWalmartGuestGraphics({
+              auditId,
+              guestToken: token,
+              name: projectName.trim() || productName || "Product",
+              productName: productName || "Product",
+              category,
+              sourceImageUrls,
+              imageTypes: selectedImageTypes,
+              typeConfigs: graphicsTypeConfigsPayload,
+            });
+            setGraphicsProjectId(started.id);
+            setGraphicsStatus("generating");
+            completionToastShownRef.current = false;
+            hasSeenGeneratingRef.current = false;
+            setGraphicsProgress({
+              generated: started.generatedCount ?? 0,
+              total: selectedImageTypes.length,
+            });
+            toast({
+              title: "Generating graphics",
+              description: "Creating your Walmart listing images…",
+            });
+          } catch (err) {
+            setGraphicsStatus("failed");
+            toast({
+              title: "Graphics generation failed",
+              description: err instanceof Error ? err.message : "Please try again",
+              variant: "destructive",
+            });
+          } finally {
+            setIsCreating(false);
+          }
+        })();
         return;
       }
       const graphicsCreditsNeeded = selectedImageTypes.length * aplusImageCostPerModule;
@@ -2546,7 +2724,7 @@ export default function AuditWorkflow() {
         legacyGeneratedContent={generatedContent}
         legacyMarketplaceId={auditSavedContentMarketplaceId}
         suggestions={scratchListingSuggestions}
-        isOptimizing={generateListingContent.isPending}
+        isOptimizing={generateListingContent.isPending || guestContentPending}
         onGenerate={handleWorkflowOptimizeContent}
         optimizeDisabled={!workflowUploadReady || isCreating}
         marketplacesLoading={marketplacesLoading}
@@ -2579,6 +2757,7 @@ export default function AuditWorkflow() {
       contentVariants,
       currentAuditId,
       generateListingContent.isPending,
+      guestContentPending,
       generatedContent,
       handleWorkflowOptimizeContent,
       isCreating,
@@ -3591,7 +3770,18 @@ export default function AuditWorkflow() {
               auditId={currentAuditId}
               audit={{
                 imageUrls: undefined,
-                imageRecords: auditData?.imageRecords ?? null,
+                imageRecords: auditData?.imageRecords
+                  ?? (generatedImages.length > 0
+                    ? generatedImages.map((img, index) => ({
+                        id: img.recordId ?? `guest_${index}`,
+                        type: img.type === "infographic" ? "infographic" : "lifestyle",
+                        index: img.index ?? index,
+                        style: "modern",
+                        aspectRatio: "1:1",
+                        currentUrl: img.url,
+                        versions: [],
+                      }))
+                    : null),
                 generatedImages: auditData?.generatedImages,
                 generatedContent: listingPreviewGeneratedContent,
                 brandName,
@@ -3607,7 +3797,8 @@ export default function AuditWorkflow() {
               category={category}
               productImageUrl={uploadedImages[0] ?? null}
               fallbackImageUrls={uploadedImages}
-              sharePreviewLink
+              sharePreviewLink={!isWalmartGuest}
+              publicView={isWalmartGuest}
               generatedOnly
               referenceIntelligence={
                 (auditData as { referenceResearch?: { intelligence?: ReferenceIntelligenceRow[] } } | undefined)
@@ -3615,7 +3806,8 @@ export default function AuditWorkflow() {
               }
               productDetails={
                 (auditData as { referenceResearch?: { productDetails?: SellerProductDetail[] } } | undefined)
-                  ?.referenceResearch?.productDetails ?? null
+                  ?.referenceResearch?.productDetails
+                ?? guestProductDetails
               }
             />
           )}
@@ -3623,8 +3815,10 @@ export default function AuditWorkflow() {
           {activeStep === 7 && currentAuditId && (
             <BuildBrandExportStep
               auditId={currentAuditId}
-              onSaveProduct={handleSaveProductFromExport}
+              guestToken={isWalmartGuest ? (walmartGuestToken ?? undefined) : undefined}
+              onSaveProduct={isWalmartGuest ? undefined : handleSaveProductFromExport}
               isSaving={patchAudit.isPending}
+              showSaveProduct={!isWalmartGuest}
             />
           )}
 

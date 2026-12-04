@@ -71,6 +71,15 @@ import {
 } from "../lib/image-storage.js";
 import { resolveAuditImagePath } from "../lib/image-storage.js";
 import { resolveGraphicsExampleImagePath } from "../lib/graphics-example-image-storage.js";
+import { rateLimit } from "../lib/rate-limit.js";
+import {
+  WALMART_GUEST_USER_ID,
+  guestGraphicsImageCap,
+  loadWalmartGuestAudit,
+  loadWalmartGuestGraphicsProject,
+  readGuestTokenFromRequest,
+  verifyWalmartGuestToken,
+} from "../lib/walmart-guest.js";
 
 const router: IRouter = Router();
 
@@ -1608,5 +1617,211 @@ router.delete("/graphics/projects/:id", requireAuth, resolveTeamAndWorkspace, re
 
   res.status(204).send();
 });
+
+// ─── Public /walmart guest graphics (no auth / no credits) ───────────────────
+router.post(
+  "/public/walmart/:auditId/graphics",
+  rateLimit({ route: "public-walmart-graphics", windowMs: 60 * 60 * 1000, max: 8 }),
+  async (req, res): Promise<void> => {
+    const auditId = Number.parseInt(String(req.params.auditId ?? ""), 10);
+    if (!Number.isFinite(auditId) || auditId <= 0) {
+      res.status(400).json({ error: "Invalid audit id" });
+      return;
+    }
+    const token = readGuestTokenFromRequest(req);
+    if (!token || !verifyWalmartGuestToken(token, auditId)) {
+      res.status(401).json({ error: "Invalid or expired Walmart guest token" });
+      return;
+    }
+    const audit = await loadWalmartGuestAudit(auditId);
+    if (!audit) {
+      res.status(404).json({ error: "Audit not found" });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      name?: string;
+      productName?: string;
+      category?: string;
+      sourceImageUrls?: string[];
+      imageTypes?: string[];
+      typeConfigs?: Record<string, ImageTypeGenerationConfig>;
+    };
+    const imageTypes = Array.isArray(body.imageTypes)
+      ? body.imageTypes.filter((t) => typeof t === "string" && t.trim()).slice(0, guestGraphicsImageCap())
+      : [];
+    if (imageTypes.length === 0) {
+      res.status(400).json({ error: "Select at least one image type" });
+      return;
+    }
+
+    const sourceImages = (body.sourceImageUrls?.length
+      ? body.sourceImageUrls
+      : ((audit.imageUrls as string[]) ?? []))
+      .filter((u) => typeof u === "string" && u.trim());
+    if (sourceImages.length === 0) {
+      res.status(400).json({ error: "Upload at least one product image before generating graphics." });
+      return;
+    }
+
+    const counts = await countGraphicsTypesByBucket(imageTypes);
+    const [existing] = await db
+      .select()
+      .from(graphicsProjectsTable)
+      .where(and(
+        eq(graphicsProjectsTable.auditId, auditId),
+        eq(graphicsProjectsTable.userId, WALMART_GUEST_USER_ID),
+        eq(graphicsProjectsTable.isDeleted, 0),
+      ))
+      .orderBy(desc(graphicsProjectsTable.updatedAt))
+      .limit(1);
+
+    let project = existing ?? null;
+    if (!project) {
+      const [created] = await db.insert(graphicsProjectsTable).values({
+        userId: WALMART_GUEST_USER_ID,
+        createdByUserId: WALMART_GUEST_USER_ID,
+        workspaceId: null,
+        auditId,
+        name: body.name?.trim() || audit.productName || "Walmart listing",
+        productName: body.productName?.trim() || audit.productName,
+        category: body.category?.trim() || audit.category || null,
+        sourceImageUrls: sourceImages,
+        status: "draft",
+        lifestyleCount: counts.lifestyle,
+        featureCount: counts.feature,
+        imageRecords: [],
+        generatedCount: 0,
+      }).returning();
+      project = created;
+    } else {
+      await db.update(graphicsProjectsTable)
+        .set({
+          name: body.name?.trim() || project.name,
+          productName: body.productName?.trim() || project.productName,
+          category: body.category?.trim() || project.category,
+          sourceImageUrls: sourceImages,
+          updatedAt: new Date(),
+        })
+        .where(eq(graphicsProjectsTable.id, project.id));
+      project = { ...project, sourceImageUrls: sourceImages };
+    }
+
+    const projectId = project.id;
+    const existingRecords = (project.imageRecords ?? []) as GraphicsImageRecord[];
+    const typesToCreate = imageTypes.filter(
+      (type) => !findGraphicsRecordForImageType(existingRecords, type),
+    );
+    if (typesToCreate.length === 0) {
+      res.status(200).json({
+        id: projectId,
+        status: project.status,
+        message: "Selected image types already generated",
+        imageRecords: existingRecords,
+        generatedCount: existingRecords.length,
+      });
+      return;
+    }
+
+    const newCounts = await countGraphicsTypesByBucket(typesToCreate);
+    await db.update(graphicsProjectsTable)
+      .set({
+        status: "generating",
+        lifestyleCount: existingRecords.filter((r) => r.type === "lifestyle").length + newCounts.lifestyle,
+        featureCount: existingRecords.filter((r) => r.type === "feature").length + newCounts.feature,
+        errorMessage: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(graphicsProjectsTable.id, projectId));
+
+    res.status(202).json({
+      id: projectId,
+      status: "generating",
+      message: "Generation started",
+      generatedCount: existingRecords.length,
+      lifestyleCount: existingRecords.filter((r) => r.type === "lifestyle").length + newCounts.lifestyle,
+      featureCount: existingRecords.filter((r) => r.type === "feature").length + newCounts.feature,
+    });
+
+    (async () => {
+      try {
+        const synced = await syncGraphicsProjectOverviewSources(
+          projectId,
+          auditId,
+          sourceImages,
+          { refreshImportSource: true },
+        );
+        const sourceUrls = synced.urls.length > 0 ? synced.urls : sourceImages;
+        const productDescription = await loadAuditProductDescription(auditId);
+        const legacyConfig: ImageTypeGenerationConfig = {
+          aspectRatio: "1:1",
+          quality: "standard",
+        };
+        const newRecords = await generateNewImageTypes(
+          projectId,
+          project!.productName,
+          project!.category,
+          typesToCreate,
+          sourceUrls,
+          existingRecords,
+          existingRecords.length,
+          body.typeConfigs,
+          legacyConfig,
+          productDescription,
+          auditId,
+        );
+        const mergedRecords = mergeGraphicsImageRecords(existingRecords, newRecords);
+        await db.update(graphicsProjectsTable)
+          .set({
+            status: "completed",
+            imageRecords: mergedRecords,
+            lifestyleCount: mergedRecords.filter((r) => r.type === "lifestyle").length,
+            featureCount: mergedRecords.filter((r) => r.type === "feature").length,
+            generatedCount: mergedRecords.length,
+            updatedAt: new Date(),
+          })
+          .where(eq(graphicsProjectsTable.id, projectId));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Generation failed";
+        await db.update(graphicsProjectsTable)
+          .set({
+            status: "failed",
+            errorMessage: message.slice(0, 500),
+            updatedAt: new Date(),
+          })
+          .where(eq(graphicsProjectsTable.id, projectId));
+        console.error(`[walmart-guest] graphics failed for project ${projectId}:`, message);
+      }
+    })();
+  },
+);
+
+router.get(
+  "/public/walmart/graphics/:projectId",
+  rateLimit({ route: "public-walmart-graphics-poll", windowMs: 60_000, max: 120 }),
+  async (req, res): Promise<void> => {
+    const projectId = Number.parseInt(String(req.params.projectId ?? ""), 10);
+    if (!Number.isFinite(projectId) || projectId <= 0) {
+      res.status(400).json({ error: "Invalid project id" });
+      return;
+    }
+    const project = await loadWalmartGuestGraphicsProject(projectId);
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    const auditId = project.auditId;
+    if (auditId == null) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    const token = readGuestTokenFromRequest(req);
+    if (!token || !verifyWalmartGuestToken(token, auditId)) {
+      res.status(401).json({ error: "Invalid or expired Walmart guest token" });
+      return;
+    }
+    res.json(project);
+  },
+);
 
 export default router;
