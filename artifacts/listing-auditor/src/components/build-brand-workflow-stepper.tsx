@@ -127,6 +127,8 @@ interface BuildBrandWorkflowStepperProps {
   hideSelectStep?: boolean;
   /** From scratch: product graphics + A+ on one Graphics step (listing stays separate). */
   mergeGraphicsAplusSteps?: boolean;
+  /** Public /walmart channel — Walmart-only copy (no A+ wording, Walmart-style preview). */
+  walmartChannel?: boolean;
   className?: string;
 }
 
@@ -136,6 +138,7 @@ export function BuildBrandWorkflowStepper({
   onStepClick,
   hideSelectStep = false,
   mergeGraphicsAplusSteps = false,
+  walmartChannel = false,
   className,
 }: BuildBrandWorkflowStepperProps) {
   const activeStepRef = useRef<HTMLButtonElement>(null);
@@ -160,11 +163,21 @@ export function BuildBrandWorkflowStepper({
             ...s,
             label: "GRAPHICS",
             shortLabel: "Graphics",
-            sub: "Product graphics & A+",
+            sub: walmartChannel ? "Product graphics" : "Product graphics & A+",
+          };
+        }
+        if (s.id === 6) {
+          return {
+            ...s,
+            sub: walmartChannel ? "Walmart-style preview" : s.sub,
           };
         }
         return s;
       });
+  } else if (walmartChannel) {
+    visibleSteps = visibleSteps.map((s) =>
+      s.id === 6 ? { ...s, sub: "Walmart-style preview" } : s,
+    );
   }
   const totalSteps = visibleSteps.length;
   const displayStepIndex = mergeGraphicsAplusSteps

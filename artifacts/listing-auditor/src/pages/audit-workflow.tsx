@@ -418,11 +418,16 @@ function BuildBrandGraphicsAplusSubTabs({
 function CreatingPanel({
   stepId,
   onCancel,
+  walmartChannel = false,
 }: {
   stepId: StepId;
   onCancel: () => void;
+  walmartChannel?: boolean;
 }) {
-  const messages = LOADING_MESSAGES[stepId];
+  const messages =
+    walmartChannel && stepId === 6
+      ? ["Gathering listing images…", "Building Walmart-style preview…", "Almost ready…"]
+      : LOADING_MESSAGES[stepId];
   const [msgIdx, setMsgIdx]     = useState(0);
   const [visible, setVisible]   = useState(true);   // for fade animation
   const [progress, setProgress] = useState(0);
@@ -724,24 +729,31 @@ export default function AuditWorkflow() {
   }, [currentAuditId, patchAudit, queryClient]);
   const { data: listingContentMarketplaceData, isLoading: marketplacesLoading } = useListingContentMarketplaces();
   const contentMarketplaces = listingContentMarketplaceData?.marketplaces ?? [];
+  /** /walmart channel: Optimize Listing shows Walmart only. */
+  const workflowMarketplaces = useMemo(() => {
+    if (!isWalmartWorkflow) return contentMarketplaces;
+    return contentMarketplaces.filter(
+      (m) => /walmart/i.test(m.slug) || /walmart/i.test(m.name),
+    );
+  }, [contentMarketplaces, isWalmartWorkflow]);
   const [contentMarketplaceId, setContentMarketplaceId] = useState<number | undefined>(undefined);
   const [listingPreviewMarketplaceId, setListingPreviewMarketplaceId] = useState<number | undefined>(undefined);
 
   useEffect(() => {
-    if (!contentMarketplaces.length) return;
+    if (!workflowMarketplaces.length) return;
     setContentMarketplaceId((prev) => {
-      if (prev != null && contentMarketplaces.some((m) => m.id === prev)) return prev;
-      if (isWalmartWorkflow) {
-        const walmart = contentMarketplaces.find(
-          (m) => /walmart/i.test(m.slug) || /walmart/i.test(m.name),
-        );
-        if (walmart) return walmart.id;
-      }
-      return pickDefaultMarketplaceId(contentMarketplaces, prev) ?? contentMarketplaces[0]?.id;
+      if (prev != null && workflowMarketplaces.some((m) => m.id === prev)) return prev;
+      return pickDefaultMarketplaceId(workflowMarketplaces, prev) ?? workflowMarketplaces[0]?.id;
     });
-  }, [contentMarketplaces, isWalmartWorkflow]);
+  }, [workflowMarketplaces]);
 
-  const selectedMarketplace = contentMarketplaces.find((m) => m.id === contentMarketplaceId);
+  useEffect(() => {
+    if (isWalmartWorkflow && graphicsStepPanel === "aplus") {
+      setGraphicsStepPanel("graphics");
+    }
+  }, [isWalmartWorkflow, graphicsStepPanel]);
+
+  const selectedMarketplace = workflowMarketplaces.find((m) => m.id === contentMarketplaceId);
 
   const ensureAuditDraft = useCallback(async (preflight?: {
     graphicsImageCount?: number;
@@ -1345,18 +1357,18 @@ export default function AuditWorkflow() {
     ) {
       generatedIds.add(legacyId);
     }
-    const ordered = contentMarketplaces.filter((m) => generatedIds.has(m.id));
+    const ordered = workflowMarketplaces.filter((m) => generatedIds.has(m.id));
     if (ordered.length > 0) return ordered;
     if (legacyId != null && generatedContent?.title?.trim()
       && !isSyntheticScratchGeneratedContent(generatedContent, scratchListingIdentity)) {
-      const legacyMeta = contentMarketplaces.find((m) => m.id === legacyId);
+      const legacyMeta = workflowMarketplaces.find((m) => m.id === legacyId);
       if (legacyMeta) return [legacyMeta];
     }
     return [];
   }, [
     mergeGraphicsAplusSteps,
     contentVariants,
-    contentMarketplaces,
+    workflowMarketplaces,
     listingPreviewMergeBaselineFor,
     scratchListingIdentity,
     generatedContent,
@@ -2483,7 +2495,7 @@ export default function AuditWorkflow() {
   const scratchOptimizeListingPanel = useMemo(
     () => (
       <ListingMarketplaceContentPanel
-        contentMarketplaces={contentMarketplaces}
+        contentMarketplaces={workflowMarketplaces}
         contentMarketplaceId={contentMarketplaceId}
         onContentMarketplaceChange={setContentMarketplaceId}
         contentVariants={contentVariants}
@@ -2519,7 +2531,7 @@ export default function AuditWorkflow() {
     [
       auditSavedContentMarketplaceId,
       contentMarketplaceId,
-      contentMarketplaces,
+      workflowMarketplaces,
       contentVariants,
       currentAuditId,
       generateListingContent.isPending,
@@ -2537,7 +2549,9 @@ export default function AuditWorkflow() {
   const scratchExplorerGraphicsStep = useMemo(
     () => (
       <div className="rounded-lg border border-slate-200 bg-white p-3.5 shadow-sm space-y-3 min-w-0">
-        <BuildBrandGraphicsAplusSubTabs active={graphicsStepPanel} onChange={setGraphicsStepPanel} />
+        {!isWalmartWorkflow ? (
+          <BuildBrandGraphicsAplusSubTabs active={graphicsStepPanel} onChange={setGraphicsStepPanel} />
+        ) : null}
         {!canEditGraphics && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             Your workspace role does not include permission to create graphics. Ask your workspace owner to enable
@@ -2546,9 +2560,10 @@ export default function AuditWorkflow() {
         )}
         {!currentAuditId ? (
           <p className="text-sm text-muted-foreground px-1 py-4">
-            Save your project from the Upload step before generating graphics or A+ content.
+            Save your project from the Upload step before generating graphics
+            {isWalmartWorkflow ? "." : " or A+ content."}
           </p>
-        ) : graphicsStepPanel === "graphics" ? (
+        ) : graphicsStepPanel === "graphics" || isWalmartWorkflow ? (
           <div className="min-w-0 pt-1">
             <GraphicsWizard
               embedded
@@ -2577,6 +2592,7 @@ export default function AuditWorkflow() {
       category,
       currentAuditId,
       graphicsStepPanel,
+      isWalmartWorkflow,
       productName,
       auditData?.targetKeywords,
       scratchWorkflowImageUrls,
@@ -2662,6 +2678,7 @@ export default function AuditWorkflow() {
               onStepClick={handleStepClick}
               hideSelectStep={hideSelectStepInStepper}
               mergeGraphicsAplusSteps={mergeGraphicsAplusSteps}
+              walmartChannel={isWalmartWorkflow}
             />
           </div>
         </div>
@@ -2675,6 +2692,7 @@ export default function AuditWorkflow() {
           <CreatingPanel
             stepId={creatingStep}
             onCancel={() => setIsCreating(false)}
+            walmartChannel={isWalmartWorkflow}
           />
         )}
 
@@ -2934,7 +2952,7 @@ export default function AuditWorkflow() {
               </div>
 
               <ContentMarketplaceSelect
-                marketplaces={contentMarketplaces}
+                marketplaces={workflowMarketplaces}
                 value={contentMarketplaceId}
                 onChange={setContentMarketplaceId}
                 loading={marketplacesLoading}
