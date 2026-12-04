@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db, settingsTable } from "@workspace/db";
+import { clientIdPrefix } from "./paypal-api-error.js";
 
 export async function getGatewaySettings(): Promise<Record<string, string>> {
   const rows = await db
@@ -50,12 +51,44 @@ export async function requestPayPalAccessToken(params: {
   return { token: d.access_token, baseUrl, mode };
 }
 
-export async function getPayPalAccessToken(): Promise<{ token: string; baseUrl: string }> {
+export async function getPayPalAccessToken(): Promise<{ token: string; baseUrl: string; mode: "live" | "sandbox" }> {
   const s = await getGatewaySettings();
-  const { token, baseUrl } = await requestPayPalAccessToken({
+  return requestPayPalAccessToken({
     clientId: s.paypal_client_id ?? "",
     clientSecret: s.paypal_client_secret ?? "",
     mode: s.paypal_mode,
   });
-  return { token, baseUrl };
+}
+
+/** Best-effort merchant identity for the OAuth client (never logs secrets). */
+export async function fetchPayPalMerchantIdentity(
+  token: string,
+  baseUrl: string,
+): Promise<{ payerId: string | null; email: string | null } | null> {
+  try {
+    const r = await fetch(`${baseUrl}/v1/identity/oauth2/userinfo?schema=paypalv1.1`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!r.ok) return null;
+    const d = await r.json() as {
+      payer_id?: string;
+      user_id?: string;
+      email?: string;
+      emails?: Array<{ value?: string }>;
+    };
+    return {
+      payerId: d.payer_id?.trim() || d.user_id?.trim() || null,
+      email: d.emails?.[0]?.value?.trim() || d.email?.trim() || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function paypalCredentialSummary(clientId: string, mode: string) {
+  return {
+    mode: normalizePayPalMode(mode),
+    clientIdPrefix: clientIdPrefix(clientId),
+    apiHost: normalizePayPalMode(mode) === "live" ? "api-m.paypal.com" : "api-m.sandbox.paypal.com",
+  };
 }

@@ -105,26 +105,67 @@ export default function AdminSettingsPaymentGateway() {
     onError: () => toast({ title: "Failed to save settings", variant: "destructive" }),
   });
 
+  function paypalTestBody() {
+    return {
+      paypal_client_id: form.paypal_client_id.trim(),
+      paypal_mode: form.paypal_mode,
+      ...(form.paypal_client_secret.trim()
+        ? { paypal_client_secret: form.paypal_client_secret.trim() }
+        : {}),
+    };
+  }
+
   const testPaypal = useMutation({
     mutationFn: () =>
       fetch(`${basePath}/api/admin/settings/test-paypal`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          paypal_client_id: form.paypal_client_id.trim(),
-          paypal_mode: form.paypal_mode,
-          ...(form.paypal_client_secret.trim()
-            ? { paypal_client_secret: form.paypal_client_secret.trim() }
-            : {}),
-        }),
+        body: JSON.stringify(paypalTestBody()),
       }).then(async (r) => {
         const d = await r.json() as { ok?: boolean; message?: string; error?: string };
         if (!r.ok || !d.ok) throw new Error(d.error ?? "PayPal test failed");
         return d.message ?? "PayPal credentials are valid";
       }),
-    onSuccess: (message) => toast({ title: "PayPal OK", description: message }),
-    onError: (e: Error) => toast({ title: "PayPal test failed", description: e.message, variant: "destructive" }),
+    onSuccess: (message) => toast({ title: "PayPal OAuth OK", description: message }),
+    onError: (e: Error) => toast({ title: "PayPal OAuth failed", description: e.message, variant: "destructive" }),
+  });
+
+  const testPaypalOrder = useMutation({
+    mutationFn: () =>
+      fetch(`${basePath}/api/admin/settings/test-paypal-order`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(paypalTestBody()),
+      }).then(async (r) => {
+        const d = await r.json() as {
+          ok?: boolean;
+          message?: string;
+          error?: string;
+          paypal?: { issue?: string | null; debugId?: string | null; field?: string | null };
+          merchant?: { email?: string | null; payerId?: string | null } | null;
+          mode?: string;
+          clientIdPrefix?: string;
+        };
+        if (!r.ok || !d.ok) {
+          const bits = [
+            d.error,
+            d.paypal?.issue ? `issue=${d.paypal.issue}` : null,
+            d.paypal?.debugId ? `debug_id=${d.paypal.debugId}` : null,
+            d.clientIdPrefix ? `client=${d.clientIdPrefix}` : null,
+            d.mode ? `mode=${d.mode}` : null,
+          ].filter(Boolean);
+          throw new Error(bits.join(" · ") || "PayPal order create failed");
+        }
+        return d.message ?? "PayPal order create OK";
+      }),
+    onSuccess: (message) => toast({ title: "PayPal order create OK", description: message }),
+    onError: (e: Error) => toast({
+      title: "PayPal order create failed",
+      description: e.message,
+      variant: "destructive",
+    }),
   });
 
   const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
@@ -283,22 +324,39 @@ export default function AdminSettingsPaymentGateway() {
                 )}
                 {form.paypal_mode === "live" && (
                   <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
-                    Live mode checklist: use the PayPal Developer app <strong>Live</strong> Client ID and Secret (not Sandbox),
-                    paste the new secret if the field is masked, Save, then Test. The Live business account must be verified
-                    and able to receive <strong>USD</strong>. “Test connection” only checks OAuth — checkout can still fail
-                    if the Live account cannot accept payments.
+                    Live checklist: use the Developer app <strong>Live</strong> Client ID + Secret for the Business account
+                    that should receive Ecommerce Guru payments (not Sandbox keys). Paste a new secret if the field is masked,
+                    Save, then run both tests below. Ecommerce Guru does <strong>not</strong> set a custom payee — money goes
+                    to the account that owns those Live credentials. Other websites may use a different PayPal product/app;
+                    OAuth OK does not prove Orders checkout can receive funds.
                   </p>
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="border-orange-200 text-orange-700 hover:bg-orange-50"
-                  disabled={testPaypal.isPending}
-                  onClick={() => testPaypal.mutate()}
-                >
-                  <PlugZap className="h-4 w-4 mr-2" />
-                  {testPaypal.isPending ? "Testing PayPal…" : "Test PayPal connection"}
-                </Button>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="border-orange-200 text-orange-700 hover:bg-orange-50"
+                    disabled={testPaypal.isPending || testPaypalOrder.isPending}
+                    onClick={() => testPaypal.mutate()}
+                  >
+                    <PlugZap className="h-4 w-4 mr-2" />
+                    {testPaypal.isPending ? "Testing…" : "Test OAuth connection"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="border-orange-200 text-orange-700 hover:bg-orange-50"
+                    disabled={testPaypal.isPending || testPaypalOrder.isPending}
+                    onClick={() => testPaypalOrder.mutate()}
+                  >
+                    <PlugZap className="h-4 w-4 mr-2" />
+                    {testPaypalOrder.isPending ? "Creating…" : "Test order create"}
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Test order create builds a $1.00 unpaid Orders API order (not captured). Use it to reproduce
+                  PAYEE_ACCOUNT_RESTRICTED and get a PayPal debug_id for support.
+                </p>
               </CardContent>
             </Card>
           </TabsContent>
@@ -309,16 +367,28 @@ export default function AdminSettingsPaymentGateway() {
             <Save className="h-4 w-4 mr-2" />{save.isPending ? "Saving…" : "Save Gateway Settings"}
           </Button>
           {paypalEnabled && (
-            <Button
-              type="button"
-              variant="outline"
-              className="border-orange-200 text-orange-700 hover:bg-orange-50"
-              disabled={testPaypal.isPending}
-              onClick={() => testPaypal.mutate()}
-            >
-              <PlugZap className="h-4 w-4 mr-2" />
-              {testPaypal.isPending ? "Testing PayPal…" : "Test PayPal connection"}
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                className="border-orange-200 text-orange-700 hover:bg-orange-50"
+                disabled={testPaypal.isPending || testPaypalOrder.isPending}
+                onClick={() => testPaypal.mutate()}
+              >
+                <PlugZap className="h-4 w-4 mr-2" />
+                {testPaypal.isPending ? "Testing…" : "Test OAuth connection"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="border-orange-200 text-orange-700 hover:bg-orange-50"
+                disabled={testPaypal.isPending || testPaypalOrder.isPending}
+                onClick={() => testPaypalOrder.mutate()}
+              >
+                <PlugZap className="h-4 w-4 mr-2" />
+                {testPaypalOrder.isPending ? "Creating…" : "Test order create"}
+              </Button>
+            </>
           )}
         </div>
         {paypalEnabled && (

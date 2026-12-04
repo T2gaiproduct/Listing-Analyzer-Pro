@@ -75,6 +75,17 @@ async function sendNotificationEmail(params: {
   });
 }
 
+export type CreateNotificationResult = {
+  /** In-app DB row when the in-app channel is enabled; null when only email (or nothing) was delivered. */
+  notification: Notification | null;
+  deliveredInApp: boolean;
+  deliveredEmail: boolean;
+};
+
+export function notificationWasDelivered(result: CreateNotificationResult): boolean {
+  return result.deliveredInApp || result.deliveredEmail;
+}
+
 export async function createNotification(params: {
   userId: string;
   type: NotificationType;
@@ -82,13 +93,13 @@ export async function createNotification(params: {
   message: string;
   link?: string;
   skipEmail?: boolean;
-}): Promise<Notification | null> {
+}): Promise<CreateNotificationResult> {
   const { inApp: inAppEnabled, email: emailEnabled } = await getNotificationDeliveryChannels(
     params.userId,
     params.type,
   );
   if (!inAppEnabled && !emailEnabled) {
-    return null;
+    return { notification: null, deliveredInApp: false, deliveredEmail: false };
   }
 
   let row: Notification | null = null;
@@ -117,7 +128,8 @@ export async function createNotification(params: {
   }
 
   // Email is evaluated separately from in-app; both can be true at once.
-  if (!params.skipEmail && emailEnabled) {
+  const shouldEmail = !params.skipEmail && emailEnabled;
+  if (shouldEmail) {
     void sendNotificationEmail({
       userId: params.userId,
       title: params.title,
@@ -126,7 +138,11 @@ export async function createNotification(params: {
     });
   }
 
-  return row;
+  return {
+    notification: row,
+    deliveredInApp: Boolean(row),
+    deliveredEmail: shouldEmail,
+  };
 }
 
 export async function createBulkNotifications(

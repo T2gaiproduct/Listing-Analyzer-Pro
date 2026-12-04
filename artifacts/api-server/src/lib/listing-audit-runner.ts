@@ -8,6 +8,7 @@ import {
   hasCreditsTeamAware,
   type TeamAwareContext,
 } from "./credits.js";
+import { createNotification } from "./notifications.js";
 
 export function auditNeedsAnalysis(audit: {
   result?: unknown | null;
@@ -81,6 +82,15 @@ export async function runListingAuditForAuditId(
         { auditId },
       );
     }
+
+    const productLabel = audit.productName?.trim() || audit.title?.trim() || `Audit #${auditId}`;
+    void createNotification({
+      userId: audit.userId,
+      type: "audit_completed",
+      title: "Audit completed",
+      message: `"${productLabel}" scored ${result.overallScore}/100.`,
+      link: `/audits/${auditId}`,
+    });
 
     return { status: "completed", overallScore: result.overallScore };
   } catch (err) {

@@ -91,6 +91,7 @@ import {
 import { deductCredits, hasCredits, getCreditCost, deductCreditsTeamAware, hasCreditsTeamAware, insufficientCreditsMessage, type TeamAwareContext } from "../lib/credits";
 import { requireImageCreditsForUnits } from "../lib/credit-preflight.js";
 import { withCreditUsage } from "../lib/credit-api.js";
+import { createNotification } from "../lib/notifications.js";
 import { resolveTeamContext, type TeamAuthedRequest } from "../middlewares/team-auth";
 import {
   resolveTeamAndWorkspace,
@@ -396,6 +397,15 @@ router.post("/audits", requireAuth, resolveTeamAndWorkspace, requireWorkspaceAct
         marketplaceNotes: "amazon",
       });
     }
+
+    const productLabel = updatedAudit.productName?.trim() || updatedAudit.title?.trim() || `Audit #${updatedAudit.id}`;
+    void createNotification({
+      userId: (req as AuthedRequest).userId,
+      type: "audit_completed",
+      title: "Audit completed",
+      message: `"${productLabel}" scored ${result.overallScore}/100.`,
+      link: `/audits/${updatedAudit.id}`,
+    });
 
     res.status(201).json(withCreditUsage({ ...updatedAudit, competitors }, auditDeduct));
   } catch (err) {

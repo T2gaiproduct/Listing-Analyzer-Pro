@@ -679,14 +679,76 @@ router.post("/admin/settings/test-paypal", requireAdmin, async (req, res): Promi
     paypal_mode?: string;
   };
   try {
-    const { mode } = await testPayPalCredentials({
+    const result = await testPayPalCredentials({
       clientId: body.paypal_client_id,
       clientSecret: body.paypal_client_secret,
       mode: body.paypal_mode,
     });
+    const merchantBits = [
+      result.merchant?.email ? `merchant ${result.merchant.email}` : null,
+      result.merchant?.payerId ? `payer_id ${result.merchant.payerId}` : null,
+    ].filter(Boolean).join(", ");
     res.json({
       ok: true,
-      message: `PayPal credentials are valid (${mode} mode).`,
+      mode: result.mode,
+      clientIdPrefix: result.clientIdPrefix,
+      apiHost: result.apiHost,
+      merchant: result.merchant,
+      message:
+        `PayPal OAuth OK (${result.mode} → ${result.apiHost}, client ${result.clientIdPrefix})`
+        + (merchantBits ? `. ${merchantBits}` : "")
+        + ". OAuth success does not prove checkout can receive funds — use Test order create.",
+    });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+router.post("/admin/settings/test-paypal-order", requireAdmin, async (req, res): Promise<void> => {
+  const body = (req.body ?? {}) as {
+    paypal_client_id?: string;
+    paypal_client_secret?: string;
+    paypal_mode?: string;
+  };
+  try {
+    const { probePayPalOrderCreate } = await import("../lib/paypal-order-create.js");
+    const result = await probePayPalOrderCreate({
+      clientId: body.paypal_client_id,
+      clientSecret: body.paypal_client_secret,
+      mode: body.paypal_mode,
+    });
+    if (!result.ok) {
+      res.status(400).json({
+        ok: false,
+        mode: result.mode,
+        apiHost: result.apiHost,
+        clientIdPrefix: result.clientIdPrefix,
+        merchant: result.merchant,
+        error: result.error?.formatted ?? "PayPal order create failed",
+        paypal: result.error
+          ? {
+              httpStatus: result.error.httpStatus,
+              name: result.error.name,
+              issue: result.error.issue,
+              description: result.error.description,
+              field: result.error.field,
+              debugId: result.error.debugId,
+            }
+          : null,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      mode: result.mode,
+      apiHost: result.apiHost,
+      clientIdPrefix: result.clientIdPrefix,
+      merchant: result.merchant,
+      orderId: result.orderId,
+      orderStatus: result.orderStatus,
+      message:
+        `PayPal order create OK (${result.mode}). Unpaid probe order ${result.orderId} — not captured.`
+        + (result.merchant?.email ? ` Merchant ${result.merchant.email}.` : ""),
     });
   } catch (err) {
     res.status(400).json({ ok: false, error: (err as Error).message });
@@ -1846,7 +1908,7 @@ router.post("/admin/notifications", requireAdmin, async (req, res): Promise<void
     return;
   }
 
-  const row = await createNotification({
+  const result = await createNotification({
     userId: targetUserId,
     type: type as NotificationType,
     title,
@@ -1854,7 +1916,7 @@ router.post("/admin/notifications", requireAdmin, async (req, res): Promise<void
     link,
   });
 
-  if (!row) {
+  if (!result.deliveredInApp && !result.deliveredEmail) {
     res.status(200).json({
       skipped: true,
       reason: "User has disabled this notification category in their preferences",
@@ -1862,7 +1924,17 @@ router.post("/admin/notifications", requireAdmin, async (req, res): Promise<void
     return;
   }
 
-  res.status(201).json(row);
+  res.status(201).json({
+    ...(result.notification ?? {
+      userId: targetUserId,
+      type,
+      title,
+      message,
+      link,
+    }),
+    deliveredInApp: result.deliveredInApp,
+    deliveredEmail: result.deliveredEmail,
+  });
 });
 
 router.patch("/admin/notifications/:id/read", requireAdmin, async (req, res): Promise<void> => {
