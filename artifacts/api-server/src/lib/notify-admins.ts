@@ -1,7 +1,11 @@
 import { eq } from "drizzle-orm";
 import { db, adminUsersTable } from "@workspace/db";
 import { getEnvSuperAdminUserIds } from "./admin-auth.js";
-import { createNotification, type NotificationType } from "./notifications.js";
+import {
+  createNotification,
+  notificationWasDelivered,
+  type NotificationType,
+} from "./notifications.js";
 
 /** Deliver an in-app / email notification to every active admin (respects each admin's prefs). */
 export async function notifyAdminUsers(params: {
@@ -23,7 +27,7 @@ export async function notifyAdminUsers(params: {
 
   let delivered = 0;
   for (const userId of recipientIds) {
-    const row = await createNotification({
+    const result = await createNotification({
       userId,
       type: params.type,
       title: params.title,
@@ -31,7 +35,7 @@ export async function notifyAdminUsers(params: {
       link: params.link,
       skipEmail: params.skipEmail,
     });
-    if (row) delivered += 1;
+    if (notificationWasDelivered(result)) delivered += 1;
   }
   return delivered;
 }
