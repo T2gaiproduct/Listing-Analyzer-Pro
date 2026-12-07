@@ -135,7 +135,7 @@ export async function uploadFolderImagesToDropbox(opts: {
 export async function buildUrlGeneratorExcel(rows: UrlGeneratorProductRow[]): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Ecommerce Guru";
-  const sheet = workbook.addWorksheet("URL Generator");
+  const sheet = workbook.addWorksheet("Image URL Generator");
 
   const maxImages = rows.reduce((max, row) => Math.max(max, row.dropboxLinks.length), 0);
   const headers = ["Item SKU", "Product folder", "Image 1 name"];
