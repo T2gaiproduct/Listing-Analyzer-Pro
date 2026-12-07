@@ -390,9 +390,11 @@ function SignInPage() {
   const params = new URLSearchParams(window.location.search);
   const redirectParam = params.get("redirect_url");
   const email = params.get("email") ?? undefined;
+  // Default to `/` so HomeRedirect can send platform admins to /admin/dashboard
+  // instead of the empty customer workspace shell.
   const redirectUrl = redirectParam?.startsWith("/")
     ? `${basePath}${redirectParam}`
-    : `${basePath}/dashboard`;
+    : `${basePath}/`;
   const signUpUrl = redirectParam
     ? `${basePath}/sign-up?redirect_url=${encodeURIComponent(redirectParam)}${email ? `&email=${encodeURIComponent(email)}` : ""}`
     : `${basePath}/sign-up`;
@@ -618,6 +620,27 @@ function ProfilePageRoute() {
     <WorkspaceProtectedRoute>
       <Profile />
     </WorkspaceProtectedRoute>
+  );
+}
+
+/** Customer /dashboard — platform admins skip the empty workspace shell and open Admin. */
+function CustomerDashboardRoute() {
+  const { user, isLoaded } = useUser();
+  const envAdmin = adminUserIdsEnv.includes(user?.id ?? "");
+  const { isAdmin, isLoaded: adminLoaded } = useIsAdmin();
+  const { defaultRoute, isLoaded: permLoaded } = useAdminPermissions();
+
+  if (!isLoaded) return <AuthLoading />;
+  if (user && envAdmin && !adminLoaded) return <AuthLoading />;
+  if (user && (envAdmin || (adminLoaded && isAdmin)) && !permLoaded) return <AuthLoading />;
+  if (user && (envAdmin || (adminLoaded && isAdmin))) {
+    return <Redirect to={defaultRoute || "/admin/dashboard"} />;
+  }
+
+  return (
+    <ProtectedRoute>
+      <Dashboard />
+    </ProtectedRoute>
   );
 }
 
@@ -1028,7 +1051,7 @@ function Router() {
         <ProfilePageRoute />
       </Route>
       <Route path="/dashboard">
-        <ProtectedRoute><Dashboard /></ProtectedRoute>
+        <CustomerDashboardRoute />
       </Route>
       <Route path="/marketplaces">
         <Redirect to="/settings?tab=marketplaces" />
