@@ -35,7 +35,6 @@ import { ensureTeamMembersRoleId, getAccountRole } from "../lib/ensure-account-r
 import { ensureWorkspaceCreditsMigrated } from "../lib/ensure-workspace-credits.js";
 import {
   provisionTeamMemberToAllWorkspaces,
-  revokeTeamMemberFromAllWorkspaces,
   syncPendingTeamInviteToWorkspaces,
 } from "../lib/team-workspace-sync.js";
 import { getDefaultWorkspaceId } from "../lib/ensure-workspaces.js";
@@ -391,18 +390,6 @@ router.delete("/team/:id", requireAuth, async (req, res): Promise<void> => {
 
   const [member] = await db.select().from(teamMembersTable).where(and(eq(teamMembersTable.id, id), eq(teamMembersTable.ownerUserId, userId)));
   if (!member) { res.status(404).json({ error: "Member not found" }); return; }
-
-  try {
-    await revokeTeamMemberFromAllWorkspaces({
-      ownerUserId: userId,
-      memberUserId: member.memberUserId,
-      invitedEmail: member.invitedEmail,
-    });
-  } catch (syncErr) {
-    req.log?.error?.({ syncErr }, "Failed to revoke team member from workspaces");
-    res.status(500).json({ error: "Failed to remove member from workspaces" });
-    return;
-  }
 
   await db.update(teamMembersTable).set({ status: "revoked", memberUserId: null, isDeleted: 1, deletedAt: new Date() }).where(eq(teamMembersTable.id, id));
   res.json({ ok: true });

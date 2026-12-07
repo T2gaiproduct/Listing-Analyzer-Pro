@@ -375,14 +375,8 @@ export default function WorkspaceMembersPage() {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <UserPlus className="w-4 h-4" />
-              Invite to this workspace
+              Invite member
             </CardTitle>
-            {isAccountOwner && (
-              <p className="text-xs text-slate-500 font-normal">
-                This does not use an account plan seat. For seats + access across all workspaces, use{" "}
-                <Link href="/team" className="underline font-medium">Team → Invite to account</Link>.
-              </p>
-            )}
           </CardHeader>
           <CardContent className="grid sm:grid-cols-3 gap-3">
             <div>

@@ -365,38 +365,6 @@ export async function syncWorkspaceMemberRoleToTeamSeat(input: {
   });
 }
 
-/** When an account Team seat is removed, revoke matching memberships on every workspace. */
-export async function revokeTeamMemberFromAllWorkspaces(input: {
-  ownerUserId: string;
-  memberUserId: string | null;
-  invitedEmail: string;
-}): Promise<void> {
-  const emailLower = input.invitedEmail.trim().toLowerCase();
-  const membershipConditions = input.memberUserId
-    ? or(
-      eq(workspaceMembersTable.userId, input.memberUserId),
-      sql`lower(${workspaceMembersTable.invitedEmail}) = ${emailLower}`,
-    )
-    : sql`lower(${workspaceMembersTable.invitedEmail}) = ${emailLower}`;
-
-  const rows = await db
-    .select({ id: workspaceMembersTable.id })
-    .from(workspaceMembersTable)
-    .innerJoin(workspacesTable, eq(workspaceMembersTable.workspaceId, workspacesTable.id))
-    .where(and(
-      eq(workspacesTable.accountOwnerId, input.ownerUserId),
-      eq(workspacesTable.isDeleted, 0),
-      membershipConditions,
-    ));
-
-  const now = new Date();
-  for (const row of rows) {
-    await db.update(workspaceMembersTable)
-      .set({ status: "revoked", isDeleted: 1, deletedAt: now, userId: null })
-      .where(eq(workspaceMembersTable.id, row.id));
-  }
-}
-
 /** Revoke account team seat when the user has no active workspace memberships left. */
 export async function revokeTeamSeatIfNoActiveWorkspaces(
   ownerUserId: string,
