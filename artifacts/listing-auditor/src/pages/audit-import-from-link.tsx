@@ -20,6 +20,7 @@ import {
 import { BuildBrandFetchedListingPreview } from "@/components/build-brand-fetched-listing-preview";
 import {
   IMPORT_LINK_MARKETPLACES,
+  detectImportMarketplaceFromUrl,
   marketplaceMatchesUrl,
   type ImportLinkMarketplace,
 } from "@/lib/import-link-marketplace";
@@ -62,10 +63,18 @@ export default function AuditImportFromLinkPage() {
     const trimmed = url.trim();
     if (!trimmed || fetchListing.isPending) return;
 
-    if (!marketplaceMatchesUrl(marketplace, trimmed)) {
+    const detected = detectImportMarketplaceFromUrl(trimmed);
+    const effectiveMarketplace = detected ?? marketplace;
+    if (detected && detected !== marketplace) {
+      setMarketplace(detected);
+    }
+
+    if (!marketplaceMatchesUrl(effectiveMarketplace, trimmed)) {
+      const label = IMPORT_LINK_MARKETPLACES.find((m) => m.id === effectiveMarketplace)?.label
+        ?? marketplaceMeta.label;
       toast({
         title: "Link does not match marketplace",
-        description: `Choose ${marketplaceMeta.label} or paste a matching product URL.`,
+        description: `Choose ${label} or paste a matching product URL.`,
         variant: "destructive",
       });
       return;
@@ -73,9 +82,9 @@ export default function AuditImportFromLinkPage() {
 
     let fetchPayload: { asin?: string; url?: string };
     try {
-      fetchPayload = marketplace === "amazon"
+      fetchPayload = effectiveMarketplace === "amazon"
         ? parseListingFetchInput(trimmed)
-        : { url: trimmed.startsWith("http") ? trimmed : `https://${trimmed}` };
+        : { url: /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}` };
     } catch (err) {
       toast({
         title: "Invalid link",
@@ -228,8 +237,13 @@ export default function AuditImportFromLinkPage() {
                   id="import-url"
                   value={url}
                   onChange={(e) => {
-                    setUrl(e.target.value);
+                    const next = e.target.value;
+                    setUrl(next);
                     setListing(null);
+                    const detected = detectImportMarketplaceFromUrl(next);
+                    if (detected && detected !== marketplace) {
+                      setMarketplace(detected);
+                    }
                   }}
                   placeholder={marketplaceMeta.placeholder}
                   className={cn(UPLOAD_TAB_FIELD_CLASS, "h-11 sm:h-12 flex-1 text-sm")}

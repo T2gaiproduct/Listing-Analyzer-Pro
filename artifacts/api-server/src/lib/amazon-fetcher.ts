@@ -30,9 +30,12 @@ export interface FetchedListing {
 
 export function extractAsinFromUrl(url: string): string | null {
   const patterns = [
-    /\/dp\/([A-Z0-9]{10})/i,
-    /\/gp\/product\/([A-Z0-9]{10})/i,
-    /asin=([A-Z0-9]{10})/i,
+    /\/dp\/([A-Z0-9]{10})(?:\/|\?|$)/i,
+    /\/gp\/product\/([A-Z0-9]{10})(?:\/|\?|$)/i,
+    /\/gp\/aw\/d\/([A-Z0-9]{10})(?:\/|\?|$)/i,
+    /\/gp\/offer-listing\/([A-Z0-9]{10})(?:\/|\?|$)/i,
+    /\/product\/([A-Z0-9]{10})(?:\/|\?|$)/i,
+    /[?&]asin=([A-Z0-9]{10})(?:&|$)/i,
     /\/([A-Z0-9]{10})(?:\/|\?|$)/i,
   ];
   for (const pattern of patterns) {
@@ -40,6 +43,31 @@ export function extractAsinFromUrl(url: string): string | null {
     if (match?.[1]) return match[1].toUpperCase();
   }
   return null;
+}
+
+/** Follow Amazon short links / redirects so ASIN can be read from the final product URL. */
+export async function resolveAmazonUrlForAsin(url: string): Promise<string> {
+  const trimmed = url.trim();
+  if (!trimmed) return trimmed;
+  if (extractAsinFromUrl(trimmed)) return trimmed;
+
+  try {
+    const res = await fetch(trimmed, {
+      method: "GET",
+      redirect: "follow",
+      headers: {
+        ...BASE_HEADERS,
+        // Avoid downloading full HTML when we only need the final location.
+        Accept: "text/html",
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    const finalUrl = res.url?.trim();
+    if (finalUrl && extractAsinFromUrl(finalUrl)) return finalUrl;
+  } catch {
+    /* keep original */
+  }
+  return trimmed;
 }
 
 function isValidAsin(str: string): boolean {
@@ -444,14 +472,40 @@ export async function fetchListingByAsin(asin: string, domain = "amazon.com"): P
 }
 
 export async function fetchListingByUrl(url: string): Promise<FetchedListing> {
-  const asin = extractAsinFromUrl(url);
+  const resolvedUrl = await resolveAmazonUrlForAsin(url);
+  const asin = extractAsinFromUrl(resolvedUrl);
   if (!asin) {
     throw new Error(
-      "Could not find an ASIN in that URL. Please paste a direct Amazon product page URL (e.g. https://amazon.com/dp/B09G9FPHY6).",
+      "Could not find an ASIN in that URL. Paste a full Amazon product page link that includes /dp/ASIN "
+      + "(e.g. https://www.amazon.in/dp/B09G9FPHY6), or enter the 10-character ASIN alone.",
     );
   }
-  const marketplace = extractMarketplaceDomain(url);
-  return fetchListingByAsin(asin, marketplace);
+  const preferredDomain = extractMarketplaceDomain(resolvedUrl);
+
+  // Prefer the marketplace from the pasted URL, then fall back across common marketplaces
+  // (same behavior as ASIN-only import — amazon.in URLs often 404/CAPTCHA from cloud scrapers).
+  const domainsToTry = [
+    preferredDomain,
+    ...ASIN_ONLY_MARKETPLACE_FALLBACKS.filter((d) => d !== preferredDomain),
+  ];
+
+  let lastError: Error | undefined;
+  for (const marketplace of domainsToTry) {
+    try {
+      return await fetchListingByAsinOnDomain(asin, marketplace);
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      const message = lastError.message;
+      const retryable = /captcha|404|not found|no product page|could not extract/i.test(message);
+      if (retryable) continue;
+      throw lastError;
+    }
+  }
+
+  throw lastError ?? new Error(
+    `Could not fetch listing for ASIN ${asin} from the URL's marketplace or fallbacks. `
+    + "Try the ASIN alone, or connect Amazon on Marketplaces for SP-API.",
+  );
 }
 
 export async function fetchListing(input: { asin?: string; url?: string }): Promise<FetchedListing> {
