@@ -812,33 +812,39 @@ async function fetchAmazonListingWithCaptchaFallback(input: {
   url?: string;
   spApi?: FetchListingSpApiContext;
 }): Promise<FetchedListing> {
-  const resolvedAsin = (
-    input.asin?.trim()
-    || (input.url ? extractAsinFromUrl(input.url) : null)
-    || ""
-  ).toUpperCase();
+  let resolvedUrl = input.url?.trim() || undefined;
+  let resolvedAsin = (input.asin?.trim() || "").toUpperCase();
+
+  if ((!resolvedAsin || !isAmazonAsin(resolvedAsin)) && resolvedUrl) {
+    // Resolve short/redirect Amazon links, then read ASIN from the final URL.
+    const { resolveAmazonUrlForAsin } = await import("./amazon-fetcher.js");
+    resolvedUrl = await resolveAmazonUrlForAsin(resolvedUrl);
+    resolvedAsin = (extractAsinFromUrl(resolvedUrl) || "").toUpperCase();
+  }
 
   // Prefer SP-API catalog when connected — avoids CAPTCHA entirely.
   if (resolvedAsin && isAmazonAsin(resolvedAsin)) {
     const viaSpApi = await tryFetchAmazonListingViaSpApi({
       asin: resolvedAsin,
-      url: input.url,
+      url: resolvedUrl || input.url,
       spApi: input.spApi,
     });
     if (viaSpApi) {
       return enrichAmazonListingIfConnected(viaSpApi, {
-        url: input.url,
+        url: resolvedUrl || input.url,
         spApi: input.spApi,
       });
     }
   }
 
   try {
-    const listing = input.asin?.trim()
-      ? await fetchListingByAsin(input.asin.trim())
-      : await fetchListingByUrl(input.url!);
+    // When both ASIN and URL are present, prefer URL fetch so marketplace from the
+    // pasted link is tried first, then other domains (parity with ASIN-only fallback).
+    const listing = resolvedUrl
+      ? await fetchListingByUrl(resolvedUrl)
+      : await fetchListingByAsin(resolvedAsin || input.asin!.trim());
     return enrichAmazonListingIfConnected(listing, {
-      url: input.url,
+      url: resolvedUrl || input.url,
       spApi: input.spApi,
     });
   } catch (err) {
@@ -847,12 +853,12 @@ async function fetchAmazonListingWithCaptchaFallback(input: {
     if (resolvedAsin && isAmazonAsin(resolvedAsin)) {
       const viaSpApi = await tryFetchAmazonListingViaSpApi({
         asin: resolvedAsin,
-        url: input.url,
+        url: resolvedUrl || input.url,
         spApi: input.spApi,
       });
       if (viaSpApi) {
         return enrichAmazonListingIfConnected(viaSpApi, {
-          url: input.url,
+          url: resolvedUrl || input.url,
           spApi: input.spApi,
         });
       }
