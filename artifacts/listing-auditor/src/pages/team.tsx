@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useUser } from "@clerk/react";
 import { useLocation, Link } from "wouter";
@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,6 +27,7 @@ import { useWorkspace } from "@/hooks/use-workspace";
 import { accountRoleLabel } from "@/lib/role-display";
 import { WORKSPACES_HUB_LABEL } from "@/lib/workspaces-hub";
 import { fetchJson } from "@/lib/api-fetch";
+import { getEmailValidationError } from "@/lib/email-validation";
 import { memberCreditAssignmentErrorToast } from "@/lib/member-credit-assignment-errors";
 import {
   type MemberCreditEditFields,
@@ -418,13 +421,20 @@ export default function Team() {
     can,
   } = useWorkspace();
   const [, setLocation] = useLocation();
-  const viewAllWorkspaces = typeof window !== "undefined"
-    && new URLSearchParams(window.location.search).get("all") === "1";
-  const scopedWorkspaceId = isAccountOwner && viewAllWorkspaces ? null : featureWorkspaceId;
+  // Account owners land on the account seats hub by default. Opt into a single
+  // workspace with ?workspace=1 (keeps the old "Invite to workspace" path available).
+  const scopeToActiveWorkspace = typeof window !== "undefined"
+    && new URLSearchParams(window.location.search).get("workspace") === "1";
+  const scopedWorkspaceId = isAccountOwner && !scopeToActiveWorkspace ? null : featureWorkspaceId;
   const isAdminTeamView = isAccountOwner && !scopedWorkspaceId;
   const isWorkspaceTeamView = scopedWorkspaceId != null;
   const qc = useQueryClient();
   const { toast } = useToast();
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteEmailError, setInviteEmailError] = useState<string | null>(null);
+  const [inviteName, setInviteName] = useState("");
+  const [inviteRoleId, setInviteRoleId] = useState("");
 
   const { data: rolesData } = useQuery({
     queryKey: ["account-roles"],
@@ -432,6 +442,12 @@ export default function Team() {
     enabled: isAccountOwner,
   });
   const accountRoles = rolesData?.roles ?? [];
+
+  useEffect(() => {
+    if (accountRoles.length > 0 && !inviteRoleId) {
+      setInviteRoleId(String(accountRoles[0]!.id));
+    }
+  }, [accountRoles, inviteRoleId]);
 
   const { data, isLoading } = useQuery<TeamData>({
     queryKey: ["team", scopedWorkspaceId],
@@ -498,9 +514,49 @@ export default function Team() {
 
   const removeMutation = useMutation({
     mutationFn: (id: number) =>
-      fetch(`${basePath}/api/team/${id}`, { method: "DELETE", credentials: "include" }).then((r) => r.json()),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["team"] }); toast({ title: "Member removed" }); },
-    onError: () => toast({ title: "Failed to remove member", variant: "destructive" }),
+      fetchJson(`${basePath}/api/team/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["team"] });
+      qc.invalidateQueries({ queryKey: ["workspace-members"] });
+      qc.invalidateQueries({ queryKey: ["workspaces-overview"] });
+      toast({ title: "Member removed from account and all workspaces" });
+    },
+    onError: (err: Error) => toast({ title: "Failed to remove member", description: err.message, variant: "destructive" }),
+  });
+
+  const inviteEmailValidationError = getEmailValidationError(inviteEmail);
+
+  const accountInviteMutation = useMutation({
+    mutationFn: () => {
+      const validationError = getEmailValidationError(inviteEmail);
+      if (validationError) throw new Error(validationError);
+      if (!inviteName.trim()) throw new Error("Name is required");
+      if (!inviteRoleId) throw new Error("Select a role");
+      return fetchJson<{ invite: TeamMember; token: string }>(`${basePath}/api/team/invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invitedEmail: inviteEmail.trim().toLowerCase(),
+          invitedName: inviteName.trim(),
+          roleId: Number(inviteRoleId),
+        }),
+      });
+    },
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: ["team"] });
+      qc.invalidateQueries({ queryKey: ["workspace-members"] });
+      qc.invalidateQueries({ queryKey: ["workspaces-overview"] });
+      setInviteOpen(false);
+      setInviteEmail("");
+      setInviteEmailError(null);
+      setInviteName("");
+      toast({
+        title: "Account seat invite sent",
+        description: `${data.invite.invitedName} will count toward your plan seats and gets access across all workspaces after accepting.`,
+      });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Failed to send team invite", description: err.message, variant: "destructive" }),
   });
 
   const creditMutation = useMutation({
@@ -629,33 +685,53 @@ export default function Team() {
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Team</h1>
           <p className="text-slate-500 mt-1 text-sm">
             {isWorkspaceTeamView
               ? `Members with access to ${scopedWorkspaceName ?? "this workspace"}.`
               : isAdminTeamView
-                ? "All workspaces and their members across your account."
+                ? "Account seats, roles, and collaborators across every workspace."
                 : "Manage who has access to your workspace."}
           </p>
+          {isAdminTeamView && isAccountOwner && featureWorkspaceId != null && (
+            <p className="text-xs text-slate-400 mt-1">
+              Account-wide seats (counts toward your plan).{" "}
+              <Link href="/team?workspace=1" className="underline font-medium text-slate-600">
+                View {featureWorkspace?.name ?? "active workspace"} only
+              </Link>
+            </p>
+          )}
           {isWorkspaceTeamView && isAccountOwner && (
             <p className="text-xs text-slate-400 mt-1">
               Scoped to the workspace selected in the switcher.{" "}
-              <Link href="/team?all=1" className="underline font-medium text-slate-600">View all workspaces</Link>
+              <Link href="/team" className="underline font-medium text-slate-600">Back to account Team</Link>
             </p>
           )}
           {isTeamMember && (
             <p className="text-xs text-slate-400 mt-1">Your role: <span className="font-medium capitalize">{role}</span></p>
           )}
         </div>
-        {canManage && isWorkspaceTeamView && scopedWorkspaceId != null && (
-          <Link href={`/workspaces/${scopedWorkspaceId}/members`}>
-            <Button className="bg-orange-500 hover:bg-orange-600 text-white gap-2">
+        {isAccountOwner && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              className="bg-orange-500 hover:bg-orange-600 text-white gap-2"
+              onClick={() => setInviteOpen(true)}
+              disabled={isAtLimit || accountRoles.length === 0}
+            >
               <Plus className="w-4 h-4" />
-              Invite to workspace
+              Invite to account
             </Button>
-          </Link>
+            {isWorkspaceTeamView && scopedWorkspaceId != null && (
+              <Link href={`/workspaces/${scopedWorkspaceId}/members`}>
+                <Button variant="outline" className="gap-2">
+                  <Building2 className="w-4 h-4" />
+                  Invite to this workspace only
+                </Button>
+              </Link>
+            )}
+          </div>
         )}
       </div>
 
@@ -665,11 +741,14 @@ export default function Team() {
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-slate-400" />
-            <span className="text-sm font-medium text-slate-700">Seats used</span>
+            <span className="text-sm font-medium text-slate-700">Account seats used</span>
             {data?.planName && <Badge variant="outline" className="text-xs">{data.planName}</Badge>}
           </div>
           <span className="text-sm font-semibold text-slate-900">{activePendingCount} / {maxSeats}</span>
         </div>
+        <p className="text-xs text-slate-500 mb-3">
+          Invite to account uses a plan seat and grants access across all workspaces. Workspace-only invites do not use seats.
+        </p>
         <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full transition-all ${pct >= 100 ? "bg-red-400" : pct >= 80 ? "bg-yellow-400" : "bg-orange-400"}`}
@@ -835,7 +914,7 @@ export default function Team() {
           <div>
             <p className="text-sm font-medium text-amber-900">No roles defined yet</p>
             <p className="text-xs text-amber-700 mt-1">
-              Create roles on the <Link href="/roles" className="underline font-semibold">Roles</Link> page, then invite members from a workspace&apos;s Members page.
+              Create roles on the <Link href="/roles" className="underline font-semibold">Roles</Link> page, then use <span className="font-semibold">Invite to account</span> here to assign a seat.
             </p>
           </div>
         </div>
@@ -845,13 +924,26 @@ export default function Team() {
       {isAdminTeamView && (
       <>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100">
-          <h2 className="font-semibold text-slate-900 text-sm">Account seats & credits</h2>
-          <p className="text-xs text-slate-500 mt-0.5">Billing seats for your account. Fund workspace pools on Workspaces, then workspace admins assign member credits.</p>
+        <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h2 className="font-semibold text-slate-900 text-sm">Account seats & roles</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              People invited here use plan seats and get membership on every workspace. Change their role anytime — it applies account-wide.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            className="bg-orange-500 hover:bg-orange-600 text-white gap-1.5"
+            onClick={() => setInviteOpen(true)}
+            disabled={isAtLimit || accountRoles.length === 0}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Invite to account
+          </Button>
         </div>
         <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between">
           <h3 className="font-medium text-slate-800 text-sm">
-            {activePendingCount + pendingMembers.length} seat member{activePendingCount + pendingMembers.length !== 1 ? "s" : ""}
+            {activePendingCount} seat{activePendingCount !== 1 ? "s" : ""} used (includes you)
           </h3>
         </div>
         <div className="divide-y divide-slate-100">
@@ -966,13 +1058,18 @@ export default function Team() {
           {!isLoading && members.length === 0 && (
             <div className="py-12 text-center">
               <Users className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-              <p className="text-slate-500 text-sm font-medium">No team members yet</p>
-              <p className="text-slate-400 text-xs mt-1">Invite members from a workspace&apos;s Members page.</p>
-              <Link href="/workspaces">
-                <Button className="mt-4 bg-orange-500 hover:bg-orange-600" size="sm">
-                  <Building2 className="w-4 h-4 mr-2" />Go to Workspaces
-                </Button>
-              </Link>
+              <p className="text-slate-500 text-sm font-medium">No account seat members yet</p>
+              <p className="text-slate-400 text-xs mt-1 max-w-sm mx-auto">
+                Invite someone to an account seat to count toward your plan and give them access across all workspaces.
+              </p>
+              <Button
+                className="mt-4 bg-orange-500 hover:bg-orange-600"
+                size="sm"
+                onClick={() => setInviteOpen(true)}
+                disabled={isAtLimit || accountRoles.length === 0}
+              >
+                <Plus className="w-4 h-4 mr-2" />Invite to account
+              </Button>
             </div>
           )}
 
@@ -1040,6 +1137,89 @@ export default function Team() {
       )}
       </>
       )}
+
+      <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Invite to account</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-1">
+            <p className="text-sm text-slate-500">
+              Uses one plan seat ({activePendingCount}/{maxSeats}) and adds them to every workspace. Assign a role from{" "}
+              <Link href="/roles" className="underline font-medium text-slate-700">Roles</Link>.
+            </p>
+            {isAtLimit && (
+              <p className="text-xs text-orange-600 flex items-center gap-1">
+                <AlertTriangle className="w-3 h-3" />
+                Seat limit reached. Upgrade your plan to invite more account members.
+              </p>
+            )}
+            {accountRoles.length === 0 && (
+              <p className="text-xs text-amber-700">
+                Create at least one role on the Roles page before inviting.
+              </p>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="team-invite-email">Email</Label>
+              <Input
+                id="team-invite-email"
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => {
+                  setInviteEmail(e.target.value);
+                  setInviteEmailError(e.target.value.trim() ? getEmailValidationError(e.target.value) : null);
+                }}
+                onBlur={() => setInviteEmailError(getEmailValidationError(inviteEmail))}
+                placeholder="name@company.com"
+                disabled={accountInviteMutation.isPending}
+              />
+              {inviteEmailError && <p className="text-xs text-red-600">{inviteEmailError}</p>}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="team-invite-name">Name</Label>
+              <Input
+                id="team-invite-name"
+                value={inviteName}
+                onChange={(e) => setInviteName(e.target.value)}
+                placeholder="Full name"
+                disabled={accountInviteMutation.isPending}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Role</Label>
+              <Select value={inviteRoleId} onValueChange={setInviteRoleId} disabled={accountRoles.length === 0}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select role" />
+                </SelectTrigger>
+                <SelectContent>
+                  {accountRoles.map((r) => (
+                    <SelectItem key={r.id} value={String(r.id)}>{r.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setInviteOpen(false)} disabled={accountInviteMutation.isPending}>
+              Cancel
+            </Button>
+            <Button
+              className="bg-orange-500 hover:bg-orange-600 text-white"
+              onClick={() => accountInviteMutation.mutate()}
+              disabled={
+                accountInviteMutation.isPending
+                || isAtLimit
+                || !!inviteEmailValidationError
+                || !inviteName.trim()
+                || !inviteRoleId
+                || accountRoles.length === 0
+              }
+            >
+              {accountInviteMutation.isPending ? "Sending…" : "Send account invite"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
