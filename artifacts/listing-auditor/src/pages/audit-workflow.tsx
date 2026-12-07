@@ -2152,7 +2152,7 @@ export default function AuditWorkflow() {
       if (attrCheck && !attrCheck.ok) {
         setIsCreating(false);
         toast({
-          title: "Required attributes invalid",
+          title: "Attribute values invalid",
           description:
             attrCheck.errors[0]?.message
             ?? `Fix ${attrCheck.errors.length} attribute field(s) before continuing.`,
@@ -2685,7 +2685,7 @@ export default function AuditWorkflow() {
       const attrCheck = uploadAttributesRef.current?.validateMandatory();
       if (attrCheck && !attrCheck.ok) {
         toast({
-          title: "Required attributes invalid",
+          title: "Attribute values invalid",
           description:
             attrCheck.errors[0]?.message
             ?? `Fix ${attrCheck.errors.length} attribute field(s) before continuing.`,

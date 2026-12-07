@@ -5,14 +5,21 @@ import {
   validateMandatoryUploadProductDetails,
 } from "./mandatory-upload-attributes.js";
 
-test("API validator rejects incomplete attributes", () => {
+test("API validator allows empty optional attributes", () => {
+  const empty = validateMandatoryUploadProductDetails([]);
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.errors, []);
+  assert.deepEqual(empty.missing, []);
+});
+
+test("API validator rejects invalid filled attributes", () => {
   const result = validateMandatoryUploadProductDetails([
     { attribute: "SKU", value: "X" },
     { attribute: "Number of Items", value: "nope" },
   ]);
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((e) => e.field === "Number of Items"));
-  assert.ok(result.missing.length > 0);
+  assert.equal(result.missing.length, 0);
 });
 
 test("API validator accepts complete valid attributes", () => {

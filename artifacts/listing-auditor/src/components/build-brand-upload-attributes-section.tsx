@@ -123,7 +123,7 @@ export const BuildBrandUploadAttributesSection = forwardRef<
           setShowValidation(true);
           setProductDetails(normalizeMandatoryUploadAttributes(nextDetails));
           toast({
-            title: "Required attributes invalid",
+            title: "Attribute values invalid",
             description: check.errors[0]?.message
               ?? `Fix ${check.errors.length} attribute field(s) before continuing.`,
             variant: "destructive",
@@ -273,7 +273,7 @@ export const BuildBrandUploadAttributesSection = forwardRef<
         <div>
           <p className="text-xs font-semibold text-foreground">Attributes</p>
           <p className="text-xs text-muted-foreground">
-            All listed fields are required. Length uses cm; weight uses kg. Add extra attributes if needed.
+            All listed fields are optional. Length uses cm; weight uses kg. Add extra attributes if needed.
           </p>
         </div>
       </div>
@@ -291,7 +291,6 @@ export const BuildBrandUploadAttributesSection = forwardRef<
             >
               <span className="text-xs font-medium text-foreground">
                 {def.name}
-                <span className="text-red-500"> *</span>
                 {def.unit ? (
                   <span className="ml-1 text-[10px] font-normal text-muted-foreground">({def.unit})</span>
                 ) : null}
@@ -301,8 +300,6 @@ export const BuildBrandUploadAttributesSection = forwardRef<
                   value={row.value}
                   placeholder={def.placeholder}
                   inputMode={def.inputMode}
-                  required
-                  aria-required
                   aria-invalid={Boolean(fieldError)}
                   className={`${UPLOAD_TAB_FIELD_CLASS} h-10 sm:h-11 text-sm ${def.unit ? "pr-12" : ""} ${
                     fieldError ? "border-red-400 focus-visible:ring-red-200" : ""
@@ -394,7 +391,7 @@ export const BuildBrandUploadAttributesSection = forwardRef<
 
       {showValidation && !validation.ok && (
         <p className="text-xs text-red-600">
-          Fix {validation.errors.length} required attribute
+          Fix {validation.errors.length} attribute
           {validation.errors.length === 1 ? "" : "s"} before Save & Continue
           {validation.errors[0] ? `: ${validation.errors[0].message}` : ""}.
         </p>
@@ -507,8 +504,8 @@ export const BuildBrandUploadAttributesSection = forwardRef<
 
       <p className="text-[11px] text-muted-foreground">
         {areMandatoryUploadAttributesComplete(productDetails)
-          ? "Required attributes complete. Tab out of a field to save."
-          : `${validation.errors.length} required attribute${validation.errors.length === 1 ? "" : "s"} still need valid values.`}
+          ? "Attributes are optional. Tab out of a field to save."
+          : `${validation.errors.length} attribute${validation.errors.length === 1 ? "" : "s"} still need valid values.`}
       </p>
     </div>
   );
