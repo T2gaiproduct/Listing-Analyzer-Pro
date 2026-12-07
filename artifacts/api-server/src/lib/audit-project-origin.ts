@@ -15,13 +15,20 @@ export type ProjectOrigin =
   | typeof PROJECT_ORIGIN_BUILD_BRAND_IMPORT
   | typeof PROJECT_ORIGIN_GRAPHICS_SCRATCH;
 
-export type ImportMarketplaceId = "amazon" | "shopify" | "woocommerce" | "ebay" | "walmart";
+export type ImportMarketplaceId =
+  | "amazon"
+  | "shopify"
+  | "woocommerce"
+  | "ebay"
+  | "etsy"
+  | "walmart";
 
 const IMPORT_MARKETPLACE_LABELS: Record<ImportMarketplaceId, string> = {
   amazon: "Import from Amazon",
   shopify: "Import from Shopify",
   woocommerce: "Import from WooCommerce",
   ebay: "Import from eBay",
+  etsy: "Import from Etsy",
   walmart: "Import from Walmart",
 };
 

@@ -34,7 +34,14 @@ import {
 } from "./walmart-items-client.js";
 
 
-export type ListingPlatform = "amazon" | "shopify" | "walmart" | "ebay" | "etsy" | "generic";
+export type ListingPlatform =
+  | "amazon"
+  | "shopify"
+  | "woocommerce"
+  | "walmart"
+  | "ebay"
+  | "etsy"
+  | "generic";
 
 const FETCH_HEADERS = {
   "User-Agent":
@@ -43,6 +50,14 @@ const FETCH_HEADERS = {
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
   "Accept-Language": "en-US,en;q=0.9",
   "Cache-Control": "no-cache",
+  "Upgrade-Insecure-Requests": "1",
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Site": "none",
+  "Sec-Fetch-User": "?1",
+  "sec-ch-ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+  "sec-ch-ua-mobile": "?0",
+  "sec-ch-ua-platform": '"Windows"',
 };
 
 function normalizeInputUrl(raw: string): string {
@@ -63,12 +78,21 @@ export function detectListingPlatform(url: string): ListingPlatform {
   }
 
   if (host.includes("amazon.")) return "amazon";
-  if (host.includes("myshopify.com") || host.includes("shopify.com") || host.endsWith(".shop")) return "shopify";
-  if (path.includes("/products/")) return "shopify";
-  if (host.includes("walmart.com")) return "walmart";
-  if (host.includes("target.com")) return "generic";
+  if (host.includes("walmart.")) return "walmart";
   if (host.includes("ebay.")) return "ebay";
   if (host.includes("etsy.com")) return "etsy";
+  if (host.includes("myshopify.com") || host.includes("shopify.com")) return "shopify";
+  // Shopify product permalinks use /products/; WooCommerce uses /product/ (singular).
+  if (path.includes("/products/")) return "shopify";
+  if (
+    path.includes("/product/")
+    || host.includes("woocommerce")
+    || path.includes("/?product=")
+    || /[?&]post_type=product(?:&|$)/i.test(url)
+  ) {
+    return "woocommerce";
+  }
+  if (host.endsWith(".shop")) return "shopify";
   return "generic";
 }
 
@@ -95,11 +119,93 @@ function extractPlatformProductId(platform: ListingPlatform, url: string): strin
     const match = path.match(/\/products\/([^/?#]+)/i);
     if (match?.[1]) return `shopify:${decodeURIComponent(match[1])}`;
   }
+  if (platform === "woocommerce" || path.includes("/product/")) {
+    const match = path.match(/\/product\/([^/?#]+)/i);
+    if (match?.[1]) return `woocommerce:${decodeURIComponent(match[1])}`;
+  }
 
   const slug = path.split("/").filter(Boolean).pop();
   if (slug) return `${platform}:${decodeURIComponent(slug).slice(0, 80)}`;
 
   return `${platform}:${Buffer.from(url).toString("base64url").slice(0, 24)}`;
+}
+
+/** True when HTML looks like an anti-bot interstitial — not merely contains the word "captcha" in scripts. */
+export function isBotChallengeHtml(html: string): boolean {
+  const title = (html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || "").toLowerCase().trim();
+  const head = html.slice(0, 16000).toLowerCase();
+
+  if (
+    /^(robot or human|access denied|pardon our interruption|are you a robot|attention required|just a moment\.{0,3}|security check)\b/.test(
+      title,
+    )
+    || title.includes("robot or human")
+    || title.includes("pardon our interruption")
+    || title.includes("access denied")
+    || title.includes("are you a robot")
+  ) {
+    return true;
+  }
+
+  if (
+    head.includes("splashui/challenge")
+    || head.includes("/blocked?")
+    || head.includes("robot check")
+    || head.includes("robot or human")
+    || head.includes("pardon our interruption")
+  ) {
+    return true;
+  }
+
+  // Short challenge pages only — full storefront HTML often embeds reCAPTCHA scripts.
+  if (html.length < 50000) {
+    if (
+      (head.includes("captcha") && (head.includes("challenge") || head.includes("verify you are")))
+      || (head.includes("access denied") && head.includes("reference"))
+      || (head.includes("blocked") && head.includes("automated"))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function htmlHasProductSignals(html: string): boolean {
+  return (
+    /"@type"\s*:\s*"Product"/i.test(html)
+    || /property=["']og:type["'][^>]*content=["']product["']/i.test(html)
+    || /property=["']og:title["']/i.test(html)
+    || /itemtype=["']https?:\/\/schema\.org\/Product["']/i.test(html)
+  );
+}
+
+async function collectSetCookies(res: Response): Promise<string> {
+  const anyHeaders = res.headers as Headers & { getSetCookie?: () => string[] };
+  const list = typeof anyHeaders.getSetCookie === "function" ? anyHeaders.getSetCookie() : [];
+  if (list.length > 0) {
+    return list.map((c) => c.split(";")[0].trim()).filter(Boolean).join("; ");
+  }
+  const single = res.headers.get("set-cookie");
+  if (!single) return "";
+  return single
+    .split(/,(?=[^ ])/g)
+    .map((c) => c.split(";")[0].trim())
+    .filter(Boolean)
+    .join("; ");
+}
+
+async function warmOriginCookies(origin: string): Promise<string> {
+  try {
+    const res = await fetch(`${origin}/`, {
+      headers: FETCH_HEADERS,
+      redirect: "follow",
+      signal: AbortSignal.timeout(8000),
+    });
+    return await collectSetCookies(res);
+  } catch {
+    return "";
+  }
 }
 
 function stripHtml(html: string): string {
@@ -203,13 +309,37 @@ function ebayBrowseCredentialsHint(url: string): string {
   );
 }
 
-async function fetchPageHtml(url: string, platform: ListingPlatform): Promise<string> {
+function platformBlockedMessage(platform: ListingPlatform, url: string): string {
+  if (platform === "ebay") return ebayBrowseCredentialsHint(url);
+  if (platform === "walmart") {
+    return (
+      "Walmart blocked automated page scraping (CAPTCHA). Connect Walmart on Marketplaces "
+      + "and import your own listings, or enter product details manually."
+    );
+  }
+  if (platform === "etsy") {
+    return (
+      "Etsy blocked automated page scraping. Paste listing details manually, or try again later."
+    );
+  }
+  return "This store blocked automated fetching (CAPTCHA). Try again later or enter listing details manually.";
+}
+
+async function fetchPageHtml(
+  url: string,
+  platform: ListingPlatform,
+): Promise<{ html: string; finalUrl: string }> {
   const origin = new URL(url).origin;
+  const needsWarmup = platform === "walmart" || platform === "etsy" || platform === "ebay";
+  const cookies = needsWarmup ? await warmOriginCookies(origin) : "";
+
   const res = await fetch(url, {
     headers: {
       ...FETCH_HEADERS,
-      Referer: origin,
+      Referer: `${origin}/`,
       Origin: origin,
+      ...(cookies ? { Cookie: cookies } : {}),
+      "Sec-Fetch-Site": cookies ? "same-origin" : "none",
     },
     redirect: "follow",
     signal: AbortSignal.timeout(15000),
@@ -219,35 +349,39 @@ async function fetchPageHtml(url: string, platform: ListingPlatform): Promise<st
     if (platform === "ebay" && (res.status === 403 || res.status === 503)) {
       throw new Error(ebayBrowseCredentialsHint(url));
     }
+    if (platform === "etsy" && (res.status === 403 || res.status === 401)) {
+      throw new Error(platformBlockedMessage(platform, url));
+    }
+    if (platform === "walmart" && (res.status === 403 || res.status === 412)) {
+      throw new Error(platformBlockedMessage(platform, url));
+    }
     throw new Error(`The store returned HTTP ${res.status}. Check the URL and try again.`);
   }
 
   const html = await res.text();
-  const lower = html.toLowerCase();
-  if (
-    lower.includes("access denied")
-    || lower.includes("captcha")
-    || lower.includes("robot check")
-    || lower.includes("robot or human")
-    || lower.includes("splashui/challenge")
-    || lower.includes("pardon our interruption")
-    || lower.includes("/blocked?")
-    || (lower.includes("blocked") && lower.includes("automated"))
-  ) {
-    if (platform === "ebay") {
-      throw new Error(ebayBrowseCredentialsHint(url));
-    }
-    if (platform === "walmart") {
-      throw new Error(
-        "Walmart blocked automated page scraping (CAPTCHA). Connect Walmart on Marketplaces and import your own listings, or enter product details manually.",
-      );
-    }
-    throw new Error(
-      "This store blocked automated fetching (CAPTCHA). Try again later or enter listing details manually.",
-    );
+  if (isBotChallengeHtml(html) && !htmlHasProductSignals(html)) {
+    throw new Error(platformBlockedMessage(platform, url));
   }
 
-  return html;
+  return { html, finalUrl: res.url || url };
+}
+
+function assertProductPageNotRedirectedAway(requestedUrl: string, finalUrl: string, platform: ListingPlatform): void {
+  if (platform !== "shopify" && platform !== "woocommerce") return;
+  try {
+    const requested = new URL(requestedUrl);
+    const final = new URL(finalUrl);
+    const requestedProduct = requested.pathname.match(/\/products?\/([^/?#]+)/i)?.[1]?.toLowerCase();
+    if (!requestedProduct) return;
+    const finalPath = final.pathname.toLowerCase();
+    if (!finalPath.includes(`/product/${requestedProduct}`) && !finalPath.includes(`/products/${requestedProduct}`)) {
+      throw new Error(
+        "That product link redirected away from the product page. Open the product in a browser and paste the final URL.",
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("redirected away")) throw err;
+  }
 }
 
 async function tryFetchEbayListingViaTradingApi(
@@ -527,12 +661,28 @@ function parsePlatformSpecific(
     });
   }
 
-  if (platform === "shopify" || platform === "generic") {
-    partial.title = $("h1.product__title, h1.product-single__title, h1").first().text().trim() || partial.title;
-    $(".product__description li, .product-single__description li, .rte li").each((_, el) => {
+  if (platform === "shopify" || platform === "woocommerce" || platform === "generic") {
+    partial.title = $(
+      "h1.product__title, h1.product-single__title, h1.product_title, h1.product-title, .product_title, h1",
+    )
+      .first()
+      .text()
+      .trim() || partial.title;
+    $(
+      ".product__description li, .product-single__description li, .rte li, .woocommerce-product-details__short-description li, .woocommerce-Tabs-panel--description li",
+    ).each((_, el) => {
       const text = $(el).text().trim();
       if (text.length > 8) partial.bulletPoints = [...(partial.bulletPoints ?? []), text];
     });
+    if (platform === "woocommerce") {
+      partial.price = $(".woocommerce-Price-amount").first().text().trim()
+        || $("p.price").first().text().trim()
+        || partial.price;
+      const sku = $(".sku, .product_meta .sku").first().text().trim();
+      if (sku) {
+        partial.attributes = [...(partial.attributes ?? []), { attribute: "SKU", value: sku }];
+      }
+    }
   }
 
   if ((partial.imageUrls?.length ?? 0) === 0) {
@@ -712,22 +862,28 @@ async function fetchNonAmazonListing(
   }
 
   try {
-    const html = await fetchPageHtml(url, platform);
+    const { html, finalUrl } = await fetchPageHtml(url, platform);
+    assertProductPageNotRedirectedAway(url, finalUrl, platform);
     const $ = cheerio.load(html);
 
     const jsonLdProducts = readJsonLdProducts(html);
     const jsonLdPartial = jsonLdProducts.length > 0
-      ? parseFromJsonLd(jsonLdProducts[0], url)
+      ? parseFromJsonLd(jsonLdProducts[0], finalUrl)
       : {};
 
-    const ogPartial = parseOpenGraph($, url);
-    const platformPartial = parsePlatformSpecific($, html, url, platform);
+    const ogPartial = parseOpenGraph($, finalUrl);
+    const platformPartial = parsePlatformSpecific($, html, finalUrl, platform);
 
-    return mergeListing(platform, url, ogPartial, jsonLdPartial, platformPartial);
+    return mergeListing(platform, finalUrl, ogPartial, jsonLdPartial, platformPartial);
   } catch (err) {
     if (platform === "walmart") {
       const walmartListing = await tryFetchWalmartListingViaMarketplaceApi(url, spApi);
       if (walmartListing) return walmartListing;
+    }
+    // Shopify JSON can still succeed after an HTML CAPTCHA / soft-block.
+    if (platform === "shopify" || url.includes("/products/")) {
+      const shopifyListing = await fetchShopifyProductJson(url);
+      if (shopifyListing) return shopifyListing;
     }
     throw err;
   }
