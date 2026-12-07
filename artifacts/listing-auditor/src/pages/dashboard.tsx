@@ -361,7 +361,7 @@ export default function Dashboard() {
     { href: "/audits/new", label: "Build Your Brand", feature: "build_brand" as const },
     { href: "/audit-listings", label: "Audit Listings", feature: "audits" as const },
     { href: "/projects", label: "Create Graphics", feature: "graphics" as const },
-    { href: "/url-generator", label: "URL Generator", feature: "graphics" as const },
+    { href: "/url-generator", label: "Image URL Generator", feature: "graphics" as const },
     { href: "/videos", label: "Create Videos", feature: "videos" as const },
     { href: "/ads/campaigns", label: "Manage Ads", feature: "ads" as const },
     { href: "/recent-projects", label: "Recent Projects", feature: "recent_projects" as const },
