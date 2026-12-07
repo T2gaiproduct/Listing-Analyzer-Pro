@@ -290,7 +290,7 @@ export default function UrlGeneratorPage() {
           Image URL Generator
         </h1>
         <p className="mt-1 text-sm text-slate-500">
-          Convert your image URLs into marketplace-ready Dropbox links
+          Convert your images into marketplace-ready Dropbox links
         </p>
       </div>
 
