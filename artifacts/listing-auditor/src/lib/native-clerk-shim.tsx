@@ -337,7 +337,7 @@ function AuthFormShell({
   }, []);
 
   const googleHref = `${nativeAuthApiUrl("/api/auth/google/start")}?returnTo=${encodeURIComponent(
-    redirectUrl.replace(basePath, "") || "/dashboard",
+    redirectUrl.replace(basePath, "") || "/",
   )}`;
 
   async function postAuth<T extends Record<string, unknown>>(
@@ -388,7 +388,7 @@ function AuthFormShell({
       if (data.userId && data.email && data.token) {
         setSession({ userId: data.userId, email: data.email, token: data.token });
       }
-      setLocation(redirectUrl.replace(basePath, "") || "/dashboard");
+      setLocation(redirectUrl.replace(basePath, "") || "/");
     } catch {
       setError("Network error");
     } finally {
@@ -410,7 +410,7 @@ function AuthFormShell({
       if (data.userId && data.email && data.token) {
         setSession({ userId: data.userId, email: data.email, token: data.token });
       }
-      setLocation(redirectUrl.replace(basePath, "") || "/dashboard");
+      setLocation(redirectUrl.replace(basePath, "") || "/");
     } catch {
       setError("Network error");
     } finally {
@@ -901,7 +901,7 @@ export function SignIn(props: {
   forceRedirectUrl?: string;
   initialValues?: { emailAddress?: string };
 }) {
-  const redirectUrl = props.forceRedirectUrl ?? props.fallbackRedirectUrl ?? `${basePath}/dashboard`;
+  const redirectUrl = props.forceRedirectUrl ?? props.fallbackRedirectUrl ?? `${basePath}/`;
   const signUpUrl = props.signUpUrl ?? `${basePath}/sign-up`;
   const search = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   return (
@@ -929,7 +929,7 @@ export function NativeResetPasswordPage() {
         mode="sign-in"
         signInUrl={`${basePath}/sign-in`}
         signUpUrl={`${basePath}/sign-up`}
-        redirectUrl={`${basePath}/dashboard`}
+        redirectUrl={`${basePath}/`}
         initialEmail={email || undefined}
         initialResetToken={token.length > 20 ? token : undefined}
         initialResetCode={code || undefined}
@@ -940,7 +940,7 @@ export function NativeResetPasswordPage() {
 }
 
 export function SignUp(props: { signInUrl?: string; fallbackRedirectUrl?: string; forceRedirectUrl?: string }) {
-  const redirectUrl = props.forceRedirectUrl ?? props.fallbackRedirectUrl ?? `${basePath}/dashboard`;
+  const redirectUrl = props.forceRedirectUrl ?? props.fallbackRedirectUrl ?? `${basePath}/`;
   const signInUrl = props.signInUrl ?? `${basePath}/sign-in`;
   return (
     <AuthFormShell
