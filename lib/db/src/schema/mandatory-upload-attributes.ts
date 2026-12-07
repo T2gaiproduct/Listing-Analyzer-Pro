@@ -1,4 +1,4 @@
-/** Shared mandatory Upload attributes (Build Your Brand) — used by API validation. */
+/** Shared Upload attributes (Build Your Brand) — used by API validation. Fields are optional; filled values are type-checked. */
 
 export type MandatoryUploadAttributeDef = {
   name: string;
@@ -58,9 +58,8 @@ function extractNumber(raw: string): number | null {
 
 function validateValue(def: MandatoryUploadAttributeDef, value: string): string | null {
   const trimmed = value.trim();
-  if (!trimmed) {
-    return def.unit ? `${def.name} (${def.unit}) is required` : `${def.name} is required`;
-  }
+  // Empty is allowed — listed attributes are optional on Create from scratch.
+  if (!trimmed) return null;
   if (trimmed.length > 200) {
     return `${def.name} must be 200 characters or fewer`;
   }

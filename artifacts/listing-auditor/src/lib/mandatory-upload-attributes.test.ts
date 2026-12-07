@@ -10,7 +10,7 @@ import {
   validateMandatoryUploadAttributes,
 } from "./mandatory-upload-attributes.js";
 
-test("mandatory list has expected Amazon fields", () => {
+test("attribute list has expected Amazon fields", () => {
   assert.equal(MANDATORY_UPLOAD_ATTRIBUTES.length, 24);
   assert.ok(MANDATORY_UPLOAD_ATTRIBUTES.some((d) => d.name === "SKU"));
   assert.ok(MANDATORY_UPLOAD_ATTRIBUTES.some((d) => d.name === "Country of Origin"));
@@ -24,7 +24,7 @@ test("mandatory list has expected Amazon fields", () => {
   );
 });
 
-test("normalize seeds all mandatory rows and keeps custom extras", () => {
+test("normalize seeds all listed rows and keeps custom extras", () => {
   const rows = normalizeMandatoryUploadAttributes([
     { attribute: "SKU", value: "A1" },
     { attribute: "Custom Spec", value: "Yes" },
@@ -35,17 +35,27 @@ test("normalize seeds all mandatory rows and keeps custom extras", () => {
   assert.equal(rows.at(-1)?.attribute, "Custom Spec");
 });
 
-test("validate rejects empty and invalid numeric fields", () => {
+test("empty attributes are optional and valid", () => {
+  const empty = validateMandatoryUploadAttributes([]);
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.errors, []);
+  assert.deepEqual(empty.missing, []);
+  assert.equal(areMandatoryUploadAttributesComplete([]), true);
+  assert.deepEqual(missingMandatoryUploadAttributes([]), []);
+});
+
+test("validate rejects invalid filled numeric fields but allows blanks", () => {
   const partial = validateMandatoryUploadAttributes([
     { attribute: "SKU", value: "A1" },
     { attribute: "Number of Items", value: "abc" },
     { attribute: "Item Length", value: "-5" },
+    { attribute: "Brand Name", value: "" },
   ]);
   assert.equal(partial.ok, false);
   assert.ok(partial.errors.some((e) => e.field === "Number of Items"));
   assert.ok(partial.errors.some((e) => e.field === "Item Length"));
-  assert.ok(partial.missing.length > 0);
-  assert.equal(areMandatoryUploadAttributesComplete([{ attribute: "SKU", value: "A1" }]), false);
+  assert.equal(partial.errors.some((e) => e.field === "Brand Name"), false);
+  assert.equal(partial.missing.length, 0);
 });
 
 test("validate accepts a complete valid set", () => {
