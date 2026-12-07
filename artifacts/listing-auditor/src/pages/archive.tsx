@@ -60,10 +60,11 @@ function fetchArchive(accountOverview: boolean): Promise<ArchiveResponse> {
 }
 
 function useArchive() {
-  const { isBillingAccountOwner, isAgencyAccountOverview } = useWorkspace();
+  const { isBillingAccountOwner, isAgencyAccountOverview, canAccountAdminView } = useWorkspace();
   const accountOverview = isAgencyAccountOverviewDashboard(
     isBillingAccountOwner,
     isAgencyAccountOverview,
+    canAccountAdminView,
   );
   return useQuery({
     queryKey: ["archive", accountOverview ? "account" : "workspace"],

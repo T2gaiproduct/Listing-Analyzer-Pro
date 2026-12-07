@@ -416,12 +416,18 @@ export default function Team() {
     featureWorkspace,
     isAccountOwner,
     can,
+    canAccountAdminView,
+    canAccountAdminEdit,
   } = useWorkspace();
+  const canSuperviseAccount = isAccountOwner || canAccountAdminView;
+  const canManageAccountTeam = isAccountOwner || canAccountAdminEdit || canManage;
   const [, setLocation] = useLocation();
-  const viewAllWorkspaces = typeof window !== "undefined"
-    && new URLSearchParams(window.location.search).get("all") === "1";
-  const scopedWorkspaceId = isAccountOwner && viewAllWorkspaces ? null : featureWorkspaceId;
-  const isAdminTeamView = isAccountOwner && !scopedWorkspaceId;
+  const scopeToActiveWorkspace = typeof window !== "undefined"
+    && new URLSearchParams(window.location.search).get("workspace") === "1";
+  const scopedWorkspaceId = canSuperviseAccount && !scopeToActiveWorkspace
+    ? null
+    : featureWorkspaceId;
+  const isAdminTeamView = canSuperviseAccount && scopedWorkspaceId == null;
   const isWorkspaceTeamView = scopedWorkspaceId != null;
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -429,7 +435,7 @@ export default function Team() {
   const { data: rolesData } = useQuery({
     queryKey: ["account-roles"],
     queryFn: () => fetchJson<{ roles: AccountRole[] }>(`${basePath}/api/account/roles`),
-    enabled: isAccountOwner,
+    enabled: canSuperviseAccount,
   });
   const accountRoles = rolesData?.roles ?? [];
 
@@ -444,7 +450,7 @@ export default function Team() {
         return r.json();
       });
     },
-    enabled: isAccountOwner,
+    enabled: canSuperviseAccount,
   });
 
   const { data: scopedWorkspaceMembersData } = useQuery({
@@ -546,7 +552,7 @@ export default function Team() {
   const activeMembers = members.filter((m) => m.status === "active");
   const pendingMembers = members.filter((m) => m.status === "pending");
 
-  const scopedWorkspaceMembers: WorkspaceMemberListItem[] = isAccountOwner
+  const scopedWorkspaceMembers: WorkspaceMemberListItem[] = canSuperviseAccount
     ? (data?.workspaceMembers?.workspaces[0]?.members ?? [])
     : (scopedWorkspaceMembersData?.members ?? []).map((m) => ({
       id: m.id,
@@ -560,7 +566,7 @@ export default function Team() {
       acceptedAt: m.acceptedAt,
     }));
 
-  const scopedWorkspaceName = isAccountOwner
+  const scopedWorkspaceName = canSuperviseAccount
     ? data?.workspaceMembers?.workspaces[0]?.name ?? featureWorkspace?.name
     : featureWorkspace?.name;
 
@@ -595,7 +601,7 @@ export default function Team() {
     return memberStats.find((s) => s.memberId === memberId);
   }
 
-  if (isTeamMember && !isOwner) {
+  if (isTeamMember && !isOwner && !canSuperviseAccount) {
     const allocated = memberCredits ?? { aiCredits: 0, imageCredits: 0, auditCredits: 0 };
     return (
       <div className="space-y-6 max-w-2xl">
@@ -639,17 +645,25 @@ export default function Team() {
                 ? "All workspaces and their members across your account."
                 : "Manage who has access to your workspace."}
           </p>
-          {isWorkspaceTeamView && isAccountOwner && (
+          {isWorkspaceTeamView && canSuperviseAccount && (
             <p className="text-xs text-slate-400 mt-1">
               Scoped to the workspace selected in the switcher.{" "}
-              <Link href="/team?all=1" className="underline font-medium text-slate-600">View all workspaces</Link>
+              <Link href="/team" className="underline font-medium text-slate-600">View all workspaces</Link>
+            </p>
+          )}
+          {isAdminTeamView && canSuperviseAccount && featureWorkspaceId != null && (
+            <p className="text-xs text-slate-400 mt-1">
+              Account-wide team seats and activity.{" "}
+              <Link href="/team?workspace=1" className="underline font-medium text-slate-600">
+                View {featureWorkspace?.name ?? "active workspace"} only
+              </Link>
             </p>
           )}
           {isTeamMember && (
             <p className="text-xs text-slate-400 mt-1">Your role: <span className="font-medium capitalize">{role}</span></p>
           )}
         </div>
-        {canManage && isWorkspaceTeamView && scopedWorkspaceId != null && (
+        {canManageAccountTeam && isWorkspaceTeamView && scopedWorkspaceId != null && (
           <Link href={`/workspaces/${scopedWorkspaceId}/members`}>
             <Button className="bg-orange-500 hover:bg-orange-600 text-white gap-2">
               <Plus className="w-4 h-4" />
@@ -660,12 +674,12 @@ export default function Team() {
       </div>
 
       {/* Seat usage (account billing) */}
-      {isAccountOwner && (
+      {canSuperviseAccount && (
       <div className="bg-white border border-slate-200 rounded-2xl p-5">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-slate-400" />
-            <span className="text-sm font-medium text-slate-700">Seats used</span>
+            <span className="text-sm font-medium text-slate-700">Account seats used</span>
             {data?.planName && <Badge variant="outline" className="text-xs">{data.planName}</Badge>}
           </div>
           <span className="text-sm font-semibold text-slate-900">{activePendingCount} / {maxSeats}</span>
@@ -694,6 +708,11 @@ export default function Team() {
             <Link href="/workspaces" className="underline font-medium">{WORKSPACES_HUB_LABEL}</Link> page.
           </p>
         )}
+        {canAccountAdminView && !isAccountOwner && (
+          <p className="text-xs text-slate-500 mt-3">
+            You are supervising this account. Billing and pool funding stay with the account owner.
+          </p>
+        )}
       </div>
       )}
 
@@ -717,7 +736,7 @@ export default function Team() {
             members={scopedWorkspaceMembers}
             stats={workspaceMemberStats}
             roles={accountRoles}
-            canManageCredits={isAccountOwner || can("credits", "edit")}
+            canManageCredits={isAccountOwner || canAccountAdminEdit || can("credits", "edit")}
             availableToAllocate={workspacePoolAvailable ?? data?.availableToAllocate}
             editingCredits={editingCredits}
             setEditingCredits={setEditingCredits}
@@ -898,30 +917,32 @@ export default function Team() {
                   </Badge>
                   <Badge variant="outline" className="border-green-200 text-green-600 flex-shrink-0">Active</Badge>
                   {m.acceptedAt && <span className="text-xs text-slate-400 hidden md:block whitespace-nowrap">Joined {format(new Date(m.acceptedAt), "MMM d, yyyy")}</span>}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="sm" className="flex-shrink-0"><MoreHorizontal className="w-4 h-4" /></Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      {accountRoles.map((accountRole) => (
+                  {canManageAccountTeam && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="sm" className="flex-shrink-0"><MoreHorizontal className="w-4 h-4" /></Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {accountRoles.map((accountRole) => (
+                          <DropdownMenuItem
+                            key={accountRole.id}
+                            onClick={() => roleMutation.mutate({ id: m.id, roleId: accountRole.id })}
+                            disabled={m.roleId === accountRole.id}
+                          >
+                            {m.roleId === accountRole.id && <CheckCircle2 className="w-3.5 h-3.5 mr-2 text-green-500" />}
+                            Make {accountRole.name}
+                          </DropdownMenuItem>
+                        ))}
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem
-                          key={accountRole.id}
-                          onClick={() => roleMutation.mutate({ id: m.id, roleId: accountRole.id })}
-                          disabled={m.roleId === accountRole.id}
+                          className="text-destructive focus:text-destructive"
+                          onClick={() => confirm(`Remove ${m.invitedName} from your team?`) && removeMutation.mutate(m.id)}
                         >
-                          {m.roleId === accountRole.id && <CheckCircle2 className="w-3.5 h-3.5 mr-2 text-green-500" />}
-                          Make {accountRole.name}
+                          <Trash2 className="w-4 h-4 mr-2" />Remove
                         </DropdownMenuItem>
-                      ))}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        className="text-destructive focus:text-destructive"
-                        onClick={() => confirm(`Remove ${m.invitedName} from your team?`) && removeMutation.mutate(m.id)}
-                      >
-                        <Trash2 className="w-4 h-4 mr-2" />Remove
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
                 </div>
               </div>
             );

@@ -39,7 +39,7 @@ export function ProfileAccountMenu({
 }: ProfileAccountMenuProps) {
   const { signOut } = useClerk();
   const { isTeamMember, isOwner } = useTeam();
-  const { isAccountOwner, isWorkspaceAccountOwner, canView, can } = useWorkspace();
+  const { isAccountOwner, isWorkspaceAccountOwner, canView, can, canAccountAdminView } = useWorkspace();
   const { workspacesPlanLocked, workspacesEnabled } = useWorkspacesPlan();
   const profileRef = useRef<HTMLDivElement>(null);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -54,6 +54,7 @@ export function ProfileAccountMenu({
     can,
     workspacesPlanLocked,
     workspacesEnabled,
+    canAccountAdminView,
   );
 
   const profileSubtitle =

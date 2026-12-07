@@ -439,12 +439,14 @@ export default function ProductsPage() {
     canDelete,
     isBillingAccountOwner,
     isAgencyAccountOverview,
+    canAccountAdminView,
     workspaces,
     setActiveWorkspaceId,
   } = useWorkspace();
   const showAccountProducts = isAgencyAccountOverviewDashboard(
     isBillingAccountOwner,
     isAgencyAccountOverview,
+    canAccountAdminView,
   );
   const [, navigate] = useLocation();
   /** Empty set = show all types; otherwise match any selected type (OR). */

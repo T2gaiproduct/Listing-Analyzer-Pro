@@ -55,6 +55,7 @@ export function useTeam(): TeamContext {
     isTeamMemberAccount,
     featureWorkspaceId,
     featureWorkspace,
+    canAccountAdminEdit,
   } = useWorkspace();
 
   const { data, isLoading } = useQuery<TeamMembership[]>({
@@ -102,7 +103,7 @@ export function useTeam(): TeamContext {
   const canEdit = canEditAudits || canEditGraphics;
   const canDeleteAudits = isWorkspaceAccountOwner || wsCanDelete("audits");
   const canDeleteGraphics = isWorkspaceAccountOwner || wsCanDelete("graphics");
-  const canManage = isWorkspaceAccountOwner || isOwner;
+  const canManage = isWorkspaceAccountOwner || isOwner || canAccountAdminEdit;
 
   const canEditFeature = (feature: WorkspaceFeature) => {
     if (isWorkspaceAccountOwner) return true;
