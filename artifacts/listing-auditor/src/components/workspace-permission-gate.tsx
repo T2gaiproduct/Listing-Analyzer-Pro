@@ -56,7 +56,6 @@ export function WorkspacePermissionGate({ path, requireCreate, children }: Works
   const {
     isWorkspaceAccountOwner,
     isBillingAccountOwner,
-    canAccountAdminView,
     isLoading,
     permissionsLoading,
     needsWorkspaceSelection,
@@ -69,11 +68,7 @@ export function WorkspacePermissionGate({ path, requireCreate, children }: Works
 
   const accountWideAgencyRoute =
     pathUsesAgencyAccountWideApiScope(path)
-    && isAgencyAccountOverviewDashboard(
-      isBillingAccountOwner,
-      isAgencyAccountOverview,
-      canAccountAdminView,
-    );
+    && isAgencyAccountOverviewDashboard(isBillingAccountOwner, isAgencyAccountOverview);
 
   if (isLoading || (permissionsLoading && !accountWideAgencyRoute)) {
     return <GateLoadingSkeleton />;

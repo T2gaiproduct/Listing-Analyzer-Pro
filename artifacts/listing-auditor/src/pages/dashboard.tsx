@@ -337,7 +337,6 @@ export default function Dashboard() {
     refetch: refetchWorkspaces,
     isBillingAccountOwner,
     isAgencyAccountOverview,
-    canAccountAdminView,
     profileLoading,
     workspacesLoadFailed,
   } = useWorkspace();
@@ -388,7 +387,6 @@ export default function Dashboard() {
     && isAgencyAccountOverviewDashboard(
       isBillingAccountOwner,
       isAgencyAccountOverview,
-      canAccountAdminView,
     );
 
   async function loadDashboardData(): Promise<DashboardData> {

@@ -32,7 +32,6 @@ export function buildProfileMenuItems(
   can: CanFn,
   workspacesPlanLocked = false,
   workspacesEnabled = true,
-  canAccountAdminView = false,
 ): ProfileMenuItem[] {
   if (variant === "admin") {
     return [
@@ -60,7 +59,7 @@ export function buildProfileMenuItems(
     });
   }
 
-  if (isAccountOwner || canAccountAdminView || can("team", "viewGlobal")) {
+  if (isAccountOwner || can("team", "viewGlobal")) {
     items.push({ icon: Users, label: "Team", href: "/team" });
   }
 
@@ -68,10 +67,7 @@ export function buildProfileMenuItems(
     items.push({ icon: Shield, label: "Roles", href: "/roles" });
   }
 
-  const showWorkspacesHub =
-    isAccountOwner
-    || canAccountAdminView
-    || (!isAccountOwner && canView("workspaces"));
+  const showWorkspacesHub = isAccountOwner || (!isAccountOwner && canView("workspaces"));
   if (showWorkspacesHub) {
     items.push({
       icon: Building2,

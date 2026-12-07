@@ -902,13 +902,11 @@ export default function ProductDetailPage({ id }: { id: number }) {
     canEdit: wsCanEdit,
     isBillingAccountOwner,
     isAgencyAccountOverview,
-    canAccountAdminView,
     isLoading: workspaceLoading,
   } = useWorkspace();
   const showAccountProducts = isAgencyAccountOverviewDashboard(
     isBillingAccountOwner,
     isAgencyAccountOverview,
-    canAccountAdminView,
   );
   const productQueryScope = showAccountProducts ? "owner-account" : featureWorkspaceId;
   const productApiScope: ProductApiScope = { accountOverview: showAccountProducts };

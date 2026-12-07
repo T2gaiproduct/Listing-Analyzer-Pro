@@ -141,18 +141,9 @@ function memberUsedTotal(m: WorkspaceMemberListItem): number {
 }
 
 export default function WorkspacesPage() {
-  const {
-    workspaces,
-    activeWorkspaceId,
-    isAccountOwner,
-    can,
-    canAccountAdminView,
-    refetch,
-    setActiveWorkspaceId,
-  } = useWorkspace();
+  const { workspaces, activeWorkspaceId, isAccountOwner, can, refetch, setActiveWorkspaceId } = useWorkspace();
   const { workspacesEnabled, upgradeShort } = useWorkspacesPlan();
   const workspacesLocked = isAccountOwner && !workspacesEnabled;
-  const canViewOverview = isAccountOwner || canAccountAdminView;
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -170,7 +161,7 @@ export default function WorkspacesPage() {
   const { data: overview, isLoading: overviewLoading } = useQuery({
     queryKey: ["workspaces-overview"],
     queryFn: () => fetchJson<WorkspaceOverview>(`${basePath}/api/workspaces/overview`),
-    enabled: canViewOverview,
+    enabled: isAccountOwner,
     staleTime: 15_000,
     refetchOnMount: "always",
   });
@@ -422,7 +413,7 @@ export default function WorkspacesPage() {
     });
   };
 
-  const displayWorkspaces: WorkspaceOverviewRow[] = canViewOverview && overview
+  const displayWorkspaces: WorkspaceOverviewRow[] = isAccountOwner && overview
     ? overview.workspaces.map((ws) => ({
         ...ws,
         members: ws.members ?? [],

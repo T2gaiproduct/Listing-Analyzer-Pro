@@ -39,12 +39,7 @@ import {
 } from "../lib/team-workspace-sync.js";
 import { getDefaultWorkspaceId } from "../lib/ensure-workspaces.js";
 import { resolveAccountOwnerId, resolveAccountPermissionsForOwner } from "../lib/workspace-context.js";
-import {
-  hasAccountAdminEdit,
-  hasAccountAdminView,
-  hasWorkspacePermission,
-  ownerPermissions,
-} from "@workspace/workspace-permissions";
+import { hasWorkspacePermission, ownerPermissions } from "@workspace/workspace-permissions";
 import { accountWorkspacesEnabled } from "../lib/plan-workspaces.js";
 import { getWorkspaceMemberSummaryForOwner } from "../lib/workspace-member-summary.js";
 import { resolveSessionEmail } from "../lib/admin-auth.js";
@@ -75,42 +70,12 @@ interface AuthedRequest extends Request {
   userId: string;
 }
 
-/** Billing owner or Account Admin (view/edit) for this account. */
-async function resolveManagedAccount(
-  userId: string,
-  need: "view" | "edit",
-): Promise<{ accountOwnerId: string; isBillingOwner: boolean } | { error: string; status: number }> {
-  const accountOwnerId = await resolveAccountOwnerId(userId);
-  if (accountOwnerId === userId) {
-    return { accountOwnerId, isBillingOwner: true };
-  }
-  const permissions = await resolveAccountPermissionsForOwner(userId, accountOwnerId);
-  const allowed = need === "edit"
-    ? hasAccountAdminEdit(permissions)
-    : hasAccountAdminView(permissions) || hasAccountAdminEdit(permissions);
-  if (!allowed) {
-    return {
-      status: 403,
-      error: need === "edit"
-        ? "Account Admin permission required to manage team seats"
-        : "Account Admin permission required to view this team",
-    };
-  }
-  return { accountOwnerId, isBillingOwner: false };
-}
-
 
 // ─── List my team members (as workspace owner) ───────────────────────────────
 router.get("/team", requireAuth, async (req, res): Promise<void> => {
   await ensureTeamMembersRoleId();
   await ensureWorkspaceCreditsMigrated();
   const userId = (req as AuthedRequest).userId;
-  const managed = await resolveManagedAccount(userId, "view");
-  if ("error" in managed) {
-    res.status(managed.status).json({ error: managed.error });
-    return;
-  }
-  const { accountOwnerId } = managed;
 
   const [sub] = await db.select({
     teamMembers: plansTable.teamMembers,
@@ -120,30 +85,30 @@ router.get("/team", requireAuth, async (req, res): Promise<void> => {
     currentPeriodEnd: subscriptionsTable.currentPeriodEnd,
   }).from(subscriptionsTable)
     .leftJoin(plansTable, eq(subscriptionsTable.planId, plansTable.id))
-    .where(eq(subscriptionsTable.userId, accountOwnerId));
+    .where(eq(subscriptionsTable.userId, userId));
 
   const maxSeats = sub?.teamMembers ?? 1;
   const periodStart = sub?.currentPeriodStart ?? new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   const periodEnd = sub?.currentPeriodEnd ?? new Date();
 
-  const [ownerCreditsRow] = await db.select().from(creditsTable).where(eq(creditsTable.userId, accountOwnerId));
+  const [ownerCreditsRow] = await db.select().from(creditsTable).where(eq(creditsTable.userId, userId));
   const ownerCredits = ownerCreditsRow ?? { aiCredits: 0, imageCredits: 0, auditCredits: 0 };
-  const inWorkspacePools = await sumWorkspaceCreditsHeldForOwner(accountOwnerId);
+  const inWorkspacePools = await sumWorkspaceCreditsHeldForOwner(userId);
   const accountCreditSummary = computeAccountCreditSummary(ownerCredits, inWorkspacePools);
   const availableToAllocate = accountCreditSummary.unallocated;
   const totalAllocated = inWorkspacePools;
 
   const members = await db.select()
     .from(teamMembersTable)
-    .where(and(eq(teamMembersTable.ownerUserId, accountOwnerId), eq(teamMembersTable.status, "active")))
+    .where(and(eq(teamMembersTable.ownerUserId, userId), eq(teamMembersTable.status, "active")))
     .orderBy(desc(teamMembersTable.invitedAt));
 
   const pending = await db.select()
     .from(teamMembersTable)
-    .where(and(eq(teamMembersTable.ownerUserId, accountOwnerId), eq(teamMembersTable.status, "pending")))
+    .where(and(eq(teamMembersTable.ownerUserId, userId), eq(teamMembersTable.status, "pending")))
     .orderBy(desc(teamMembersTable.invitedAt));
 
-  const ownerUsedInPeriod = await sumCreditsUsedInPeriod(accountOwnerId, periodStart, periodEnd);
+  const ownerUsedInPeriod = await sumCreditsUsedInPeriod(userId, periodStart, periodEnd);
 
   const workspaceIdParam = req.query.workspaceId;
   const scopedWorkspaceId =
@@ -155,7 +120,7 @@ router.get("/team", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  const workspaceMembers = await getWorkspaceMemberSummaryForOwner(accountOwnerId, {
+  const workspaceMembers = await getWorkspaceMemberSummaryForOwner(userId, {
     workspaceId: scopedWorkspaceId ?? undefined,
     includeMembers: true,
   });
@@ -200,10 +165,10 @@ router.get("/team", requireAuth, async (req, res): Promise<void> => {
     ? workspaceMembers.workspaces[0]?.members ?? []
     : [];
   const workspaceMemberStats = scopedWorkspaceId != null && scopedMembers.length > 0
-    ? await buildWorkspaceMemberStats(accountOwnerId, scopedMembers, undefined, undefined, scopedWorkspaceId)
+    ? await buildWorkspaceMemberStats(userId, scopedMembers, undefined, undefined, scopedWorkspaceId)
     : [];
   const allWorkspaceMemberStats = scopedWorkspaceId == null
-    ? await buildAllWorkspaceMemberBillingStats(accountOwnerId, workspaceMembers, periodStart, periodEnd)
+    ? await buildAllWorkspaceMemberBillingStats(userId, workspaceMembers, periodStart, periodEnd)
     : [];
 
   const workspaceUsageInPeriod = scopedWorkspaceId == null
@@ -218,23 +183,17 @@ router.get("/team", requireAuth, async (req, res): Promise<void> => {
     : [];
 
   const ownerPersonalUsedInPeriod = scopedWorkspaceId == null
-    ? await sumOwnerPersonalCreditsUsedInPeriod(accountOwnerId, periodStart, periodEnd)
+    ? await sumOwnerPersonalCreditsUsedInPeriod(userId, periodStart, periodEnd)
     : 0;
 
   const ownerUsedInScopedWorkspace = scopedWorkspaceId != null
-    ? await sumCreditsUsedInWorkspaceForUser(accountOwnerId, scopedWorkspaceId)
+    ? await sumCreditsUsedInWorkspaceForUser(userId, scopedWorkspaceId)
     : undefined;
-
-  const canManageTeam = managed.isBillingOwner
-    || hasAccountAdminEdit(await resolveAccountPermissionsForOwner(userId, accountOwnerId));
 
   res.json({
     maxSeats,
     planName: sub?.planName ?? null,
     planStatus: sub?.status ?? null,
-    accountOwnerId,
-    isBillingOwner: managed.isBillingOwner,
-    canManageTeam,
     ownerCredits: {
       aiCredits: ownerCredits.aiCredits,
       imageCredits: ownerCredits.imageCredits,
@@ -258,12 +217,6 @@ router.get("/team", requireAuth, async (req, res): Promise<void> => {
 router.post("/team/invite", requireAuth, async (req, res): Promise<void> => {
   await ensureTeamMembersRoleId();
   const userId = (req as AuthedRequest).userId;
-  const managed = await resolveManagedAccount(userId, "edit");
-  if ("error" in managed) {
-    res.status(managed.status).json({ error: managed.error });
-    return;
-  }
-  const { accountOwnerId } = managed;
   const { invitedEmail, invitedName, role, roleId } = req.body as {
     invitedEmail: string;
     invitedName: string;
@@ -278,18 +231,18 @@ router.post("/team/invite", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  const resolved = await resolveInviteRole(accountOwnerId, { roleId, role });
+  const resolved = await resolveInviteRole(userId, { roleId, role });
   if ("error" in resolved) { res.status(400).json({ error: resolved.error }); return; }
   const { roleId: resolvedRoleId, roleName, legacyRole } = resolved;
 
-  // Check seat limit against the billing owner's plan
+  // Check seat limit
   const [sub] = await db.select({ teamMembers: plansTable.teamMembers })
     .from(subscriptionsTable).leftJoin(plansTable, eq(subscriptionsTable.planId, plansTable.id))
-    .where(eq(subscriptionsTable.userId, accountOwnerId));
+    .where(eq(subscriptionsTable.userId, userId));
   const maxSeats = sub?.teamMembers ?? 1;
 
   const existing = await db.select().from(teamMembersTable)
-    .where(and(eq(teamMembersTable.ownerUserId, accountOwnerId)));
+    .where(and(eq(teamMembersTable.ownerUserId, userId)));
   const activeOrPending = existing.filter((m) => m.status !== "revoked");
 
   if (activeOrPending.length >= maxSeats - 1) {
@@ -324,7 +277,7 @@ router.post("/team/invite", requireAuth, async (req, res): Promise<void> => {
     invite = updated;
   } else {
     const [inserted] = await db.insert(teamMembersTable).values({
-      ownerUserId: accountOwnerId,
+      ownerUserId: userId,
       invitedEmail: normalizedInviteEmail,
       invitedName,
       role: roleName,
@@ -337,7 +290,7 @@ router.post("/team/invite", requireAuth, async (req, res): Promise<void> => {
 
   try {
     await syncPendingTeamInviteToWorkspaces({
-      ownerUserId: accountOwnerId,
+      ownerUserId: userId,
       invitedEmail: invite.invitedEmail,
       invitedName: invite.invitedName,
       roleId: resolvedRoleId,
@@ -361,7 +314,7 @@ router.post("/team/invite", requireAuth, async (req, res): Promise<void> => {
     const shouldEmail = await shouldSendTeamInviteEmailToAddress(normalizedInviteEmail);
 
     if (shouldEmail) {
-      const [profile] = await db.select({ companyName: userProfilesTable.companyName }).from(userProfilesTable).where(eq(userProfilesTable.userId, accountOwnerId));
+      const [profile] = await db.select({ companyName: userProfilesTable.companyName }).from(userProfilesTable).where(eq(userProfilesTable.userId, userId));
       const inviterName = profile?.companyName ?? "Your team owner";
       const companyName = profile?.companyName ?? "Ecommerce Guru";
       const inviteUrl = `${process.env.APP_URL ?? "https://sellerlens.io"}/accept-invite?token=${token}`;
@@ -378,7 +331,7 @@ router.post("/team/invite", requireAuth, async (req, res): Promise<void> => {
       const [profile] = await db
         .select({ companyName: userProfilesTable.companyName })
         .from(userProfilesTable)
-        .where(eq(userProfilesTable.userId, accountOwnerId));
+        .where(eq(userProfilesTable.userId, userId));
       const inviterName = profile?.companyName ?? "Your team owner";
       void createNotification({
         userId: inviteeUserId,
@@ -399,21 +352,15 @@ router.post("/team/invite", requireAuth, async (req, res): Promise<void> => {
 router.patch("/team/:id/role", requireAuth, async (req, res): Promise<void> => {
   await ensureTeamMembersRoleId();
   const userId = (req as AuthedRequest).userId;
-  const managed = await resolveManagedAccount(userId, "edit");
-  if ("error" in managed) {
-    res.status(managed.status).json({ error: managed.error });
-    return;
-  }
-  const { accountOwnerId } = managed;
   const id = parseInt(String(req.params.id ?? ""));
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
   const { role, roleId } = req.body as { role?: string; roleId?: number };
 
-  const resolved = await resolveInviteRole(accountOwnerId, { roleId, role });
+  const resolved = await resolveInviteRole(userId, { roleId, role });
   if ("error" in resolved) { res.status(400).json({ error: resolved.error }); return; }
   const { roleId: resolvedRoleId, roleName, legacyRole } = resolved;
 
-  const [member] = await db.select().from(teamMembersTable).where(and(eq(teamMembersTable.id, id), eq(teamMembersTable.ownerUserId, accountOwnerId)));
+  const [member] = await db.select().from(teamMembersTable).where(and(eq(teamMembersTable.id, id), eq(teamMembersTable.ownerUserId, userId)));
   if (!member) { res.status(404).json({ error: "Member not found" }); return; }
 
   const [updated] = await db.update(teamMembersTable)
@@ -423,7 +370,7 @@ router.patch("/team/:id/role", requireAuth, async (req, res): Promise<void> => {
 
   if (member.status === "active" && member.memberUserId) {
     await provisionTeamMemberToAllWorkspaces({
-      ownerUserId: accountOwnerId,
+      ownerUserId: userId,
       memberUserId: member.memberUserId,
       invitedEmail: member.invitedEmail,
       invitedName: member.invitedName,
@@ -438,16 +385,10 @@ router.patch("/team/:id/role", requireAuth, async (req, res): Promise<void> => {
 // ─── Remove / revoke member ───────────────────────────────────────────────────
 router.delete("/team/:id", requireAuth, async (req, res): Promise<void> => {
   const userId = (req as AuthedRequest).userId;
-  const managed = await resolveManagedAccount(userId, "edit");
-  if ("error" in managed) {
-    res.status(managed.status).json({ error: managed.error });
-    return;
-  }
-  const { accountOwnerId } = managed;
   const id = parseInt(String(req.params.id ?? ""));
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
 
-  const [member] = await db.select().from(teamMembersTable).where(and(eq(teamMembersTable.id, id), eq(teamMembersTable.ownerUserId, accountOwnerId)));
+  const [member] = await db.select().from(teamMembersTable).where(and(eq(teamMembersTable.id, id), eq(teamMembersTable.ownerUserId, userId)));
   if (!member) { res.status(404).json({ error: "Member not found" }); return; }
 
   await db.update(teamMembersTable).set({ status: "revoked", memberUserId: null, isDeleted: 1, deletedAt: new Date() }).where(eq(teamMembersTable.id, id));
@@ -614,8 +555,6 @@ router.get("/team/account-permissions", requireAuth, async (req, res): Promise<v
     isAccountOwner,
     permissions,
     workspacesEnabled,
-    canAccountAdminView: isAccountOwner || hasAccountAdminView(permissions),
-    canAccountAdminEdit: isAccountOwner || hasAccountAdminEdit(permissions),
     canCreateWorkspaces: workspacesEnabled && (isAccountOwner || hasWorkspacePermission(permissions, "workspaces", "create")),
     canEditWorkspaces: workspacesEnabled && (isAccountOwner || hasWorkspacePermission(permissions, "workspaces", "edit")),
     canDeleteWorkspaces: workspacesEnabled && (isAccountOwner || hasWorkspacePermission(permissions, "workspaces", "delete")),

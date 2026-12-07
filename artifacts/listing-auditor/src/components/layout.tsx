@@ -262,7 +262,6 @@ export function Layout({ children }: { children: ReactNode }) {
     roleName,
     isAgencyAccountOverview,
     isBillingAccountOwner,
-    canAccountAdminView,
     workspacesLoadFailed,
   } = useWorkspace();
   const { workspacesEnabled } = useWorkspacesPlan();
@@ -274,7 +273,6 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const navReady =
     isAccountOwner
-    || canAccountAdminView
     || (activeWorkspaceId != null && !wsNavLoading)
     || (clerkLoaded && !!user && workspacesLoadFailed && !wsNavLoading);
   const visibleNavItems = (navReady
@@ -458,7 +456,6 @@ export function Layout({ children }: { children: ReactNode }) {
   const showAccountRecents = isAgencyAccountOverviewDashboard(
     isBillingAccountOwner,
     isAgencyAccountOverview,
-    canAccountAdminView,
   );
   const recentsReady =
     clerkLoaded

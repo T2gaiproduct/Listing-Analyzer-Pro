@@ -1,23 +1,18 @@
 import type { Request, Response, NextFunction } from "express";
 import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { WorkspaceFeature } from "@workspace/workspace-permissions";
-import {
-  hasAccountAdminView,
-  hasWorkspacePermission,
-  ownerPermissions,
-} from "@workspace/workspace-permissions";
+import { ownerPermissions } from "@workspace/workspace-permissions";
 import { db, auditsTable, graphicsProjectsTable } from "@workspace/db";
 import { resolveTeamContext, type TeamAuthedRequest } from "../middlewares/team-auth";
 import { resolveWorkspace, type WorkspaceAuthedRequest } from "../middlewares/workspace-auth";
+import { WORKSPACE_HEADER } from "./workspace-context";
 import {
-  WORKSPACE_HEADER,
-  resolveAccountPermissionsForOwner,
-  resolveWorkspaceContext,
   canViewInWorkspace,
   canWriteInWorkspace,
   requireWorkspacePerm,
   workspacePermOpts,
   type WorkspaceContext,
+  resolveWorkspaceContext,
 } from "./workspace-context";
 import { getDefaultWorkspaceId, ensureSubscriberDefaultWorkspace } from "./ensure-workspaces.js";
 import {
@@ -32,74 +27,6 @@ interface AuthedRequest extends Request {
 }
 
 export type WorkspaceScopedRequest = AuthedRequest & TeamAuthedRequest & WorkspaceAuthedRequest;
-
-type AccountOverviewRequest = WorkspaceAuthedRequest & {
-  accountOverviewAllowed?: boolean;
-};
-
-async function userCanAccountOverview(userId: string, ownerId: string, isTeamMember: boolean): Promise<boolean> {
-  if (!isTeamMember && userId === ownerId) return true;
-  const permissions = await resolveAccountPermissionsForOwner(userId, ownerId);
-  return hasAccountAdminView(permissions);
-}
-
-/** Attach account-wide overview scope when billing owner or Account Admin. */
-async function tryAttachAccountOverviewScope(
-  req: Request,
-  userId: string,
-  team: TeamAuthedRequest["team"],
-): Promise<boolean> {
-  const ownerId = team.ownerUserId;
-  const headerVal = req.get(WORKSPACE_HEADER) ?? req.get("X-Workspace-Id");
-  const queryWorkspaceId = typeof req.query.workspaceId === "string" ? req.query.workspaceId : undefined;
-  const hasExplicitWorkspace = Boolean(headerVal || queryWorkspaceId);
-  const accountScope = req.query.scope === "account";
-  if (!accountScope && hasExplicitWorkspace) return false;
-
-  const billingOwner = !team.isTeamMember && userId === ownerId;
-  const accountAdmin = billingOwner
-    ? false
-    : await userCanAccountOverview(userId, ownerId, team.isTeamMember);
-  if (!billingOwner && !accountAdmin) return false;
-  if (!accountScope && !billingOwner && !accountAdmin) return false;
-  // Team members need explicit scope=account (or no workspace header on dashboard).
-  if (!billingOwner && hasExplicitWorkspace && !accountScope) return false;
-
-  await ensureSubscriberDefaultWorkspace(ownerId);
-  const defaultId = await getDefaultWorkspaceId(ownerId);
-  if (defaultId) {
-    const ctx = await resolveWorkspaceContext(userId, defaultId);
-    if (ctx) {
-      (req as WorkspaceAuthedRequest).workspace = billingOwner
-        ? ctx
-        : {
-          ...ctx,
-          // Supervisors use owner account rollups without becoming billing owner.
-          isAccountOwner: false,
-        };
-      (req as AccountOverviewRequest).accountOverviewAllowed = true;
-      return true;
-    }
-  }
-
-  const permissions = billingOwner
-    ? ownerPermissions()
-    : (await resolveAccountPermissionsForOwner(userId, ownerId) ?? {});
-  (req as WorkspaceAuthedRequest).workspace = {
-    workspaceId: defaultId ?? 0,
-    workspaceName: "Account",
-    accountOwnerId: ownerId,
-    isAccountOwner: billingOwner,
-    isDefault: true,
-    permissions,
-    legacyRole: billingOwner ? "owner" : null,
-    preserveLegacyPermissions: billingOwner,
-    useLegacy: false,
-    team,
-  };
-  (req as AccountOverviewRequest).accountOverviewAllowed = true;
-  return true;
-}
 
 /** Resolve team + active workspace (header/query or default). */
 export async function resolveTeamAndWorkspace(
@@ -117,14 +44,10 @@ export async function resolveTeamAndWorkspace(
   if (!team.isTeamMember) {
     await ensureSubscriberDefaultWorkspace(team.ownerUserId);
   }
-  if (await tryAttachAccountOverviewScope(req, userId, team)) {
-    next();
-    return;
-  }
   await resolveWorkspace(req, res, next);
 }
 
-/** Dashboard account overview: allow billing owners / Account Admins without x-workspace-id. */
+/** Dashboard account overview: allow billing owners without x-workspace-id. */
 export async function resolveTeamAndDashboardScope(
   req: Request,
   res: Response,
@@ -138,7 +61,36 @@ export async function resolveTeamAndDashboardScope(
   const team = await resolveTeamContext(userId);
   (req as TeamAuthedRequest).team = team;
 
-  if (await tryAttachAccountOverviewScope(req, userId, team)) {
+  const ownerId = team.ownerUserId;
+  const headerVal = req.get(WORKSPACE_HEADER) ?? req.get("X-Workspace-Id");
+  const queryWorkspaceId = typeof req.query.workspaceId === "string" ? req.query.workspaceId : undefined;
+  const hasExplicitWorkspace = Boolean(headerVal || queryWorkspaceId);
+  const accountScope = req.query.scope === "account";
+  const billingOwner = !team.isTeamMember && userId === ownerId;
+
+  if (billingOwner && (accountScope || !hasExplicitWorkspace)) {
+    await ensureSubscriberDefaultWorkspace(ownerId);
+    const defaultId = await getDefaultWorkspaceId(ownerId);
+    if (defaultId) {
+      const ctx = await resolveWorkspaceContext(userId, defaultId);
+      if (ctx) {
+        (req as WorkspaceAuthedRequest).workspace = ctx;
+        next();
+        return;
+      }
+    }
+    (req as WorkspaceAuthedRequest).workspace = {
+      workspaceId: defaultId ?? 0,
+      workspaceName: "Account",
+      accountOwnerId: ownerId,
+      isAccountOwner: true,
+      isDefault: true,
+      permissions: ownerPermissions(),
+      legacyRole: "owner",
+      preserveLegacyPermissions: true,
+      useLegacy: false,
+      team,
+    };
     next();
     return;
   }
@@ -158,9 +110,8 @@ export function getActiveWorkspaceId(req: Request): number {
   return getWorkspaceCtx(req).workspaceId;
 }
 
-/** Account rollup: billing owner or Account Admin (no x-workspace-id or scope=account). */
+/** Billing owner rollup: all workspaces (no x-workspace-id or scope=account). */
 export function isBillingOwnerAccountOverview(req: Request): boolean {
-  if ((req as AccountOverviewRequest).accountOverviewAllowed) return true;
   const userId = (req as AuthedRequest).userId;
   if (!userId) return false;
   const wsCtx = getWorkspaceCtx(req);
@@ -172,17 +123,6 @@ export function isBillingOwnerAccountOverview(req: Request): boolean {
     && userId === ownerId
     && !team?.isTeamMember
     && (accountScope || !hasExplicitWorkspace);
-}
-
-export async function assertAccountAdminOrOwner(
-  userId: string,
-  accountOwnerId: string,
-  action: "viewGlobal" | "edit",
-): Promise<boolean> {
-  if (userId === accountOwnerId) return true;
-  const permissions = await resolveAccountPermissionsForOwner(userId, accountOwnerId);
-  if (action === "viewGlobal") return hasAccountAdminView(permissions);
-  return hasWorkspacePermission(permissions, "account_admin", "edit");
 }
 
 /** Workspace id for list feeds; null = all workspaces (account overview). */

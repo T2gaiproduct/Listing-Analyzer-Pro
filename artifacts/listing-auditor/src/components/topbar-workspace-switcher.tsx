@@ -71,11 +71,9 @@ export function TopbarWorkspaceSwitcher({
     isLoading,
     needsWorkspaceSelection,
     isBillingAccountOwner,
-    canAccountAdminView,
     isAgencyAccountOverview,
     setAgencyAccountOverview,
   } = useWorkspace();
-  const canOpenAccountOverview = isBillingAccountOwner || canAccountAdminView;
   const { workspacesEnabled, upgradeShort } = useWorkspacesPlan();
   const workspacesLocked = isAccountOwner && !workspacesEnabled;
   const accountWorkspacesAvailable = workspacesEnabled;
@@ -242,11 +240,7 @@ export function TopbarWorkspaceSwitcher({
 
   const onWorkspaceDashboard = isAccountOwner && isWorkspaceAdminOverviewRoute(location);
   const onAccountDashboard =
-    isAgencyAccountOverviewDashboard(
-      isBillingAccountOwner,
-      isAgencyAccountOverview,
-      canAccountAdminView,
-    );
+    isAgencyAccountOverviewDashboard(isBillingAccountOwner, isAgencyAccountOverview);
   const onBillingOwnerWorkspaceSelected =
     isBillingAccountOwner
     && !isAgencyAccountOverview
@@ -530,7 +524,7 @@ export function TopbarWorkspaceSwitcher({
               <p className="text-xs text-muted-foreground mt-0.5">Projects and data are scoped to the selected workspace.</p>
             </div>
             <div className="relative max-h-80 overflow-y-auto py-1">
-              {canOpenAccountOverview && (
+              {isBillingAccountOwner && (
                 <button
                   type="button"
                   className={cn(
@@ -653,7 +647,7 @@ export function TopbarWorkspaceSwitcher({
             </button>
           )}
 
-          {canOpenAccountOverview && (
+          {isBillingAccountOwner && (
             <button
               type="button"
               className={cn(
