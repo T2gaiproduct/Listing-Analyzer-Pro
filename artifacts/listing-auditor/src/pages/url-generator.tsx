@@ -289,6 +289,9 @@ export default function UrlGeneratorPage() {
           <Link2 className="w-6 h-6 text-orange-500" />
           Image URL Generator
         </h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Convert your image URLs into marketplace-ready Dropbox links
+        </p>
       </div>
 
       <Card className="border-slate-200 shadow-sm">
