@@ -30,7 +30,7 @@ async function readExportError(res: Response): Promise<string> {
   const text = await res.text();
   if (!text.trim()) {
     return res.status === 404
-      ? "URL Generator API is missing on the server. Deploy/restart the API, then try again."
+      ? "Image URL Generator API is missing on the server. Deploy/restart the API, then try again."
       : `Server error (${res.status}) with empty body. Check API/pm2 logs and nginx upload limits.`;
   }
   if (text.trimStart().startsWith("<")) {
@@ -272,7 +272,7 @@ export default function UrlGeneratorPage() {
             ? err.message
             : "Try again";
       toast({
-        title: "URL Generator failed",
+        title: "Image URL Generator failed",
         description,
         variant: "destructive",
       });
@@ -287,7 +287,7 @@ export default function UrlGeneratorPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
           <Link2 className="w-6 h-6 text-orange-500" />
-          URL Generator
+          Image URL Generator
         </h1>
       </div>
 
