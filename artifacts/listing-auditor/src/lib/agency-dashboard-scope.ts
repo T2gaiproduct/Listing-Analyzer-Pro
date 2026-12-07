@@ -1,9 +1,10 @@
-/** Billing owner in explicit account-overview mode (agency rollup), not a workspace selection. */
+/** Billing owner or Account Admin in explicit account-overview mode (agency rollup). */
 export function isAgencyAccountOverviewDashboard(
   isBillingAccountOwner: boolean,
   agencyAccountOverviewActive: boolean,
+  canAccountAdminView = false,
 ): boolean {
-  return isBillingAccountOwner && agencyAccountOverviewActive;
+  return (isBillingAccountOwner || canAccountAdminView) && agencyAccountOverviewActive;
 }
 
 /** Paths that should omit x-workspace-id and use account-scoped list APIs in agency overview. */

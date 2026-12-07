@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isWorkspaceApiScopeActive, isWorkspaceAdminOverviewRoute, parseWorkspaceRouteId } from "@/lib/workspace-routes";
 import {
   hasWorkspacePermission,
+  hasAccountAdminView,
+  hasAccountAdminEdit,
   canAccessWorkspacesHub,
   type WorkspaceFeature,
   type WorkspaceAction,
@@ -85,6 +87,10 @@ interface WorkspaceContextValue {
   /** Agency billing owner: rollup across all workspaces (not tied to isDefault / My Workspace). */
   isAgencyAccountOverview: boolean;
   setAgencyAccountOverview: (active: boolean) => void;
+  /** Account Admin / Supervisor (not billing owner): can open account overview + supervise. */
+  canAccountAdminView: boolean;
+  /** Account Admin edit: manage Team seats for the billing owner's account. */
+  canAccountAdminEdit: boolean;
   profileLoading: boolean;
   refetch: () => void;
 }
@@ -168,12 +174,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { data: accountPermPayload } = useQuery<{
     permissions: WorkspaceRolePermissions;
     workspacesEnabled: boolean;
+    canAccountAdminView?: boolean;
+    canAccountAdminEdit?: boolean;
   }>({
     queryKey: ["team-account-permissions"],
     queryFn: () =>
-      fetchJson<{ permissions: WorkspaceRolePermissions; workspacesEnabled: boolean }>(
-        `${basePath}/api/team/account-permissions`,
-      ),
+      fetchJson<{
+        permissions: WorkspaceRolePermissions;
+        workspacesEnabled: boolean;
+        canAccountAdminView?: boolean;
+        canAccountAdminEdit?: boolean;
+      }>(`${basePath}/api/team/account-permissions`),
     enabled:
       isLoaded
       && !!user
@@ -188,6 +199,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const isBillingAccountOwnerProfile = profileSummary?.accountRole?.type === "user" && !profileTeamMember;
   const isMainDashboardRoute = location === "/dashboard" || location === "/";
   const isAccountWideListRoute = pathUsesAgencyAccountWideApiScope(location);
+  const canAccountAdminView =
+    Boolean(accountPermPayload?.canAccountAdminView)
+    || hasAccountAdminView(accountPermPayload?.permissions);
+  const canAccountAdminEdit =
+    Boolean(accountPermPayload?.canAccountAdminEdit)
+    || hasAccountAdminEdit(accountPermPayload?.permissions);
 
   // Plan without multi-workspace: skip agency overview / pick-a-workspace gates — use default workspace immediately.
   useEffect(() => {
@@ -303,6 +320,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isTeamMemberAccount || !workspaces.length) return;
+    // Account Admins may stay in agency overview without forcing a workspace pick.
+    if (canAccountAdminView && agencyAccountOverview) return;
     const valid = selectedId != null && workspaces.some((w) => w.id === selectedId);
     if (!valid) {
       const fallback = workspaces.find((w) => w.isDefault) ?? workspaces[0]!;
@@ -310,7 +329,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(STORAGE_KEY, String(fallback.id));
     }
     if (!workspaceScopeCommitted) setWorkspaceScopeCommitted(true);
-  }, [isTeamMemberAccount, workspaces, selectedId, workspaceScopeCommitted]);
+  }, [
+    isTeamMemberAccount,
+    workspaces,
+    selectedId,
+    workspaceScopeCommitted,
+    canAccountAdminView,
+    agencyAccountOverview,
+  ]);
 
   useEffect(() => {
     if (isTeamMemberAccount && workspaces.length === 0 && !listLoading) {
@@ -347,16 +373,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const isAccountOwner =
     isWorkspaceAccountOwner || isBillingAccountOwner;
 
+  const canUseAgencyAccountOverview =
+    isBillingAccountOwner
+    || (canAccountAdminView && workspaces.length > 0);
+
   const isAgencyAccountOverview =
     multiWorkspacePlanEnabled
-    && isBillingAccountOwner
-    && ownsAnyWorkspace
+    && canUseAgencyAccountOverview
+    && (ownsAnyWorkspace || canAccountAdminView)
     && agencyAccountOverview;
 
   const withholdWorkspaceScope =
     multiWorkspacePlanEnabled
-    && isBillingAccountOwner
-    && ownsAnyWorkspace
+    && canUseAgencyAccountOverview
+    && (ownsAnyWorkspace || canAccountAdminView)
     && !workspaceScopeCommitted
     && !isMainDashboardRoute;
 
@@ -410,7 +440,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (feature: WorkspaceFeature, action: WorkspaceAction) => {
       if (isWorkspaceAccountOwner) return true;
       if (
-        feature === "workspaces"
+        (feature === "workspaces" || feature === "account_admin")
         && accountPermissions
         && hasWorkspacePermission(accountPermissions, feature, action)
       ) {
@@ -424,13 +454,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const canView = useCallback(
     (feature: WorkspaceFeature) => {
       if (feature === "workspaces") {
-        if (isWorkspaceAccountOwner) return true;
+        if (isWorkspaceAccountOwner || canAccountAdminView) return true;
         const source = accountPermissions ?? permissions;
         return canAccessWorkspacesHub(source);
       }
+      if (feature === "account_admin") {
+        return canAccountAdminView || can(feature, "viewGlobal");
+      }
       return can(feature, "viewGlobal") || can(feature, "viewOwn");
     },
-    [can, isWorkspaceAccountOwner, accountPermissions, permissions],
+    [can, isWorkspaceAccountOwner, accountPermissions, permissions, canAccountAdminView],
   );
 
   const canEdit = useCallback(
@@ -503,6 +536,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     workspaceScopeCommitted,
     isAgencyAccountOverview,
     setAgencyAccountOverview,
+    canAccountAdminView,
+    canAccountAdminEdit,
     profileLoading,
     refetch: () => { void refetchList(); },
   }), [
@@ -510,6 +545,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     permissions, roleName, isAccountOwner, isWorkspaceAccountOwner, isTeamMemberAccount, isBillingAccountOwner, profileLoading,
     listLoading, listError, permLoading, skipPermLoadingForNav, isLoaded, apiAuthReady, activeWorkspaceId, setWorkspace, setAgencyAccountOverview, can, canView, canEdit, canDelete, refetchList,
     workspaceApiScopeActive, needsWorkspaceSelection, workspaceScopeCommitted, isAgencyAccountOverview,
+    canAccountAdminView, canAccountAdminEdit,
   ]);
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

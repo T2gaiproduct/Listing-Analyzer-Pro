@@ -18,6 +18,7 @@ export const WORKSPACE_FEATURES = [
   "sellermate_ai",
   "workspaces",
   "credits",
+  "account_admin",
 ] as const;
 
 export type WorkspaceFeature = (typeof WORKSPACE_FEATURES)[number];
@@ -94,6 +95,12 @@ export const WORKSPACE_FEATURE_META: WorkspaceFeatureMeta[] = [
   { id: "workspaces", label: "Workspaces", group: "Workspace", actions: ["create"] },
 
   // ── Account ────────────────────────────────────────────────────────────────
+  {
+    id: "account_admin",
+    label: "Account Admin / Supervisor",
+    group: "Account",
+    actions: ["viewGlobal", "edit"],
+  },
   { id: "notifications", label: "Notifications", group: "Account", actions: ["viewOwn", "edit", "delete"] },
   { id: "billing", label: "Billing", group: "Account", actions: ["viewGlobal", "edit"] },
   { id: "profile", label: "Profile", group: "Account", actions: ["viewOwn", "edit"] },
@@ -140,7 +147,13 @@ export function legacyRolePermissions(role: WorkspaceLegacyRole | "owner"): Work
   const perms: WorkspaceRolePermissions = {};
   for (const meta of WORKSPACE_FEATURE_META) {
     if (role === "viewer") {
-      if (meta.id === "billing" || meta.id === "workspaces" || meta.id === "team" || meta.id === "credits") {
+      if (
+        meta.id === "billing"
+        || meta.id === "workspaces"
+        || meta.id === "team"
+        || meta.id === "credits"
+        || meta.id === "account_admin"
+      ) {
         perms[meta.id] = emptyPermission();
       } else if (meta.id === "profile" || meta.id === "settings" || meta.id === "notifications") {
         perms[meta.id] = { ...emptyPermission(), viewOwn: true, edit: meta.id !== "notifications" };
@@ -148,7 +161,7 @@ export function legacyRolePermissions(role: WorkspaceLegacyRole | "owner"): Work
         perms[meta.id] = readOnlyGlobal();
       }
     } else if (role === "editor") {
-      if (meta.id === "billing" || meta.id === "workspaces") {
+      if (meta.id === "billing" || meta.id === "workspaces" || meta.id === "account_admin") {
         perms[meta.id] = emptyPermission();
       } else if (meta.id === "team") {
         perms[meta.id] = { ...emptyPermission(), viewGlobal: true };
@@ -162,6 +175,8 @@ export function legacyRolePermissions(role: WorkspaceLegacyRole | "owner"): Work
     } else if (role === "admin") {
       if (meta.id === "billing") {
         perms[meta.id] = { ...emptyPermission(), viewGlobal: true };
+      } else if (meta.id === "account_admin") {
+        perms[meta.id] = { ...emptyPermission(), viewGlobal: true, edit: true };
       } else if (meta.id === "workspaces") {
         perms[meta.id] = { ...emptyPermission(), create: true };
       } else if (meta.id === "credits") {
@@ -218,10 +233,25 @@ export function canAccessWorkspacesHub(
   permissions: WorkspaceRolePermissions | null | undefined,
 ): boolean {
   return (
-    hasWorkspacePermission(permissions, "workspaces", "viewGlobal")
+    hasWorkspacePermission(permissions, "account_admin", "viewGlobal")
+    || hasWorkspacePermission(permissions, "workspaces", "viewGlobal")
     || hasWorkspacePermission(permissions, "workspaces", "viewOwn")
     || hasWorkspacePermission(permissions, "workspaces", "create")
   );
+}
+
+/** Account overview + cross-workspace supervision (billing stays with owner). */
+export function hasAccountAdminView(
+  permissions: WorkspaceRolePermissions | null | undefined,
+): boolean {
+  return hasWorkspacePermission(permissions, "account_admin", "viewGlobal");
+}
+
+/** Manage account Team seats (invite / role / remove) for the billing owner’s account. */
+export function hasAccountAdminEdit(
+  permissions: WorkspaceRolePermissions | null | undefined,
+): boolean {
+  return hasWorkspacePermission(permissions, "account_admin", "edit");
 }
 
 function sanitizeWorkspacesRoleRow(row: Partial<FeaturePermission>): FeaturePermission {

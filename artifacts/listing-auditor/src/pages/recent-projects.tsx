@@ -211,11 +211,13 @@ export default function RecentProjectsPage() {
     needsWorkspaceSelection,
     isBillingAccountOwner,
     isAgencyAccountOverview,
+    canAccountAdminView,
     isWorkspaceApiScopeActive,
   } = useWorkspace();
   const showAccountRecents = isAgencyAccountOverviewDashboard(
     isBillingAccountOwner,
     isAgencyAccountOverview,
+    canAccountAdminView,
   );
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");

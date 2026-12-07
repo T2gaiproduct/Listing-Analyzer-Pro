@@ -21,6 +21,7 @@ import {
   WORKSPACE_FEATURE_META,
   WORKSPACE_PRODUCT_FEATURES,
   WORKSPACE_FEATURE_GROUP_ORDER,
+  hasAccountAdminView,
 } from "@workspace/workspace-permissions";
 import {
   accountWorkspacesEnabled,
@@ -142,9 +143,13 @@ router.get("/workspaces/overview", requireAuth, async (req, res): Promise<void> 
   await ensureAccountRolesMigrated();
   await ensureWorkspaceCreditsMigrated();
   const accountOwnerId = await resolveAccountOwnerId(userId);
-  if (accountOwnerId !== userId) {
-    res.status(403).json({ error: "Only the account owner can view workspace overview" });
-    return;
+  const isBillingOwner = accountOwnerId === userId;
+  if (!isBillingOwner) {
+    const permissions = await resolveAccountPermissionsForOwner(userId, accountOwnerId);
+    if (!hasAccountAdminView(permissions)) {
+      res.status(403).json({ error: "Only the account owner or an Account Admin can view workspace overview" });
+      return;
+    }
   }
 
   const workspacesEnabled = await accountWorkspacesEnabled(accountOwnerId);
@@ -354,7 +359,12 @@ router.get("/workspaces/overview", requireAuth, async (req, res): Promise<void> 
       auditCredits: ownerCredits.auditCredits,
     },
     inWorkspacePools,
-    availableToFundWorkspaces,
+    // Pool funding stays billing-owner-only; supervisors can view pools but not fund.
+    availableToFundWorkspaces: isBillingOwner
+      ? availableToFundWorkspaces
+      : { aiCredits: 0, imageCredits: 0, auditCredits: 0 },
+    canFundPools: isBillingOwner,
+    isBillingOwner,
     workspaces: workspacesWithPools,
     workspacesEnabled,
   });
