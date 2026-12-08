@@ -316,14 +316,6 @@ export default function AuditImportFromLinkPage() {
                   )}
                 </Button>
               </div>
-              {convertedFromUrl && (
-                <p className="text-[11px] text-muted-foreground">
-                  Converted Amazon URL to ASIN{" "}
-                  <span className="font-medium text-foreground">{url.trim()}</span>
-                  {" · "}
-                  <span className="break-all">{convertedFromUrl}</span>
-                </p>
-              )}
             </div>
           </div>
         </div>
