@@ -61,32 +61,38 @@ export default function AuditImportFromLinkPage() {
 
   const marketplaceMeta = IMPORT_LINK_MARKETPLACES.find((m) => m.id === marketplace)!;
 
-  /** Detect Amazon URL → replace input with ASIN; keep original URL for save/source. */
-  function convertAmazonUrlToAsinInField(raw: string): string {
+  /**
+   * Convert Amazon URL → ASIN in the field without racing the Fetch click.
+   * Keep the original URL in convertedFromUrl for marketplace-aware fetch + save.
+   */
+  function applyAmazonAsinConversion(raw: string): { asin: string; sourceUrl: string } | null {
     const asin = amazonUrlToAsinIfPresent(raw);
-    if (!asin) return raw.trim();
-    const trimmed = raw.trim();
-    setConvertedFromUrl(trimmed);
+    if (!asin) return null;
+    const source = raw.trim();
+    setConvertedFromUrl(source);
     setUrl(asin);
-    return asin;
+    return { asin, sourceUrl: source };
   }
 
   function handleFetch() {
-    let trimmed = url.trim();
-    if (!trimmed || fetchListing.isPending) return;
+    const fieldValue = url.trim();
+    if (!fieldValue || fetchListing.isPending) return;
 
-    // Convert Amazon URL → ASIN in the field before fetch (also covers Enter without blur).
-    const beforeConvert = trimmed;
-    const extractedAsin = amazonUrlToAsinIfPresent(trimmed);
+    // Convert synchronously from the current field value (or prior paste conversion).
+    // Do not rely on blur — blur + setState often eats the first Fetch click.
+    const extractedAsin = amazonUrlToAsinIfPresent(fieldValue);
+    let asinForFetch = fieldValue;
     let originalAmazonUrl = convertedFromUrl;
     if (extractedAsin) {
-      originalAmazonUrl = trimmed;
-      setConvertedFromUrl(trimmed);
+      originalAmazonUrl = fieldValue;
+      setConvertedFromUrl(fieldValue);
       setUrl(extractedAsin);
-      trimmed = extractedAsin;
+      asinForFetch = extractedAsin;
+    } else if (convertedFromUrl && /^[A-Z0-9]{10}$/i.test(fieldValue)) {
+      asinForFetch = fieldValue.toUpperCase();
     }
 
-    const matchSource = originalAmazonUrl ?? beforeConvert;
+    const matchSource = originalAmazonUrl ?? fieldValue;
     const detected = detectImportMarketplaceFromUrl(matchSource);
     const effectiveMarketplace = detected ?? marketplace;
     if (detected && detected !== marketplace) {
@@ -94,7 +100,7 @@ export default function AuditImportFromLinkPage() {
     }
 
     if (!marketplaceMatchesUrl(effectiveMarketplace, matchSource)
-      && !marketplaceMatchesUrl(effectiveMarketplace, trimmed)) {
+      && !marketplaceMatchesUrl(effectiveMarketplace, asinForFetch)) {
       const label = IMPORT_LINK_MARKETPLACES.find((m) => m.id === effectiveMarketplace)?.label
         ?? marketplaceMeta.label;
       toast({
@@ -107,12 +113,26 @@ export default function AuditImportFromLinkPage() {
 
     let fetchPayload: { asin?: string; url?: string };
     try {
-      fetchPayload = effectiveMarketplace === "amazon"
-        ? parseListingFetchInput(trimmed)
-        : { url: /^https?:\/\//i.test(matchSource) ? matchSource : `https://${matchSource}` };
-      // Prefer ASIN-only fetch after conversion; keep original URL only as source metadata.
-      if (effectiveMarketplace === "amazon" && fetchPayload.asin) {
-        fetchPayload = { asin: fetchPayload.asin };
+      if (effectiveMarketplace === "amazon") {
+        // Prefer parse on the original URL (keeps marketplace domain) when available.
+        const parseSource = originalAmazonUrl ?? fieldValue;
+        fetchPayload = parseListingFetchInput(
+          originalAmazonUrl ? parseSource : asinForFetch,
+        );
+        // Always send ASIN + original product URL when we have both so the API
+        // prefers amazon.in / marketplace from the paste (not default .com).
+        if (fetchPayload.asin && originalAmazonUrl) {
+          const absolute = /^https?:\/\//i.test(originalAmazonUrl)
+            ? originalAmazonUrl
+            : `https://${originalAmazonUrl}`;
+          fetchPayload = { asin: fetchPayload.asin, url: absolute };
+        } else if (fetchPayload.asin && fetchPayload.url) {
+          fetchPayload = { asin: fetchPayload.asin, url: fetchPayload.url };
+        }
+      } else {
+        fetchPayload = {
+          url: /^https?:\/\//i.test(matchSource) ? matchSource : `https://${matchSource}`,
+        };
       }
     } catch (err) {
       toast({
@@ -123,7 +143,7 @@ export default function AuditImportFromLinkPage() {
       return;
     }
 
-    const savedSourceUrl = originalAmazonUrl ?? beforeConvert;
+    const savedSourceUrl = originalAmazonUrl ?? fieldValue;
     fetchListing.mutate(
       { data: fetchPayload },
       {
@@ -273,26 +293,33 @@ export default function AuditImportFromLinkPage() {
                     const next = e.target.value;
                     setUrl(next);
                     setListing(null);
-                    setConvertedFromUrl(null);
+                    // Typing over a converted ASIN clears the remembered marketplace URL.
+                    // Paste conversion sets convertedFromUrl itself (preventDefault path).
+                    if (convertedFromUrl && next.trim() !== convertedFromUrl && !amazonUrlToAsinIfPresent(next)) {
+                      const looksLikeSameAsin = /^[A-Z0-9]{10}$/i.test(next.trim())
+                        && amazonUrlToAsinIfPresent(convertedFromUrl) === next.trim().toUpperCase();
+                      if (!looksLikeSameAsin) setConvertedFromUrl(null);
+                    }
                     const detected = detectImportMarketplaceFromUrl(next);
                     if (detected && detected !== marketplace) {
                       setMarketplace(detected);
                     }
                   }}
-                  onBlur={() => {
-                    if (marketplace === "amazon" || detectImportMarketplaceFromUrl(url) === "amazon") {
-                      convertAmazonUrlToAsinInField(url);
-                    }
-                  }}
                   onPaste={(e) => {
                     const pasted = e.clipboardData.getData("text");
                     if (!pasted) return;
-                    // Let the value land, then convert Amazon URLs → ASIN on next tick.
-                    window.setTimeout(() => {
-                      if (marketplace === "amazon" || detectImportMarketplaceFromUrl(pasted) === "amazon") {
-                        convertAmazonUrlToAsinInField(pasted);
-                      }
-                    }, 0);
+                    if (!(marketplace === "amazon" || detectImportMarketplaceFromUrl(pasted) === "amazon")) {
+                      return;
+                    }
+                    const converted = applyAmazonAsinConversion(pasted);
+                    if (!converted) return;
+                    // Prevent default paste + delayed convert (avoids blur/click races).
+                    e.preventDefault();
+                    setListing(null);
+                    const detected = detectImportMarketplaceFromUrl(converted.sourceUrl);
+                    if (detected && detected !== marketplace) {
+                      setMarketplace(detected);
+                    }
                   }}
                   placeholder={marketplaceMeta.placeholder}
                   className={cn(UPLOAD_TAB_FIELD_CLASS, "h-11 sm:h-12 flex-1 text-sm")}
@@ -304,6 +331,8 @@ export default function AuditImportFromLinkPage() {
                   type="button"
                   className="h-11 shrink-0 bg-gradient-to-r from-orange-500 to-amber-500 px-5 text-white hover:from-orange-600 hover:to-amber-600 sm:h-12"
                   disabled={!url.trim() || fetchListing.isPending}
+                  // Keep focus in the input so blur/setState cannot cancel this click.
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={handleFetch}
                 >
                   {fetchListing.isPending ? (
