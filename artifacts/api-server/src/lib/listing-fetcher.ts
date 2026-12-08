@@ -971,59 +971,70 @@ async function fetchAmazonListingWithCaptchaFallback(input: {
   let resolvedUrl = input.url?.trim() || undefined;
   let resolvedAsin = (input.asin?.trim() || "").toUpperCase();
 
-  if ((!resolvedAsin || !isAmazonAsin(resolvedAsin)) && resolvedUrl) {
-    // Resolve short/redirect Amazon links, then read ASIN from the final URL.
+  if (resolvedUrl) {
+    // Resolve short/redirect Amazon links so marketplace domain + ASIN stay aligned.
     const { resolveAmazonUrlForAsin } = await import("./amazon-fetcher.js");
     resolvedUrl = await resolveAmazonUrlForAsin(resolvedUrl);
-    resolvedAsin = (extractAsinFromUrl(resolvedUrl) || "").toUpperCase();
+    const asinFromUrl = (extractAsinFromUrl(resolvedUrl) || "").toUpperCase();
+    if (!resolvedAsin || !isAmazonAsin(resolvedAsin)) {
+      resolvedAsin = asinFromUrl;
+    } else if (asinFromUrl && asinFromUrl !== resolvedAsin) {
+      // Prefer the ASIN embedded in the pasted marketplace URL when they disagree.
+      resolvedAsin = asinFromUrl;
+    }
   }
 
-  // Prefer SP-API catalog when connected — avoids CAPTCHA entirely.
+  const marketplaceUrl = resolvedUrl || input.url;
+
+  // Prefer SP-API catalog when connected — avoids CAPTCHA / scraper flakiness.
   if (resolvedAsin && isAmazonAsin(resolvedAsin)) {
     const viaSpApi = await tryFetchAmazonListingViaSpApi({
       asin: resolvedAsin,
-      url: resolvedUrl || input.url,
+      url: marketplaceUrl,
       spApi: input.spApi,
     });
     if (viaSpApi) {
       return enrichAmazonListingIfConnected(viaSpApi, {
-        url: resolvedUrl || input.url,
+        url: marketplaceUrl,
         spApi: input.spApi,
       });
     }
   }
 
   try {
-    // When both ASIN and URL are present, prefer URL fetch so marketplace from the
-    // pasted link is tried first, then other domains (parity with ASIN-only fallback).
+    // When a product URL is present, prefer URL fetch so marketplace from the
+    // pasted link (e.g. amazon.in) is tried first, then other domains.
     const listing = resolvedUrl
       ? await fetchListingByUrl(resolvedUrl)
       : await fetchListingByAsin(resolvedAsin || input.asin!.trim());
     return enrichAmazonListingIfConnected(listing, {
-      url: resolvedUrl || input.url,
+      url: marketplaceUrl,
       spApi: input.spApi,
     });
   } catch (err) {
-    if (!isAmazonCaptchaError(err)) throw err;
-
+    // Scrape failed (CAPTCHA, 404, parse) — fall back to SP-API when connected.
     if (resolvedAsin && isAmazonAsin(resolvedAsin)) {
       const viaSpApi = await tryFetchAmazonListingViaSpApi({
         asin: resolvedAsin,
-        url: resolvedUrl || input.url,
+        url: marketplaceUrl,
         spApi: input.spApi,
       });
       if (viaSpApi) {
         return enrichAmazonListingIfConnected(viaSpApi, {
-          url: resolvedUrl || input.url,
+          url: marketplaceUrl,
           spApi: input.spApi,
         });
       }
     }
 
-    throw new Error(
-      "Amazon blocked this request (CAPTCHA). Connect Amazon on Marketplaces to fetch via SP-API, "
-      + "or use the manual entry option to paste your listing data directly.",
-    );
+    if (isAmazonCaptchaError(err)) {
+      throw new Error(
+        "Amazon blocked this request (CAPTCHA). Connect Amazon on Marketplaces to fetch via SP-API, "
+        + "or use the manual entry option to paste your listing data directly.",
+      );
+    }
+
+    throw err;
   }
 }
 
