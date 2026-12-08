@@ -380,62 +380,136 @@ const ASIN_ONLY_MARKETPLACE_FALLBACKS = [
   "amazon.com.au",
 ] as const;
 
+/** Per-domain rounds with fresh cookies (Amazon 404/soft-block is intermittent). */
+const DOMAIN_FETCH_ROUNDS = 3;
+/** Full marketplace walks after preferred domain (bounded hard stop). */
+const MARKETPLACE_PASSES = 2;
+const RETRY_BACKOFF_MS = [350, 550, 800] as const;
+/** Soft cap across all page GETs for one import (avoids multi-minute hangs). */
+const MAX_TOTAL_PAGE_ATTEMPTS = 48;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableAmazonScrapeError(message: string): boolean {
+  return /captcha|404|HTTP 404|HTTP 5\d\d|not found|no product page|could not extract|timed out|timeout|ECONNRESET|fetch failed|network/i.test(
+    message,
+  );
+}
+
+function marketplaceOrder(preferredDomain: string): string[] {
+  const preferred = preferredDomain || "amazon.com";
+  return [
+    preferred,
+    ...ASIN_ONLY_MARKETPLACE_FALLBACKS.filter((d) => d !== preferred),
+  ];
+}
+
 async function fetchListingByAsinOnDomain(
   normalizedAsin: string,
   domain: string,
+  attemptBudget: { remaining: number },
 ): Promise<FetchedListing> {
-  const cookies = await getSessionCookies(domain);
-  const attempts: Array<{ cookies: string; pathStyle: "desktop" | "mobile" }> = [
-    { cookies, pathStyle: "desktop" },
-    { cookies: "", pathStyle: "desktop" },
-    { cookies, pathStyle: "mobile" },
-    { cookies: "", pathStyle: "mobile" },
-  ];
-
-  let html: string | null = null;
   let sawCaptcha = false;
   let lastError: Error | null = null;
 
-  for (const attempt of attempts) {
-    try {
-      html = await fetchAmazonPage(
-        normalizedAsin,
-        attempt.cookies,
-        domain,
-        attempt.pathStyle,
-      );
-      break;
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-      if (lastError.message === "CAPTCHA") {
-        sawCaptcha = true;
-        continue;
+  for (let round = 0; round < DOMAIN_FETCH_ROUNDS; round++) {
+    if (attemptBudget.remaining <= 0) break;
+
+    if (round > 0) {
+      await sleep(RETRY_BACKOFF_MS[Math.min(round - 1, RETRY_BACKOFF_MS.length - 1)]);
+    }
+
+    // Fresh session cookies each round — second user clicks often worked because of this.
+    const cookies = await getSessionCookies(domain);
+    const attempts: Array<{ cookies: string; pathStyle: "desktop" | "mobile" }> = [
+      { cookies, pathStyle: "desktop" },
+      { cookies: "", pathStyle: "desktop" },
+      { cookies, pathStyle: "mobile" },
+      { cookies: "", pathStyle: "mobile" },
+    ];
+
+    for (const attempt of attempts) {
+      if (attemptBudget.remaining <= 0) break;
+      attemptBudget.remaining -= 1;
+
+      try {
+        const html = await fetchAmazonPage(
+          normalizedAsin,
+          attempt.cookies,
+          domain,
+          attempt.pathStyle,
+        );
+        const listing = parseAmazonHtml(html, normalizedAsin);
+        if (!listing.title) {
+          throw new Error(
+            "Could not extract product data from Amazon. The page may have loaded incorrectly. "
+              + "Please try again or use the manual entry option.",
+          );
+        }
+        return listing;
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        if (lastError.message === "CAPTCHA") {
+          sawCaptcha = true;
+        }
+        // 404 / CAPTCHA / empty parse: keep trying styles and later rounds.
+        if (!isRetryableAmazonScrapeError(lastError.message) && lastError.message !== "CAPTCHA") {
+          // Still try remaining styles in this round; only hard-fail after the domain budget.
+          continue;
+        }
       }
-      // Non-CAPTCHA errors: try remaining styles once, then surface.
-      continue;
     }
   }
 
-  if (!html) {
-    if (sawCaptcha) {
-      throw new Error(
-        "Amazon blocked this request (CAPTCHA). This happens when fetching from cloud servers. " +
-          "Connect Amazon on Marketplaces to fetch via SP-API, or use the manual entry option.",
-      );
-    }
-    throw lastError ?? new Error(`Amazon returned no product page for ${normalizedAsin}.`);
-  }
-
-  const listing = parseAmazonHtml(html, normalizedAsin);
-
-  if (!listing.title) {
+  if (sawCaptcha && (!lastError || /404|not found/i.test(lastError.message))) {
     throw new Error(
-      "Could not extract product data from Amazon. The page may have loaded incorrectly. " +
-        "Please try again or use the manual entry option.",
+      "Amazon blocked this request (CAPTCHA). This happens when fetching from cloud servers. " +
+        "Connect Amazon on Marketplaces to fetch via SP-API, or use the manual entry option.",
     );
   }
 
-  return listing;
+  throw lastError ?? new Error(`Amazon returned no product page for ${normalizedAsin}.`);
+}
+
+async function fetchListingAcrossMarketplaces(
+  normalizedAsin: string,
+  preferredDomain: string,
+): Promise<FetchedListing> {
+  const domainsToTry = marketplaceOrder(preferredDomain);
+  const attemptBudget = { remaining: MAX_TOTAL_PAGE_ATTEMPTS };
+  let lastError: Error | undefined;
+
+  for (let pass = 0; pass < MARKETPLACE_PASSES; pass++) {
+    if (attemptBudget.remaining <= 0) break;
+    if (pass > 0) {
+      await sleep(RETRY_BACKOFF_MS[Math.min(pass, RETRY_BACKOFF_MS.length - 1)]);
+    }
+
+    for (const marketplace of domainsToTry) {
+      if (attemptBudget.remaining <= 0) break;
+      try {
+        return await fetchListingByAsinOnDomain(normalizedAsin, marketplace, attemptBudget);
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        if (isRetryableAmazonScrapeError(lastError.message) || lastError.message.includes("CAPTCHA")) {
+          continue;
+        }
+        // Non-retryable: still continue other marketplaces once, then surface at the end.
+        continue;
+      }
+    }
+  }
+
+  if (lastError && /captcha/i.test(lastError.message)) {
+    throw lastError;
+  }
+
+  throw lastError ?? new Error(
+    `Could not fetch listing for ASIN ${normalizedAsin} after automatic retries across Amazon marketplaces. `
+      + "Connect Amazon on Marketplaces for SP-API, or try again in a moment.",
+  );
 }
 
 export async function fetchListingByAsin(asin: string, domain = "amazon.com"): Promise<FetchedListing> {
@@ -444,31 +518,7 @@ export async function fetchListingByAsin(asin: string, domain = "amazon.com"): P
     throw new Error(`Invalid ASIN format: ${asin}. Must be 10 alphanumeric characters (e.g. B09G9FPHY6).`);
   }
 
-  const domainsToTry = domain === "amazon.com"
-    ? ASIN_ONLY_MARKETPLACE_FALLBACKS
-    : [domain];
-
-  let lastError: Error | undefined;
-  for (const marketplace of domainsToTry) {
-    try {
-      return await fetchListingByAsinOnDomain(normalizedAsin, marketplace);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const isNotFound = message.includes("404") || message.includes("not found");
-      if (isNotFound && marketplace !== domainsToTry[domainsToTry.length - 1]) {
-        lastError = err instanceof Error ? err : new Error(message);
-        continue;
-      }
-      if (isNotFound && domain === "amazon.com") {
-        throw new Error(
-          `Product not found on common Amazon marketplaces. Paste the full product URL from your marketplace (e.g. https://www.amazon.in/dp/${normalizedAsin}).`,
-        );
-      }
-      throw err;
-    }
-  }
-
-  throw lastError ?? new Error(`Product not found for ASIN ${normalizedAsin}.`);
+  return fetchListingAcrossMarketplaces(normalizedAsin, domain);
 }
 
 export async function fetchListingByUrl(url: string): Promise<FetchedListing> {
@@ -481,31 +531,7 @@ export async function fetchListingByUrl(url: string): Promise<FetchedListing> {
     );
   }
   const preferredDomain = extractMarketplaceDomain(resolvedUrl);
-
-  // Prefer the marketplace from the pasted URL, then fall back across common marketplaces
-  // (same behavior as ASIN-only import — amazon.in URLs often 404/CAPTCHA from cloud scrapers).
-  const domainsToTry = [
-    preferredDomain,
-    ...ASIN_ONLY_MARKETPLACE_FALLBACKS.filter((d) => d !== preferredDomain),
-  ];
-
-  let lastError: Error | undefined;
-  for (const marketplace of domainsToTry) {
-    try {
-      return await fetchListingByAsinOnDomain(asin, marketplace);
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-      const message = lastError.message;
-      const retryable = /captcha|404|not found|no product page|could not extract/i.test(message);
-      if (retryable) continue;
-      throw lastError;
-    }
-  }
-
-  throw lastError ?? new Error(
-    `Could not fetch listing for ASIN ${asin} from the URL's marketplace or fallbacks. `
-    + "Try the ASIN alone, or connect Amazon on Marketplaces for SP-API.",
-  );
+  return fetchListingAcrossMarketplaces(asin, preferredDomain);
 }
 
 export async function fetchListing(input: { asin?: string; url?: string }): Promise<FetchedListing> {
