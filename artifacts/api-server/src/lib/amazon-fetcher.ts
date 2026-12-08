@@ -210,7 +210,9 @@ function extractAmazonDescription($: cheerio.CheerioAPI): string | null {
   }
 
   if (parts.length === 0) {
-    const metaDesc = $('meta[name="description"]').attr("content")?.trim();
+    const metaDesc = cleanAmazonDocumentTitle(
+      $('meta[name="description"]').attr("content")?.trim() || "",
+    );
     if (metaDesc) pushPart(metaDesc);
   }
 
@@ -226,6 +228,62 @@ function isCaptchaPage(html: string): boolean {
     html.includes("Sorry, we just need to make sure you") ||
     (html.includes("robot") && html.includes("automated"))
   );
+}
+
+/** Soft-block / chrome headings that must never become the product title. */
+function isJunkAmazonTitle(title: string): boolean {
+  const t = title.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!t || t.length < 8) return true;
+  const exactJunk = new Set([
+    "product gallery",
+    "product description",
+    "customer reviews",
+    "from the manufacturer",
+    "looking for specific info?",
+    "looking for specific info",
+    "videos",
+    "compare with similar items",
+    "frequently bought together",
+    "buy now",
+    "add to cart",
+  ]);
+  if (exactJunk.has(t)) return true;
+  if (/^(product gallery|customer reviews|videos)\b/.test(t) && t.length < 40) return true;
+  return false;
+}
+
+function cleanAmazonDocumentTitle(raw: string): string {
+  let t = raw.replace(/\s+/g, " ").trim();
+  t = t.replace(/^Amazon\.[a-z.]+:\s*Buy\s+/i, "");
+  t = t.replace(/\s*:\s*Amazon\.[a-z.]+.*$/i, "");
+  t = t.replace(/\s*\|\s*Amazon\.[a-z.]+.*$/i, "");
+  return t.trim();
+}
+
+function extractAmazonTitle($: cheerio.CheerioAPI): string {
+  const candidates: Array<string | undefined> = [
+    $("#productTitle").text(),
+    $("#title #productTitle").text(),
+    $("#title span.a-size-large").first().text(),
+    $('meta[property="og:title"]').attr("content"),
+    $('meta[name="title"]').attr("content"),
+    cleanAmazonDocumentTitle($("title").first().text() || ""),
+    $("h1#title").text(),
+    $("h1.a-size-large").text(),
+  ];
+
+  for (const raw of candidates) {
+    const title = cleanAmazonListingLine(raw || "", 500);
+    if (title && !isJunkAmazonTitle(title)) return title;
+  }
+
+  let fallback = "";
+  $("h1").each((_, el) => {
+    if (fallback) return;
+    const title = cleanAmazonListingLine($(el).text(), 500);
+    if (title && !isJunkAmazonTitle(title)) fallback = title;
+  });
+  return fallback;
 }
 
 function pushAmazonImageUrl(urls: string[], seen: Set<string>, raw: string | undefined | null) {
@@ -300,11 +358,7 @@ function extractAmazonImageUrls(html: string, $: cheerio.CheerioAPI): string[] {
 function parseAmazonHtml(html: string, asin: string): FetchedListing {
   const $ = cheerio.load(html);
 
-  const title =
-    $("#productTitle").text().trim() ||
-    $("h1.a-size-large").text().trim() ||
-    $("h1").first().text().trim() ||
-    "";
+  const title = extractAmazonTitle($);
 
   const bulletPoints: string[] = [];
   $("#feature-bullets ul li span.a-list-item").each((_, el) => {
@@ -430,9 +484,32 @@ function sleep(ms: number): Promise<void> {
 }
 
 function isRetryableAmazonScrapeError(message: string): boolean {
-  return /captcha|404|HTTP 404|HTTP 5\d\d|not found|no product page|could not extract|timed out|timeout|ECONNRESET|fetch failed|network/i.test(
+  return /captcha|404|HTTP 404|HTTP 5\d\d|not found|no product page|could not extract|incomplete product page|loaded incorrectly|timed out|timeout|ECONNRESET|fetch failed|network/i.test(
     message,
   );
+}
+
+function assertUsableAmazonListing(listing: FetchedListing): void {
+  if (!listing.title?.trim() || isJunkAmazonTitle(listing.title)) {
+    throw new Error(
+      "Could not extract product data from Amazon. The page may have loaded incorrectly. "
+        + "Please try again or use the manual entry option.",
+    );
+  }
+
+  // Soft-block pages often keep gallery chrome ("Product gallery") with no PDP content.
+  const noImages = !listing.imageUrls?.length;
+  const noBullets = !listing.bulletPoints?.length;
+  const weakDescription =
+    !listing.description?.trim()
+    || /^Amazon\./i.test(listing.description.trim())
+    || /^Buy\s+/i.test(listing.description.trim());
+  if (noImages && noBullets && weakDescription) {
+    throw new Error(
+      "Amazon returned an incomplete product page (missing images and details). "
+        + "Please try again or connect Amazon on Marketplaces for SP-API.",
+    );
+  }
 }
 
 function marketplaceOrder(preferredDomain: string): string[] {
@@ -479,12 +556,7 @@ async function fetchListingByAsinOnDomain(
           attempt.pathStyle,
         );
         const listing = parseAmazonHtml(html, normalizedAsin);
-        if (!listing.title) {
-          throw new Error(
-            "Could not extract product data from Amazon. The page may have loaded incorrectly. "
-              + "Please try again or use the manual entry option.",
-          );
-        }
+        assertUsableAmazonListing(listing);
         return listing;
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
