@@ -84,3 +84,19 @@ export function isLikelyProductUrl(raw: string): boolean {
   if (trimmed.includes("/")) return true;
   return false;
 }
+
+/**
+ * If the raw field is an Amazon product URL with an extractable ASIN,
+ * return that ASIN (uppercase). Already-ASIN input returns null (no change).
+ */
+export function amazonUrlToAsinIfPresent(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = parseListingFetchInput(trimmed);
+    if (parsed.asin && parsed.url) return parsed.asin;
+  } catch {
+    /* ignore invalid input while typing */
+  }
+  return null;
+}

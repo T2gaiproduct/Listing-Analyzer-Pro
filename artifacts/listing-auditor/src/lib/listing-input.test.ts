@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { extractAsinFromAmazonUrl, parseListingFetchInput } from "./listing-input";
+import {
+  amazonUrlToAsinIfPresent,
+  extractAsinFromAmazonUrl,
+  parseListingFetchInput,
+} from "./listing-input";
 
 function testParseAsinOnly(): void {
   assert.deepEqual(parseListingFetchInput("B09G9FPHY6"), { asin: "B09G9FPHY6" });
@@ -40,8 +44,18 @@ function testExtractHelpers(): void {
   assert.equal(extractAsinFromAmazonUrl("https://www.amazon.in/no-asin-here"), null);
 }
 
+function testAmazonUrlToAsinIfPresent(): void {
+  assert.equal(
+    amazonUrlToAsinIfPresent("https://www.amazon.in/dp/B09G9FPHY6?th=1"),
+    "B09G9FPHY6",
+  );
+  assert.equal(amazonUrlToAsinIfPresent("B09G9FPHY6"), null);
+  assert.equal(amazonUrlToAsinIfPresent("https://www.walmart.com/ip/123"), null);
+}
+
 testParseAsinOnly();
 testParseAmazonUrlIncludesAsin();
 testParseNonAmazonUrl();
 testExtractHelpers();
+testAmazonUrlToAsinIfPresent();
 console.log("listing-input.test.ts: ok");
