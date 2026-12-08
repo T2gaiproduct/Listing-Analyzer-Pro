@@ -382,11 +382,15 @@ const ASIN_ONLY_MARKETPLACE_FALLBACKS = [
 
 /** Per-domain rounds with fresh cookies (Amazon 404/soft-block is intermittent). */
 const DOMAIN_FETCH_ROUNDS = 3;
-/** Full marketplace walks after preferred domain (bounded hard stop). */
-const MARKETPLACE_PASSES = 2;
+/** Extra full passes on the same preferred domain before giving up (URL imports). */
+const PREFERRED_DOMAIN_PASSES = 3;
+/** Marketplace walks for ASIN-only imports (no URL marketplace to honor). */
+const ASIN_ONLY_MARKETPLACE_PASSES = 2;
 const RETRY_BACKOFF_MS = [350, 550, 800] as const;
 /** Soft cap across all page GETs for one import (avoids multi-minute hangs). */
 const MAX_TOTAL_PAGE_ATTEMPTS = 48;
+/** Cap when locked to one marketplace (URL imports) — spend budget on correct data. */
+const MAX_PREFERRED_DOMAIN_PAGE_ATTEMPTS = 36;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -473,15 +477,58 @@ async function fetchListingByAsinOnDomain(
   throw lastError ?? new Error(`Amazon returned no product page for ${normalizedAsin}.`);
 }
 
-async function fetchListingAcrossMarketplaces(
+/**
+ * Retry hard on a single marketplace only.
+ * Used for pasted product URLs so we never return another region's listing
+ * (same ASIN on amazon.com vs amazon.in can differ).
+ */
+async function fetchListingOnPreferredDomainOnly(
   normalizedAsin: string,
   preferredDomain: string,
+): Promise<FetchedListing> {
+  const domain = preferredDomain || "amazon.com";
+  const attemptBudget = { remaining: MAX_PREFERRED_DOMAIN_PAGE_ATTEMPTS };
+  let lastError: Error | undefined;
+
+  for (let pass = 0; pass < PREFERRED_DOMAIN_PASSES; pass++) {
+    if (attemptBudget.remaining <= 0) break;
+    if (pass > 0) {
+      await sleep(RETRY_BACKOFF_MS[Math.min(pass, RETRY_BACKOFF_MS.length - 1)]);
+    }
+    try {
+      return await fetchListingByAsinOnDomain(normalizedAsin, domain, attemptBudget);
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      if (isRetryableAmazonScrapeError(lastError.message) || lastError.message.includes("CAPTCHA")) {
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (lastError && /captcha/i.test(lastError.message)) {
+    throw lastError;
+  }
+
+  throw lastError ?? new Error(
+    `Could not fetch listing for ASIN ${normalizedAsin} on ${domain} after automatic retries. `
+      + "Connect Amazon on Marketplaces for SP-API, or try again in a moment.",
+  );
+}
+
+/**
+ * ASIN-only path (no marketplace URL): may walk common marketplaces.
+ * Do not use this for URL imports — that would return wrong regional data.
+ */
+async function fetchListingAcrossMarketplacesForAsinOnly(
+  normalizedAsin: string,
+  preferredDomain = "amazon.com",
 ): Promise<FetchedListing> {
   const domainsToTry = marketplaceOrder(preferredDomain);
   const attemptBudget = { remaining: MAX_TOTAL_PAGE_ATTEMPTS };
   let lastError: Error | undefined;
 
-  for (let pass = 0; pass < MARKETPLACE_PASSES; pass++) {
+  for (let pass = 0; pass < ASIN_ONLY_MARKETPLACE_PASSES; pass++) {
     if (attemptBudget.remaining <= 0) break;
     if (pass > 0) {
       await sleep(RETRY_BACKOFF_MS[Math.min(pass, RETRY_BACKOFF_MS.length - 1)]);
@@ -496,7 +543,6 @@ async function fetchListingAcrossMarketplaces(
         if (isRetryableAmazonScrapeError(lastError.message) || lastError.message.includes("CAPTCHA")) {
           continue;
         }
-        // Non-retryable: still continue other marketplaces once, then surface at the end.
         continue;
       }
     }
@@ -507,8 +553,8 @@ async function fetchListingAcrossMarketplaces(
   }
 
   throw lastError ?? new Error(
-    `Could not fetch listing for ASIN ${normalizedAsin} after automatic retries across Amazon marketplaces. `
-      + "Connect Amazon on Marketplaces for SP-API, or try again in a moment.",
+    `Could not fetch listing for ASIN ${normalizedAsin} after automatic retries. `
+      + "Paste the full product URL from your marketplace, or connect Amazon for SP-API.",
   );
 }
 
@@ -518,7 +564,8 @@ export async function fetchListingByAsin(asin: string, domain = "amazon.com"): P
     throw new Error(`Invalid ASIN format: ${asin}. Must be 10 alphanumeric characters (e.g. B09G9FPHY6).`);
   }
 
-  return fetchListingAcrossMarketplaces(normalizedAsin, domain);
+  // ASIN-only: no pasted marketplace — cross-marketplace search is allowed.
+  return fetchListingAcrossMarketplacesForAsinOnly(normalizedAsin, domain);
 }
 
 export async function fetchListingByUrl(url: string): Promise<FetchedListing> {
@@ -531,7 +578,8 @@ export async function fetchListingByUrl(url: string): Promise<FetchedListing> {
     );
   }
   const preferredDomain = extractMarketplaceDomain(resolvedUrl);
-  return fetchListingAcrossMarketplaces(asin, preferredDomain);
+  // URL imports stay on the pasted marketplace only (no silent .com/.uk substitute).
+  return fetchListingOnPreferredDomainOnly(asin, preferredDomain);
 }
 
 export async function fetchListing(input: { asin?: string; url?: string }): Promise<FetchedListing> {

@@ -1038,8 +1038,10 @@ async function fetchAmazonListingWithCaptchaFallback(input: {
     const message = err instanceof Error ? err.message : String(err);
     if (/404|not found/i.test(message)) {
       throw new Error(
-        "Amazon did not return this product after automatic retries (temporary 404/block is common). "
-          + "Connect Amazon on Marketplaces for SP-API, or try Fetch again in a moment.",
+        "Amazon did not return this product on the pasted marketplace after automatic retries "
+          + "(temporary 404/block is common). We do not substitute another Amazon region "
+          + "(that would show wrong listing data). Connect Amazon on Marketplaces for SP-API, "
+          + "or try Fetch again in a moment.",
       );
     }
 
