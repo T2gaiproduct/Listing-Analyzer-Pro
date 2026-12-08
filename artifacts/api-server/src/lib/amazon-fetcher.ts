@@ -228,6 +228,75 @@ function isCaptchaPage(html: string): boolean {
   );
 }
 
+function pushAmazonImageUrl(urls: string[], seen: Set<string>, raw: string | undefined | null) {
+  const src = (raw || "").trim().replace(/\\u002F/g, "/").replace(/\\\//g, "/");
+  if (!src.startsWith("http")) return;
+  // Skip tracking pixels / tiny sprites
+  if (/\/sprites\/|transparent-pixel|grey-pixel|loading-|play-icon/i.test(src)) return;
+  if (seen.has(src)) return;
+  seen.add(src);
+  urls.push(src);
+}
+
+/**
+ * Amazon.in / bot HTML often sets "hiRes":null and only provides "large" / "mainUrl"
+ * or data-a-dynamic-image. Prefer higher-res URLs when ranking.
+ */
+function extractAmazonImageUrls(html: string, $: cheerio.CheerioAPI): string[] {
+  const imageUrls: string[] = [];
+  const seenUrls = new Set<string>();
+
+  const collectQuotedHttps = (key: string) => {
+    const re = new RegExp(`"${key}"\\s*:\\s*"(https:[^"]+)"`, "gi");
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(html)) !== null) {
+      pushAmazonImageUrl(imageUrls, seenUrls, match[1]);
+      if (imageUrls.length >= 12) break;
+    }
+  };
+
+  // Prefer hiRes, then large/mainUrl (common when hiRes is null on amazon.in).
+  collectQuotedHttps("hiRes");
+  collectQuotedHttps("large");
+  collectQuotedHttps("mainUrl");
+  collectQuotedHttps("thumb");
+
+  // colorImages / imageGalleryData style objects sometimes escape slashes.
+  const escapedHttps = html.match(/https:\\\/\\\/m\.media-amazon\.com\\\/images\\\/I\\\/[^"\\]+/g) || [];
+  for (const raw of escapedHttps.slice(0, 12)) {
+    pushAmazonImageUrl(imageUrls, seenUrls, raw.replace(/\\\//g, "/"));
+  }
+
+  $("img[data-old-hires], img[data-a-dynamic-image], #landingImage, #imgBlkFront, #altImages img, #imageBlock img").each(
+    (_, el) => {
+      pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-old-hires"));
+      const dynamic = $(el).attr("data-a-dynamic-image");
+      if (dynamic) {
+        try {
+          const parsed = JSON.parse(dynamic) as Record<string, unknown>;
+          for (const key of Object.keys(parsed)) {
+            pushAmazonImageUrl(imageUrls, seenUrls, key);
+          }
+        } catch {
+          /* ignore malformed */
+        }
+      }
+      pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-src"));
+      pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("src"));
+    },
+  );
+
+  // Prefer fuller-size media URLs (_SL1500_ etc.) over tiny thumbs (_SY300_).
+  const score = (url: string): number => {
+    if (/_SL\d{3,4}_/i.test(url)) return 3;
+    if (/_AC_SL\d+/i.test(url) || /_AC_SX\d+/i.test(url)) return 2;
+    if (/_SY\d+_SX\d+/i.test(url) || /_SS\d+/i.test(url)) return 0;
+    return 1;
+  };
+
+  return [...imageUrls].sort((a, b) => score(b) - score(a)).slice(0, 9);
+}
+
 function parseAmazonHtml(html: string, asin: string): FetchedListing {
   const $ = cheerio.load(html);
 
@@ -257,43 +326,7 @@ function parseAmazonHtml(html: string, asin: string): FetchedListing {
     });
   }
 
-  const imageUrls: string[] = [];
-  const seenUrls = new Set<string>();
-
-  // Try JSON embedded in the page first (most reliable)
-  const hiResMatches = html.match(/"hiRes"\s*:\s*"(https:[^"]+)"/g) || [];
-  for (const m of hiResMatches.slice(0, 9)) {
-    const imgUrl = m.replace(/"hiRes"\s*:\s*"/, "").replace(/"$/, "");
-    if (!seenUrls.has(imgUrl)) {
-      seenUrls.add(imgUrl);
-      imageUrls.push(imgUrl);
-    }
-  }
-
-  if (imageUrls.length === 0) {
-    $("img[data-old-hires]").each((_, el) => {
-      const src = $(el).attr("data-old-hires");
-      if (src && !seenUrls.has(src)) {
-        seenUrls.add(src);
-        imageUrls.push(src);
-      }
-    });
-  }
-
-  if (imageUrls.length === 0) {
-    $("#altImages img, #imageBlock img").each((_, el) => {
-      const src = $(el).attr("data-old-hires") || $(el).attr("src") || "";
-      if (src && src.startsWith("https") && !seenUrls.has(src)) {
-        seenUrls.add(src);
-        imageUrls.push(src);
-      }
-    });
-  }
-
-  const mainImg = $("#landingImage, #imgBlkFront").attr("src");
-  if (mainImg && !seenUrls.has(mainImg)) {
-    imageUrls.unshift(mainImg);
-  }
+  const imageUrls = extractAmazonImageUrls(html, $);
 
   const price =
     $(".a-price .a-offscreen").first().text().trim() ||
