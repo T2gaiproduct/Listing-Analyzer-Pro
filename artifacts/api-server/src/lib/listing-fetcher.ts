@@ -1029,8 +1029,17 @@ async function fetchAmazonListingWithCaptchaFallback(input: {
 
     if (isAmazonCaptchaError(err)) {
       throw new Error(
-        "Amazon blocked this request (CAPTCHA). Connect Amazon on Marketplaces to fetch via SP-API, "
-        + "or use the manual entry option to paste your listing data directly.",
+        "Amazon blocked this request (CAPTCHA) after automatic retries. "
+          + "Connect Amazon on Marketplaces to fetch via SP-API, "
+          + "or use the manual entry option to paste your listing data directly.",
+      );
+    }
+
+    const message = err instanceof Error ? err.message : String(err);
+    if (/404|not found/i.test(message)) {
+      throw new Error(
+        "Amazon did not return this product after automatic retries (temporary 404/block is common). "
+          + "Connect Amazon on Marketplaces for SP-API, or try Fetch again in a moment.",
       );
     }
 
