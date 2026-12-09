@@ -116,14 +116,16 @@ export function BuildBrandFetchedListingPreview({
                   </p>
                   <p className="text-sm font-semibold text-foreground leading-snug">{listing.title}</p>
                 </section>
-                <section className="rounded-xl border border-border bg-card p-4">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
-                    Description
-                  </p>
-                  <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
-                    {descriptionText || "No description provided."}
-                  </p>
-                </section>
+                {descriptionText ? (
+                  <section className="rounded-xl border border-border bg-card p-4">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+                      Description
+                    </p>
+                    <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                      {descriptionText}
+                    </p>
+                  </section>
+                ) : null}
                 <section className="rounded-xl border border-border bg-card p-4">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
                     Bullet points
