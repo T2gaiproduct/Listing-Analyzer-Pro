@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import {
   displayListingDescription,
   isDescriptionDuplicatingBullets,
+  isDescriptionDuplicatingTitle,
 } from "@/lib/listing-display-sanitize";
 import { Button } from "@/components/ui/button";
 
@@ -23,9 +24,11 @@ export function BuildBrandFetchedListingPreview({
   const bullets = listing.bulletPoints?.filter(Boolean) ?? [];
   const attributes = listing.attributes?.filter((r) => r.attribute?.trim() && r.value?.trim()) ?? [];
   const rawDescription = displayListingDescription(listing.description);
-  // Never paste bullets into Description — Content already has a Bullet points section.
+  // Never paste bullets or the title into Description — hide the block instead.
   const descriptionText =
-    rawDescription && !isDescriptionDuplicatingBullets(rawDescription, bullets)
+    rawDescription
+    && !isDescriptionDuplicatingBullets(rawDescription, bullets)
+    && !isDescriptionDuplicatingTitle(rawDescription, listing.title)
       ? rawDescription
       : null;
 

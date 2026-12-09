@@ -16,6 +16,7 @@ import {
 import { resolveAmazonConnectionForWorkspace } from "./resolve-amazon-settings.js";
 import {
   isDescriptionDuplicatingBullets,
+  isDescriptionDuplicatingTitle,
   isJunkAmazonDescription,
 } from "./listing-text-normalize.js";
 
@@ -914,6 +915,7 @@ function listingHasUsableAmazonDescription(listing: FetchedListing): boolean {
   const description = listing.description?.trim();
   if (!description || isJunkAmazonDescription(description)) return false;
   if (isDescriptionDuplicatingBullets(description, listing.bulletPoints)) return false;
+  if (isDescriptionDuplicatingTitle(description, listing.title)) return false;
   return true;
 }
 
@@ -938,6 +940,9 @@ async function backfillAmazonDescriptionFromHtml(
     });
     if (!description) return listing;
     if (isDescriptionDuplicatingBullets(description, listing.bulletPoints)) {
+      return listing;
+    }
+    if (isDescriptionDuplicatingTitle(description, listing.title)) {
       return listing;
     }
     return { ...listing, description };

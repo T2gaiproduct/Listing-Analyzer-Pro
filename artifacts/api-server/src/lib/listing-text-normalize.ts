@@ -123,12 +123,42 @@ export function isDescriptionDuplicatingBullets(
   return hits >= Math.max(2, Math.ceil(list.length * 0.7));
 }
 
+function normalizeForTitleCompare(text: string): string {
+  return cleanAmazonListingLine(text, 12000)
+    .toLowerCase()
+    // Strip marketplace chrome that often trails document/meta titles.
+    .replace(/\s*[:|]\s*amazon\.[a-z.]+.*$/i, "")
+    .replace(/\s*[:|]\s*(grocery|electronics|home|kitchen|beauty|fashion)\s*$/i, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** True when description is basically the product title (meta/og chrome), not real prose. */
+export function isDescriptionDuplicatingTitle(
+  description: string | null | undefined,
+  title: string | null | undefined,
+): boolean {
+  const desc = normalizeForTitleCompare(description || "");
+  const ttl = normalizeForTitleCompare(title || "");
+  if (!desc || !ttl || desc.length < 20) return false;
+  if (desc === ttl) return true;
+  // Meta description is often the title with minor trailing differences.
+  if (desc.startsWith(ttl) || ttl.startsWith(desc)) {
+    const longer = Math.max(desc.length, ttl.length);
+    const shorter = Math.min(desc.length, ttl.length);
+    if (shorter / longer >= 0.85) return true;
+  }
+  return false;
+}
+
 /** Reject Amazon A+ embedded CSS/JS and other non-prose scraped into description fields. */
 export function isJunkAmazonDescription(text: string): boolean {
   const line = text.trim();
   if (line.length < 20) return true;
   // Meta / document chrome masquerading as product description.
   if (/^Amazon\.[a-z.]+\s*:/i.test(line)) return true;
+  if (/\bAmazon\.[a-z.]+\s*:\s*(Grocery|Electronics|Home)/i.test(line)) return true;
   if (/^Buy\s+.+\s+online/i.test(line)) return true;
   if (/\.aplus-v2\b|\.premium-aplus-module\b|\.aplus-module\b/i.test(line)) return true;
   if (/function\s*\(\s*\)/i.test(line) || /\bfunction\s+logShoppableMetrics/i.test(line)) return true;
