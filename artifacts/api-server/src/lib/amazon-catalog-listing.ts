@@ -135,17 +135,21 @@ function extractImagesFromCatalogPayload(payload: {
     for (const img of group.images ?? []) {
       const link = img.link?.trim();
       if (!link || !link.startsWith("http") || seen.has(link)) continue;
+      const variant = (img.variant || "").toUpperCase();
+      // Product stills only — skip video / swatch chrome from catalog.
+      if (/VIDEO|SWATCH/i.test(variant)) continue;
+      if (/\.(mp4|m3u8|webm|mov)(?:\?|$)/i.test(link)) continue;
       seen.add(link);
       collected.push({
         link,
-        variant: (img.variant || "").toUpperCase(),
+        variant,
         height: typeof img.height === "number" ? img.height : 0,
         width: typeof img.width === "number" ? img.width : 0,
       });
     }
   }
   collected.sort((a, b) => {
-    const variantScore = (v: string) => (v === "MAIN" ? 3 : v === "PT01" || v.startsWith("PT") ? 2 : 1);
+    const variantScore = (v: string) => (v === "MAIN" ? 3 : v.startsWith("PT") ? 2 : 1);
     const byVariant = variantScore(b.variant) - variantScore(a.variant);
     if (byVariant !== 0) return byVariant;
     return (b.height * b.width) - (a.height * a.width);
