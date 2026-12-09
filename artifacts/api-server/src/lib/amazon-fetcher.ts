@@ -6,6 +6,7 @@ import {
   normalizeAmazonBulletPoints,
   normalizeAmazonDescription,
   isJunkAmazonBullet,
+  isDescriptionDuplicatingBullets,
   isJunkAmazonDescription,
 } from "./listing-text-normalize.js";
 
@@ -242,13 +243,8 @@ function extractAmazonDescription($: cheerio.CheerioAPI): string | null {
     }
   }
 
-  // "About this item" bullets are real product copy when #productDescription is empty.
-  if (parts.length === 0) {
-    $("#feature-bullets ul li span.a-list-item, #feature-bullets .a-list-item").each((_, el) => {
-      const text = cleanAmazonListingLine($(el).text(), 600);
-      if (text && !isJunkAmazonBullet(text)) pushPart(text);
-    });
-  }
+  // Do NOT fall back to feature bullets here — those belong in bulletPoints only.
+  // Copying them into description makes Build Brand / Content show the same text twice.
 
   // Never use Amazon.com chrome meta ("Amazon.com : Title : Category") as description.
   if (parts.length === 0) {
@@ -632,9 +628,10 @@ function parseAmazonHtml(html: string, asin: string): FetchedListing {
   const cleanTitle = cleanAmazonListingLine(title, 1000);
   const cleanProductName = cleanAmazonListingLine(productName, 160) || cleanTitle.slice(0, 80) || "Product";
 
+  // Keep description independent of bullets so Content doesn't duplicate "About this item".
   let description = extractAmazonDescription($);
-  if (!description && normalizedBullets.length > 0) {
-    description = normalizeAmazonDescription(normalizedBullets.join("\n\n"));
+  if (isDescriptionDuplicatingBullets(description, normalizedBullets)) {
+    description = null;
   }
 
   return {
@@ -710,8 +707,10 @@ function mergeFetchedListings(primary: FetchedListing, secondary: FetchedListing
     return best;
   };
 
-  const description = pickDesc(primary.description, secondary.description)
-    ?? (bulletPoints.length > 0 ? normalizeAmazonDescription(bulletPoints.join("\n\n")) : null);
+  let description = pickDesc(primary.description, secondary.description);
+  if (isDescriptionDuplicatingBullets(description, bulletPoints)) {
+    description = null;
+  }
 
   return {
     productName: cleanAmazonListingLine(productName, 160) || productName,

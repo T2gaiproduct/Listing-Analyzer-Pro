@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  isDescriptionDuplicatingBullets,
   isJunkAmazonBullet,
   normalizeAmazonBulletPoints,
 } from "./listing-text-normalize.js";
@@ -39,5 +40,27 @@ describe("isJunkAmazonBullet — Amazon warranty / protection chrome", () => {
     const out = normalizeAmazonBulletPoints([...junk, ...good]);
     assert.equal(out.length, good.length);
     assert.deepEqual(out, good);
+  });
+});
+
+describe("isDescriptionDuplicatingBullets", () => {
+  it("detects description that is just bullets joined", () => {
+    const bullets = [
+      "INDIVIDUAL CUSHIONED SEATING FOR GENUINE COMFORT – Separate cushions.",
+      "BUILT FOR PROFESSIONAL COMMERCIAL ENVIRONMENTS – Reception and clinics.",
+      "CURVED TUBULAR ARMRESTS AND FLOOR-PROTECTION RUBBER PADS – Anti-slip pads.",
+    ];
+    assert.equal(isDescriptionDuplicatingBullets(bullets.join("\n\n"), bullets), true);
+  });
+
+  it("allows a real prose description that only overlaps a little", () => {
+    const bullets = [
+      "Chrome metal frame with padded tandem seating for lobbies.",
+      "Easy-clean tan cushions designed for high-traffic waiting rooms.",
+    ];
+    const description =
+      "Mahmayi HF benches are designed for airports and clinics. "
+      + "Order matching units for larger waiting rooms.";
+    assert.equal(isDescriptionDuplicatingBullets(description, bullets), false);
   });
 });
