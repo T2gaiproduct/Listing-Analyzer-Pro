@@ -905,14 +905,87 @@ async function fetchListingAcrossMarketplacesForAsinOnly(
   );
 }
 
+/**
+ * Short TTL cache so a second Fetch of the same product does not re-hit Amazon soft-blocks.
+ * Fresh hits skip Amazon entirely; stale hits are only used when a re-scrape fails.
+ */
+const AMAZON_SCRAPE_CACHE_FRESH_MS = 15 * 60 * 1000;
+const AMAZON_SCRAPE_CACHE_STALE_MS = 2 * 60 * 60 * 1000;
+const amazonScrapeCache = new Map<string, { listing: FetchedListing; cachedAt: number }>();
+
+function amazonScrapeCacheKey(asin: string, domain: string): string {
+  return `${domain.toLowerCase()}::${asin.trim().toUpperCase()}`;
+}
+
+function cloneCachedListing(listing: FetchedListing): FetchedListing {
+  return {
+    ...listing,
+    bulletPoints: [...(listing.bulletPoints ?? [])],
+    imageUrls: [...(listing.imageUrls ?? [])],
+    targetKeywords: [...(listing.targetKeywords ?? [])],
+    attributes: (listing.attributes ?? []).map((row) => ({ ...row })),
+  };
+}
+
+function readAmazonScrapeCache(
+  asin: string,
+  domain: string,
+  opts: { allowStale?: boolean } = {},
+): FetchedListing | null {
+  const key = amazonScrapeCacheKey(asin, domain);
+  const hit = amazonScrapeCache.get(key);
+  if (!hit) return null;
+  const age = Date.now() - hit.cachedAt;
+  if (age <= AMAZON_SCRAPE_CACHE_FRESH_MS) {
+    return cloneCachedListing(hit.listing);
+  }
+  if (opts.allowStale && age <= AMAZON_SCRAPE_CACHE_STALE_MS) {
+    return cloneCachedListing(hit.listing);
+  }
+  if (age > AMAZON_SCRAPE_CACHE_STALE_MS) {
+    amazonScrapeCache.delete(key);
+  }
+  return null;
+}
+
+function writeAmazonScrapeCache(asin: string, domain: string, listing: FetchedListing): void {
+  try {
+    assertUsableAmazonListing(listing);
+  } catch {
+    return;
+  }
+  amazonScrapeCache.set(amazonScrapeCacheKey(asin, domain), {
+    listing: cloneCachedListing(listing),
+    cachedAt: Date.now(),
+  });
+  // Bound memory: drop oldest entries if the map grows large.
+  if (amazonScrapeCache.size > 200) {
+    const oldest = amazonScrapeCache.keys().next().value;
+    if (oldest) amazonScrapeCache.delete(oldest);
+  }
+}
+
 export async function fetchListingByAsin(asin: string, domain = "amazon.com"): Promise<FetchedListing> {
   const normalizedAsin = asin.trim().toUpperCase();
   if (!isValidAsin(normalizedAsin)) {
     throw new Error(`Invalid ASIN format: ${asin}. Must be 10 alphanumeric characters (e.g. B09G9FPHY6).`);
   }
 
-  // ASIN-only: no pasted marketplace — cross-marketplace search is allowed.
-  return fetchListingAcrossMarketplacesForAsinOnly(normalizedAsin, domain);
+  const preferredDomain = domain || "amazon.com";
+  const cached = readAmazonScrapeCache(normalizedAsin, preferredDomain);
+  if (cached) return cached;
+
+  try {
+    // ASIN-only: no pasted marketplace — cross-marketplace search is allowed.
+    const listing = await fetchListingAcrossMarketplacesForAsinOnly(normalizedAsin, preferredDomain);
+    writeAmazonScrapeCache(normalizedAsin, preferredDomain, listing);
+    return listing;
+  } catch (err) {
+    // Stale-while-error: if Amazon soft-blocks a re-fetch, reuse the last good scrape.
+    const fallback = readAmazonScrapeCache(normalizedAsin, preferredDomain, { allowStale: true });
+    if (fallback) return fallback;
+    throw err;
+  }
 }
 
 export async function fetchListingByUrl(url: string): Promise<FetchedListing> {
@@ -925,8 +998,19 @@ export async function fetchListingByUrl(url: string): Promise<FetchedListing> {
     );
   }
   const preferredDomain = extractMarketplaceDomain(resolvedUrl);
-  // URL imports stay on the pasted marketplace only (no silent .com/.uk substitute).
-  return fetchListingOnPreferredDomainOnly(asin, preferredDomain);
+  const cached = readAmazonScrapeCache(asin, preferredDomain);
+  if (cached) return cached;
+
+  try {
+    // URL imports stay on the pasted marketplace only (no silent .com/.uk substitute).
+    const listing = await fetchListingOnPreferredDomainOnly(asin, preferredDomain);
+    writeAmazonScrapeCache(asin, preferredDomain, listing);
+    return listing;
+  } catch (err) {
+    const fallback = readAmazonScrapeCache(asin, preferredDomain, { allowStale: true });
+    if (fallback) return fallback;
+    throw err;
+  }
 }
 
 export async function fetchListing(input: { asin?: string; url?: string }): Promise<FetchedListing> {
