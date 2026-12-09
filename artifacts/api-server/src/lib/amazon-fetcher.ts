@@ -526,22 +526,26 @@ function parseAmazonHtml(html: string, asin: string): FetchedListing {
 
   const title = extractAmazonTitle($);
 
+  // Only scrape real "About this item" product bullets — never page-wide list items
+  // (those pull warranty / protection-plan / returns chrome on amazon.ae and similar).
   const bulletPoints: string[] = [];
-  $("#feature-bullets ul li span.a-list-item").each((_, el) => {
-    const text = cleanAmazonListingLine($(el).text(), 600);
-    if (text && !isJunkAmazonBullet(text)) bulletPoints.push(text);
-  });
-
-  if (bulletPoints.length === 0) {
-    $("#feature-bullets .a-list-item").each((_, el) => {
-      const text = cleanAmazonListingLine($(el).text(), 600);
-      if (text && !isJunkAmazonBullet(text)) bulletPoints.push(text);
-    });
-  }
-
-  if (bulletPoints.length === 0) {
-    $("span.a-list-item").each((_, el) => {
-      const text = cleanAmazonListingLine($(el).text(), 600);
+  const bulletSelectors = [
+    "#feature-bullets ul li span.a-list-item",
+    "#feature-bullets .a-list-item",
+    "#featurebullets_feature_div ul li span.a-list-item",
+    "#featurebullets_feature_div .a-list-item",
+    "#productFactsDesktopExpander ul li span.a-list-item",
+    "#productFactsDesktop_feature_div ul li span.a-list-item",
+  ];
+  for (const selector of bulletSelectors) {
+    if (bulletPoints.length > 0) break;
+    $(selector).each((_, el) => {
+      // Skip nested chrome / expander controls inside the bullet block.
+      const $el = $(el);
+      if ($el.closest("#warranty, #warrantyProtection, #abb-widget, .twisterSwatchWrapper").length) {
+        return;
+      }
+      const text = cleanAmazonListingLine($el.text(), 600);
       if (text && !isJunkAmazonBullet(text)) bulletPoints.push(text);
     });
   }
