@@ -114,19 +114,43 @@ function extractBulletsFromCatalogAttributes(
 }
 
 function extractImagesFromCatalogPayload(payload: {
-  images?: Array<{ images?: Array<{ link?: string; variant?: string }> }>;
+  images?: Array<{
+    images?: Array<{
+      link?: string;
+      variant?: string;
+      height?: number;
+      width?: number;
+    }>;
+  }>;
 }): string[] {
-  const urls: string[] = [];
+  type CatalogImg = {
+    link: string;
+    variant: string;
+    height: number;
+    width: number;
+  };
+  const collected: CatalogImg[] = [];
   const seen = new Set<string>();
   for (const group of payload.images ?? []) {
     for (const img of group.images ?? []) {
       const link = img.link?.trim();
       if (!link || !link.startsWith("http") || seen.has(link)) continue;
       seen.add(link);
-      urls.push(link);
+      collected.push({
+        link,
+        variant: (img.variant || "").toUpperCase(),
+        height: typeof img.height === "number" ? img.height : 0,
+        width: typeof img.width === "number" ? img.width : 0,
+      });
     }
   }
-  return urls.slice(0, 9);
+  collected.sort((a, b) => {
+    const variantScore = (v: string) => (v === "MAIN" ? 3 : v === "PT01" || v.startsWith("PT") ? 2 : 1);
+    const byVariant = variantScore(b.variant) - variantScore(a.variant);
+    if (byVariant !== 0) return byVariant;
+    return (b.height * b.width) - (a.height * a.width);
+  });
+  return collected.map((img) => img.link).slice(0, 9);
 }
 
 function pickSummaryForMarketplace(
@@ -280,8 +304,10 @@ export async function enrichAmazonListingFromCatalog(opts: {
   }
 
   let imageUrls = opts.listing.imageUrls ?? [];
-  if (imageUrls.length === 0) {
-    imageUrls = extractImagesFromCatalogPayload(catalogPayload);
+  const catalogImages = extractImagesFromCatalogPayload(catalogPayload);
+  // Prefer catalog gallery when scrape returned none or only a weak single thumb.
+  if (catalogImages.length > 0 && imageUrls.length < Math.min(3, catalogImages.length)) {
+    imageUrls = catalogImages;
   }
 
   let description = opts.listing.description;

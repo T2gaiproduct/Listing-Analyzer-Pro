@@ -108,30 +108,43 @@ async function getSessionCookies(domain: string): Promise<string> {
     const res = await fetch(`https://www.${domain}/`, {
       headers: BASE_HEADERS,
       signal: AbortSignal.timeout(8000),
+      redirect: "follow",
     });
-    const cookieHeader = res.headers.get("set-cookie");
-    if (!cookieHeader) return "";
-    // parse multiple Set-Cookie headers into a single Cookie header string
-    const cookies = cookieHeader
-      .split(/,(?=[^ ])/g)
+    // Node/undici exposes multiple Set-Cookie values via getSetCookie();
+    // headers.get("set-cookie") often collapses or drops them.
+    const headerBag = res.headers as Headers & { getSetCookie?: () => string[] };
+    const setCookies = typeof headerBag.getSetCookie === "function"
+      ? headerBag.getSetCookie()
+      : [];
+    const raw = setCookies.length > 0
+      ? setCookies
+      : (res.headers.get("set-cookie") || "")
+        .split(/,(?=[^;,]+=)/g)
+        .map((c) => c.trim())
+        .filter(Boolean);
+    if (!raw.length) return "";
+    return raw
       .map((c) => c.split(";")[0].trim())
       .filter(Boolean)
       .join("; ");
-    return cookies;
   } catch {
     return "";
   }
 }
 
+type AmazonPathStyle = "desktop" | "product" | "mobile";
+
 async function fetchAmazonPage(
   asin: string,
   cookies: string,
   domain = "amazon.com",
-  pathStyle: "desktop" | "mobile" = "desktop",
+  pathStyle: AmazonPathStyle = "desktop",
 ): Promise<string> {
   const path = pathStyle === "mobile"
     ? `/gp/aw/d/${asin}`
-    : `/dp/${asin}?th=1&psc=1`;
+    : pathStyle === "product"
+      ? `/gp/product/${asin}?th=1&psc=1`
+      : `/dp/${asin}?th=1&psc=1`;
   const url = `https://www.${domain}${path}`;
   const headers: Record<string, string> = {
     ...BASE_HEADERS,
@@ -148,17 +161,36 @@ async function fetchAmazonPage(
 
   const res = await fetch(url, {
     headers,
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(15000),
+    redirect: "follow",
   });
+
+  const html = await res.text();
+
+  // Cloudfront 503 "automated access" pages are soft-blocks — retry + SP-API fallback.
+  if (
+    res.status === 503
+    || /automated access to Amazon data/i.test(html)
+    || /Service Unavailable Error/i.test(html)
+  ) {
+    throw new Error("CAPTCHA");
+  }
 
   if (!res.ok) {
     throw new Error(`Amazon returned HTTP ${res.status}`);
   }
 
-  const html = await res.text();
-
   if (isCaptchaPage(html)) {
     throw new Error("CAPTCHA");
+  }
+
+  // Soft 404 / dog pages often return 200 with "page not found" chrome.
+  if (
+    /Sorry!\s*We couldn't find that page/i.test(html)
+    || /dogs of Amazon/i.test(html)
+    || (/Page Not Found/i.test(html) && !html.includes("productTitle"))
+  ) {
+    throw new Error("Amazon returned HTTP 404");
   }
 
   return html;
@@ -286,11 +318,35 @@ function extractAmazonTitle($: cheerio.CheerioAPI): string {
   return fallback;
 }
 
+/** Normalize Amazon CDN URLs and upgrade tiny thumbs to a usable gallery size. */
+function normalizeAmazonImageUrl(raw: string): string {
+  let src = raw.trim()
+    .replace(/\\u002F/g, "/")
+    .replace(/\\\//g, "/")
+    .replace(/^&\s*/, "");
+  if (src.startsWith("//")) src = `https:${src}`;
+  if (!/^https?:\/\//i.test(src)) return "";
+  // Soft-block / gallery chrome often only exposes tiny thumbs — upgrade common size tokens.
+  src = src
+    .replace(/_SY\d+_/gi, "_SL1500_")
+    .replace(/_SX\d+_/gi, "_SL1500_")
+    .replace(/_SS\d+_/gi, "_SL1500_")
+    .replace(/_US\d+_/gi, "_SL1500_")
+    .replace(/_AC_US\d+_/gi, "_AC_SL1500_")
+    .replace(/_AC_SY\d+_/gi, "_AC_SL1500_")
+    .replace(/_AC_SX\d+_/gi, "_AC_SL1500_");
+  return src;
+}
+
 function pushAmazonImageUrl(urls: string[], seen: Set<string>, raw: string | undefined | null) {
-  const src = (raw || "").trim().replace(/\\u002F/g, "/").replace(/\\\//g, "/");
-  if (!src.startsWith("http")) return;
-  // Skip tracking pixels / tiny sprites
-  if (/\/sprites\/|transparent-pixel|grey-pixel|loading-|play-icon/i.test(src)) return;
+  const src = normalizeAmazonImageUrl(raw || "");
+  if (!src) return;
+  // Skip tracking pixels / tiny sprites / video posters that are not product shots
+  if (/\/sprites\/|transparent-pixel|grey-pixel|loading-|play-icon|\/images\/G\//i.test(src)) return;
+  if (!/m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|images-eu\.ssl-images-amazon\.com/i.test(src)) {
+    // Still allow rare non-CDN product hosts, but skip obvious chrome.
+    if (/amazon\.(com|in|co\.uk|de|ca|com\.au)\//i.test(src) && !/\/images\//i.test(src)) return;
+  }
   if (seen.has(src)) return;
   seen.add(src);
   urls.push(src);
@@ -304,48 +360,79 @@ function extractAmazonImageUrls(html: string, $: cheerio.CheerioAPI): string[] {
   const imageUrls: string[] = [];
   const seenUrls = new Set<string>();
 
-  const collectQuotedHttps = (key: string) => {
-    const re = new RegExp(`"${key}"\\s*:\\s*"(https:[^"]+)"`, "gi");
+  const collectQuotedUrl = (key: string) => {
+    // Match https or protocol-relative //m.media-amazon.com…
+    const re = new RegExp(
+      `"${key}"\\s*:\\s*"(https?:\\\\?/\\\\?/[^"]+|\\\\?/\\\\?/m\\.media-amazon\\.com[^"]+)"`,
+      "gi",
+    );
     let match: RegExpExecArray | null;
     while ((match = re.exec(html)) !== null) {
       pushAmazonImageUrl(imageUrls, seenUrls, match[1]);
-      if (imageUrls.length >= 12) break;
+      if (imageUrls.length >= 16) break;
     }
   };
 
   // Prefer hiRes, then large/mainUrl (common when hiRes is null on amazon.in).
-  collectQuotedHttps("hiRes");
-  collectQuotedHttps("large");
-  collectQuotedHttps("mainUrl");
-  collectQuotedHttps("thumb");
+  for (const key of ["hiRes", "large", "mainUrl", "thumb", "physicalId", "lowRes", "url"]) {
+    collectQuotedUrl(key);
+  }
 
-  // colorImages / imageGalleryData style objects sometimes escape slashes.
-  const escapedHttps = html.match(/https:\\\/\\\/m\.media-amazon\.com\\\/images\\\/I\\\/[^"\\]+/g) || [];
-  for (const raw of escapedHttps.slice(0, 12)) {
+  // colorImages / imageGalleryData / ImageBlockATF style objects sometimes escape slashes.
+  const escapedHttps = html.match(
+    /https?:\\\/\\\/(?:m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|images-eu\.ssl-images-amazon\.com)\\\/images\\\/I\\\/[^"\\]+/g,
+  ) || [];
+  for (const raw of escapedHttps.slice(0, 16)) {
     pushAmazonImageUrl(imageUrls, seenUrls, raw.replace(/\\\//g, "/"));
   }
 
-  $("img[data-old-hires], img[data-a-dynamic-image], #landingImage, #imgBlkFront, #altImages img, #imageBlock img").each(
-    (_, el) => {
-      pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-old-hires"));
-      const dynamic = $(el).attr("data-a-dynamic-image");
-      if (dynamic) {
-        try {
-          const parsed = JSON.parse(dynamic) as Record<string, unknown>;
-          for (const key of Object.keys(parsed)) {
-            pushAmazonImageUrl(imageUrls, seenUrls, key);
-          }
-        } catch {
-          /* ignore malformed */
+  // Unescaped media-amazon product image paths embedded in scripts.
+  const plainMedia = html.match(
+    /https?:\/\/m\.media-amazon\.com\/images\/I\/[A-Za-z0-9._%-]+\.(?:jpg|jpeg|png|webp)/gi,
+  ) || [];
+  for (const raw of plainMedia.slice(0, 16)) {
+    pushAmazonImageUrl(imageUrls, seenUrls, raw);
+  }
+
+  $(
+    [
+      "img[data-old-hires]",
+      "img[data-a-dynamic-image]",
+      "#landingImage",
+      "#imgBlkFront",
+      "#main-image",
+      "#altImages img",
+      "#imageBlock img",
+      "#imageBlockNew img",
+      "#ivLargeImage img",
+      "#imgTagWrapperId img",
+      "img[data-a-hires]",
+    ].join(", "),
+  ).each((_, el) => {
+    pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-old-hires"));
+    pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-a-hires"));
+    const dynamic = $(el).attr("data-a-dynamic-image");
+    if (dynamic) {
+      try {
+        const parsed = JSON.parse(dynamic) as Record<string, unknown>;
+        for (const key of Object.keys(parsed)) {
+          pushAmazonImageUrl(imageUrls, seenUrls, key);
         }
+      } catch {
+        /* ignore malformed */
       }
-      pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-src"));
-      pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("src"));
-    },
-  );
+    }
+    pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-src"));
+    pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("src"));
+  });
+
+  // og:image is a reliable main-shot fallback when the gallery JSON is stripped.
+  pushAmazonImageUrl(imageUrls, seenUrls, $('meta[property="og:image"]').attr("content"));
+  pushAmazonImageUrl(imageUrls, seenUrls, $('meta[name="twitter:image"]').attr("content"));
 
   // Prefer fuller-size media URLs (_SL1500_ etc.) over tiny thumbs (_SY300_).
   const score = (url: string): number => {
+    if (/_SL1[05]00_/i.test(url) || /_AC_SL1[05]00_/i.test(url)) return 4;
     if (/_SL\d{3,4}_/i.test(url)) return 3;
     if (/_AC_SL\d+/i.test(url) || /_AC_SX\d+/i.test(url)) return 2;
     if (/_SY\d+_SX\d+/i.test(url) || /_SS\d+/i.test(url)) return 0;
@@ -468,23 +555,30 @@ const ASIN_ONLY_MARKETPLACE_FALLBACKS = [
 ] as const;
 
 /** Per-domain rounds with fresh cookies (Amazon 404/soft-block is intermittent). */
-const DOMAIN_FETCH_ROUNDS = 3;
+const DOMAIN_FETCH_ROUNDS = 4;
 /** Extra full passes on the same preferred domain before giving up (URL imports). */
 const PREFERRED_DOMAIN_PASSES = 3;
 /** Marketplace walks for ASIN-only imports (no URL marketplace to honor). */
 const ASIN_ONLY_MARKETPLACE_PASSES = 2;
-const RETRY_BACKOFF_MS = [350, 550, 800] as const;
+/** Longer backoff reduces first-click soft-block failures from cloud IPs. */
+const RETRY_BACKOFF_MS = [700, 1200, 2000, 2800] as const;
 /** Soft cap across all page GETs for one import (avoids multi-minute hangs). */
 const MAX_TOTAL_PAGE_ATTEMPTS = 48;
 /** Cap when locked to one marketplace (URL imports) — spend budget on correct data. */
-const MAX_PREFERRED_DOMAIN_PAGE_ATTEMPTS = 36;
+const MAX_PREFERRED_DOMAIN_PAGE_ATTEMPTS = 40;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function retryBackoffMs(index: number): number {
+  const base = RETRY_BACKOFF_MS[Math.min(Math.max(index, 0), RETRY_BACKOFF_MS.length - 1)];
+  // Small jitter so repeated first-clicks do not stampede the same soft-block path.
+  return base + Math.floor(Math.random() * 250);
+}
+
 function isRetryableAmazonScrapeError(message: string): boolean {
-  return /captcha|404|HTTP 404|HTTP 5\d\d|not found|no product page|could not extract|incomplete product page|loaded incorrectly|timed out|timeout|ECONNRESET|fetch failed|network/i.test(
+  return /captcha|404|HTTP 404|HTTP 5\d\d|not found|no product page|could not extract|incomplete product page|missing images|loaded incorrectly|timed out|timeout|ECONNRESET|fetch failed|network/i.test(
     message,
   );
 }
@@ -497,16 +591,23 @@ function assertUsableAmazonListing(listing: FetchedListing): void {
     );
   }
 
-  // Soft-block pages often keep gallery chrome ("Product gallery") with no PDP content.
-  const noImages = !listing.imageUrls?.length;
+  // Soft-block / partial HTML often returns a title without the product gallery.
+  // Treat missing images as failure so retries keep going instead of importing junk.
+  if (!listing.imageUrls?.length) {
+    throw new Error(
+      "Amazon returned an incomplete product page (missing images). "
+        + "Please try again or connect Amazon on Marketplaces for SP-API.",
+    );
+  }
+
   const noBullets = !listing.bulletPoints?.length;
   const weakDescription =
     !listing.description?.trim()
     || /^Amazon\./i.test(listing.description.trim())
     || /^Buy\s+/i.test(listing.description.trim());
-  if (noImages && noBullets && weakDescription) {
+  if (noBullets && weakDescription) {
     throw new Error(
-      "Amazon returned an incomplete product page (missing images and details). "
+      "Amazon returned an incomplete product page (missing details). "
         + "Please try again or connect Amazon on Marketplaces for SP-API.",
     );
   }
@@ -532,20 +633,26 @@ async function fetchListingByAsinOnDomain(
     if (attemptBudget.remaining <= 0) break;
 
     if (round > 0) {
-      await sleep(RETRY_BACKOFF_MS[Math.min(round - 1, RETRY_BACKOFF_MS.length - 1)]);
+      await sleep(retryBackoffMs(round - 1));
     }
 
     // Fresh session cookies each round — second user clicks often worked because of this.
     const cookies = await getSessionCookies(domain);
-    const attempts: Array<{ cookies: string; pathStyle: "desktop" | "mobile" }> = [
+    const attempts: Array<{ cookies: string; pathStyle: AmazonPathStyle }> = [
       { cookies, pathStyle: "desktop" },
       { cookies: "", pathStyle: "desktop" },
+      { cookies, pathStyle: "product" },
+      { cookies: "", pathStyle: "product" },
       { cookies, pathStyle: "mobile" },
       { cookies: "", pathStyle: "mobile" },
     ];
 
-    for (const attempt of attempts) {
+    for (let i = 0; i < attempts.length; i++) {
+      const attempt = attempts[i]!;
       if (attemptBudget.remaining <= 0) break;
+      if (i > 0) {
+        await sleep(180 + Math.floor(Math.random() * 120));
+      }
       attemptBudget.remaining -= 1;
 
       try {
@@ -598,7 +705,7 @@ async function fetchListingOnPreferredDomainOnly(
   for (let pass = 0; pass < PREFERRED_DOMAIN_PASSES; pass++) {
     if (attemptBudget.remaining <= 0) break;
     if (pass > 0) {
-      await sleep(RETRY_BACKOFF_MS[Math.min(pass, RETRY_BACKOFF_MS.length - 1)]);
+      await sleep(retryBackoffMs(pass));
     }
     try {
       return await fetchListingByAsinOnDomain(normalizedAsin, domain, attemptBudget);
@@ -636,7 +743,7 @@ async function fetchListingAcrossMarketplacesForAsinOnly(
   for (let pass = 0; pass < ASIN_ONLY_MARKETPLACE_PASSES; pass++) {
     if (attemptBudget.remaining <= 0) break;
     if (pass > 0) {
-      await sleep(RETRY_BACKOFF_MS[Math.min(pass, RETRY_BACKOFF_MS.length - 1)]);
+      await sleep(retryBackoffMs(pass));
     }
 
     for (const marketplace of domainsToTry) {
