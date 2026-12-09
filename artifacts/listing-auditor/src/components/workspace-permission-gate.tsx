@@ -66,6 +66,8 @@ export function WorkspacePermissionGate({ path, requireCreate, children }: Works
     canView,
   } = useWorkspace();
 
+  // Billing owner in Account overview on account-wide routes (/dashboard, /products, …)
+  // intentionally has no activeWorkspaceId — do not wait for one or block the page.
   const accountWideAgencyRoute =
     pathUsesAgencyAccountWideApiScope(path)
     && isAgencyAccountOverviewDashboard(isBillingAccountOwner, isAgencyAccountOverview);
@@ -74,9 +76,12 @@ export function WorkspacePermissionGate({ path, requireCreate, children }: Works
     return <GateLoadingSkeleton />;
   }
 
+  const requiresCommittedWorkspace =
+    pathRequiresCommittedWorkspace(path) && !accountWideAgencyRoute;
+
   const resolvingWorkspace =
     needsWorkspaceSelection
-    && pathRequiresCommittedWorkspace(path)
+    && requiresCommittedWorkspace
     && workspaces.length > 0
     && activeWorkspaceId == null;
 
@@ -84,11 +89,11 @@ export function WorkspacePermissionGate({ path, requireCreate, children }: Works
     return <GateLoadingSkeleton />;
   }
 
-  if (needsWorkspaceSelection && pathRequiresCommittedWorkspace(path)) {
+  if (needsWorkspaceSelection && requiresCommittedWorkspace) {
     return (
       <GateMessage
         title="Select a workspace"
-        description="Choose a workspace from the header switcher (or open Workspaces) before using this page. Account overview shows rollups on the dashboard only."
+        description="Choose a workspace from the header switcher (or open Workspaces) before using this page. Or switch to Account overview for Product Explorer across all workspaces."
         primaryHref="/workspaces"
         primaryLabel="Go to workspaces"
       />
