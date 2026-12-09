@@ -15,8 +15,8 @@ export const IMPORT_LINK_MARKETPLACES: {
   {
     id: "amazon",
     label: "Import from Amazon",
-    placeholder: "https://amazon.com/dp/B0… or B0XXXXXXXX",
-    hint: "Amazon product URL or 10-character ASIN",
+    placeholder: "https://www.amazon.in/dp/B0…",
+    hint: "Paste the full Amazon product URL. Entering a product ASIN in this field does not work.",
   },
   {
     id: "shopify",

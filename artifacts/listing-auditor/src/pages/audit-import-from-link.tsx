@@ -84,9 +84,17 @@ export default function AuditImportFromLinkPage() {
     try {
       if (effectiveMarketplace === "amazon") {
         const parsed = parseListingFetchInput(trimmed);
-        // Prefer URL-only fetch when a product URL was pasted (keeps marketplace domain).
-        // ASIN-only input still sends { asin }.
-        fetchPayload = parsed.url ? { url: parsed.url } : { asin: parsed.asin };
+        if (!parsed.url) {
+          toast({
+            title: "Full product URL required",
+            description:
+              "Entering a product ASIN in this field does not work. Paste the full Amazon product link (for example https://www.amazon.in/dp/B0…).",
+            variant: "destructive",
+          });
+          return;
+        }
+        // URL-only fetch keeps the marketplace domain (e.g. amazon.in).
+        fetchPayload = { url: parsed.url };
       } else {
         fetchPayload = {
           url: /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`,
