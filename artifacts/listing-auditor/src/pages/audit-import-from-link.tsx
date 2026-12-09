@@ -51,9 +51,9 @@ function isUnusableFetchedListing(data: FetchedListing): boolean {
   ) {
     return true;
   }
-  const noImages = !(data.imageUrls?.length);
-  const noBullets = !(data.bulletPoints?.length);
-  return noImages && noBullets;
+  // Require images — Amazon soft-blocks often return title/bullets with an empty gallery.
+  if (!(data.imageUrls?.length)) return true;
+  return false;
 }
 
 export default function AuditImportFromLinkPage() {
@@ -163,7 +163,7 @@ export default function AuditImportFromLinkPage() {
             toast({
               title: "Could not import listing",
               description:
-                "Amazon returned incomplete product data. Paste the full product URL and try Fetch again.",
+                "Amazon returned incomplete product data (missing images or details). Paste the full product URL and try Fetch again.",
               variant: "destructive",
             });
             return;
