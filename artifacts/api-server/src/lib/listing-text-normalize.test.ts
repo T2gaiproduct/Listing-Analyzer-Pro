@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   isDescriptionDuplicatingBullets,
+  isDescriptionDuplicatingTitle,
   isJunkAmazonBullet,
   normalizeAmazonBulletPoints,
 } from "./listing-text-normalize.js";
@@ -62,5 +63,23 @@ describe("isDescriptionDuplicatingBullets", () => {
       "Mahmayi HF benches are designed for airports and clinics. "
       + "Order matching units for larger waiting rooms.";
     assert.equal(isDescriptionDuplicatingBullets(description, bullets), false);
+  });
+});
+
+describe("isDescriptionDuplicatingTitle", () => {
+  it("rejects meta/title chrome used as description", () => {
+    const title =
+      "Mawa Pistachio Nuts Salted & Roasted 1kg | Crunchy Dry Fruits | No added oil or Preservatives | 100% Natural crunchy snacks | Rich source of Plant Protein| Resealable Zipper pouch | 1kg : Amazon.ae: Grocery";
+    const description =
+      "Mawa Pistachio Nuts Salted & Roasted 1kg | Crunchy Dry Fruits | No added oil or Preservatives | 100% Natural crunchy snacks | Rich source of Plant Protein| Resealable Zipper pouch | 1kg";
+    assert.equal(isDescriptionDuplicatingTitle(description, title), true);
+  });
+
+  it("keeps real prose descriptions", () => {
+    const title = "Mawa Pistachio Nuts Salted & Roasted 1kg";
+    const description =
+      "Salted and roasted pistachio nuts with no added oil or preservatives. "
+      + "Packed in a resealable zipper pouch for lasting freshness.";
+    assert.equal(isDescriptionDuplicatingTitle(description, title), false);
   });
 });

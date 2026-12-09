@@ -7,6 +7,7 @@ import {
   normalizeAmazonDescription,
   isJunkAmazonBullet,
   isDescriptionDuplicatingBullets,
+  isDescriptionDuplicatingTitle,
   isJunkAmazonDescription,
 } from "./listing-text-normalize.js";
 
@@ -243,18 +244,9 @@ function extractAmazonDescription($: cheerio.CheerioAPI): string | null {
     }
   }
 
-  // Do NOT fall back to feature bullets here — those belong in bulletPoints only.
-  // Copying them into description makes Build Brand / Content show the same text twice.
-
-  // Never use Amazon.com chrome meta ("Amazon.com : Title : Category") as description.
-  if (parts.length === 0) {
-    const metaDesc = cleanAmazonDocumentTitle(
-      $('meta[name="description"]').attr("content")?.trim() || "",
-    );
-    if (metaDesc && !isJunkAmazonDescription(metaDesc) && !/^Amazon\./i.test(metaDesc)) {
-      pushPart(metaDesc);
-    }
-  }
+  // Do NOT fall back to feature bullets or meta[name=description] here.
+  // Meta description on Amazon is usually the product title (+ marketplace chrome),
+  // which made Import Content show the same text under Title and Description.
 
   const joined = parts.join("\n\n").slice(0, 12000);
   return normalizeAmazonDescription(joined);
@@ -628,9 +620,12 @@ function parseAmazonHtml(html: string, asin: string): FetchedListing {
   const cleanTitle = cleanAmazonListingLine(title, 1000);
   const cleanProductName = cleanAmazonListingLine(productName, 160) || cleanTitle.slice(0, 80) || "Product";
 
-  // Keep description independent of bullets so Content doesn't duplicate "About this item".
+  // Keep description independent of bullets/title so Content doesn't duplicate fields.
   let description = extractAmazonDescription($);
-  if (isDescriptionDuplicatingBullets(description, normalizedBullets)) {
+  if (
+    isDescriptionDuplicatingBullets(description, normalizedBullets)
+    || isDescriptionDuplicatingTitle(description, cleanTitle)
+  ) {
     description = null;
   }
 
@@ -707,8 +702,12 @@ function mergeFetchedListings(primary: FetchedListing, secondary: FetchedListing
     return best;
   };
 
+  const cleanMergedTitle = cleanAmazonListingLine(title, 1000) || title;
   let description = pickDesc(primary.description, secondary.description);
-  if (isDescriptionDuplicatingBullets(description, bulletPoints)) {
+  if (
+    isDescriptionDuplicatingBullets(description, bulletPoints)
+    || isDescriptionDuplicatingTitle(description, cleanMergedTitle)
+  ) {
     description = null;
   }
 
@@ -716,7 +715,7 @@ function mergeFetchedListings(primary: FetchedListing, secondary: FetchedListing
     productName: cleanAmazonListingLine(productName, 160) || productName,
     asin: primary.asin || secondary.asin,
     category: primary.category || secondary.category,
-    title: cleanAmazonListingLine(title, 1000) || title,
+    title: cleanMergedTitle,
     bulletPoints,
     imageUrls: imageUrls.slice(0, 15),
     targetKeywords: extractKeywordsFromListing(title, bulletPoints),
@@ -1109,6 +1108,7 @@ export async function scrapeAmazonProductDescription(opts: {
     cached?.description?.trim()
     && !isJunkAmazonDescription(cached.description)
     && !isDescriptionDuplicatingBullets(cached.description, cached.bulletPoints)
+    && !isDescriptionDuplicatingTitle(cached.description, cached.title)
   ) {
     return cached.description.trim();
   }
@@ -1124,10 +1124,12 @@ export async function scrapeAmazonProductDescription(opts: {
       try {
         const html = await fetchAmazonPage(asin, cookies, domain, pathStyle);
         const $ = cheerio.load(html);
+        const title = extractAmazonTitle($);
         const description = extractAmazonDescription($);
         if (
           description?.trim()
           && !isJunkAmazonDescription(description)
+          && !isDescriptionDuplicatingTitle(description, title)
         ) {
           return description.trim();
         }
