@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link2, Loader2, ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { UPLOAD_TAB_FIELD_CLASS } from "@/components/build-brand-upload-attributes-section";
@@ -39,6 +39,23 @@ import {
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
+/** Soft-block / chrome pages must not be shown as a successful import. */
+function isUnusableFetchedListing(data: FetchedListing): boolean {
+  const title = (data.title || data.productName || "").replace(/\s+/g, " ").trim().toLowerCase();
+  if (!title || title.length < 8) return true;
+  if (
+    title === "product gallery"
+    || title === "product description"
+    || title === "customer reviews"
+    || title.startsWith("product gallery")
+  ) {
+    return true;
+  }
+  const noImages = !(data.imageUrls?.length);
+  const noBullets = !(data.bulletPoints?.length);
+  return noImages && noBullets;
+}
+
 export default function AuditImportFromLinkPage() {
   const [, nav] = useLocation();
   const search = useSearch();
@@ -56,12 +73,39 @@ export default function AuditImportFromLinkPage() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [listing, setListing] = useState<FetchedListing | null>(null);
   const [saving, setSaving] = useState(false);
+  /** Bumped when the URL changes or a new fetch starts — ignore stale responses. */
+  const fetchGeneration = useRef(0);
 
   const marketplaceMeta = IMPORT_LINK_MARKETPLACES.find((m) => m.id === marketplace)!;
+  const isFetching = fetchListing.isPending;
+
+  function clearFetchedResult() {
+    setListing(null);
+    setSourceUrl("");
+  }
+
+  function onProductLinkChange(next: string) {
+    setUrl(next);
+    // New link = new fetch context; drop previous preview and invalidate in-flight results.
+    fetchGeneration.current += 1;
+    clearFetchedResult();
+    if (!fetchListing.isPending) {
+      fetchListing.reset();
+    }
+    const detected = detectImportMarketplaceFromUrl(next);
+    if (detected && detected !== marketplace) {
+      setMarketplace(detected);
+    }
+  }
 
   function handleFetch() {
     const trimmed = url.trim();
-    if (!trimmed || fetchListing.isPending) return;
+    if (!trimmed || isFetching) return;
+
+    // Always start clean so a second product after a success/failure works reliably.
+    clearFetchedResult();
+    fetchListing.reset();
+    const generation = ++fetchGeneration.current;
 
     const detected = detectImportMarketplaceFromUrl(trimmed);
     const effectiveMarketplace = detected ?? marketplace;
@@ -113,14 +157,31 @@ export default function AuditImportFromLinkPage() {
       { data: fetchPayload },
       {
         onSuccess: (data) => {
+          if (generation !== fetchGeneration.current) return;
+          if (isUnusableFetchedListing(data)) {
+            clearFetchedResult();
+            toast({
+              title: "Could not import listing",
+              description:
+                "Amazon returned incomplete product data. Paste the full product URL and try Fetch again.",
+              variant: "destructive",
+            });
+            return;
+          }
           setListing(data);
           setSourceUrl(trimmed);
         },
         onError: (err) => {
-          setListing(null);
+          if (generation !== fetchGeneration.current) return;
+          clearFetchedResult();
+          const description = err instanceof ApiFetchError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Check the link and try again.";
           toast({
             title: "Could not import listing",
-            description: err instanceof Error ? err.message : "Check the link and try again.",
+            description,
             variant: "destructive",
           });
         },
@@ -251,28 +312,24 @@ export default function AuditImportFromLinkPage() {
                 <Input
                   id="import-url"
                   value={url}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setUrl(next);
-                    setListing(null);
-                    const detected = detectImportMarketplaceFromUrl(next);
-                    if (detected && detected !== marketplace) {
-                      setMarketplace(detected);
-                    }
-                  }}
+                  onChange={(e) => onProductLinkChange(e.target.value)}
                   placeholder={marketplaceMeta.placeholder}
                   className={cn(UPLOAD_TAB_FIELD_CLASS, "h-11 sm:h-12 flex-1 text-sm")}
+                  disabled={isFetching}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") handleFetch();
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleFetch();
+                    }
                   }}
                 />
                 <Button
                   type="button"
                   className="h-11 shrink-0 bg-gradient-to-r from-orange-500 to-amber-500 px-5 text-white hover:from-orange-600 hover:to-amber-600 sm:h-12"
-                  disabled={!url.trim() || fetchListing.isPending}
+                  disabled={!url.trim() || isFetching}
                   onClick={handleFetch}
                 >
-                  {fetchListing.isPending ? (
+                  {isFetching ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                       Fetching…
