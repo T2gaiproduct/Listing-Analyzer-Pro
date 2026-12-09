@@ -150,7 +150,7 @@ function extractImagesFromCatalogPayload(payload: {
     if (byVariant !== 0) return byVariant;
     return (b.height * b.width) - (a.height * a.width);
   });
-  return collected.map((img) => img.link).slice(0, 9);
+  return collected.map((img) => img.link).slice(0, 15);
 }
 
 function pickSummaryForMarketplace(
@@ -294,25 +294,37 @@ export async function enrichAmazonListingFromCatalog(opts: {
   );
 
   let title = opts.listing.title;
-  if (!title?.trim() && typeof summary?.itemName === "string") {
-    title = cleanAmazonListingLine(summary.itemName, 500);
+  if (typeof summary?.itemName === "string") {
+    const catalogTitle = cleanAmazonListingLine(summary.itemName, 1000);
+    if (catalogTitle && (!title?.trim() || catalogTitle.length > title.length + 10)) {
+      title = catalogTitle;
+    }
   }
 
   let bulletPoints = opts.listing.bulletPoints ?? [];
-  if (bulletPoints.length === 0) {
-    bulletPoints = extractBulletsFromCatalogAttributes(catalogPayload.attributes);
+  const catalogBullets = extractBulletsFromCatalogAttributes(catalogPayload.attributes);
+  if (catalogBullets.length > bulletPoints.length) {
+    bulletPoints = normalizeAmazonBulletPoints([...bulletPoints, ...catalogBullets]);
   }
 
   let imageUrls = opts.listing.imageUrls ?? [];
   const catalogImages = extractImagesFromCatalogPayload(catalogPayload);
-  // Prefer catalog gallery when scrape returned none or only a weak single thumb.
-  if (catalogImages.length > 0 && imageUrls.length < Math.min(3, catalogImages.length)) {
+  // Prefer catalog gallery when scrape returned none or a thin gallery.
+  if (catalogImages.length > imageUrls.length) {
     imageUrls = catalogImages;
   }
 
   let description = opts.listing.description;
-  if (!description) {
-    description = descriptionFromCatalogAttributes(catalogPayload.attributes);
+  const catalogDescription = descriptionFromCatalogAttributes(catalogPayload.attributes);
+  if (
+    catalogDescription
+    && (
+      !description
+      || description.length + 40 < catalogDescription.length
+      || /^Amazon\./i.test(description)
+    )
+  ) {
+    description = catalogDescription;
   }
 
   const attributesSource: "sp_api_catalog" | "scrape" | "mixed" =

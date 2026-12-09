@@ -59,20 +59,24 @@ export function normalizeAmazonBulletPoints(bullets: string[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of bullets) {
-    const line = cleanAmazonListingLine(raw, 400);
+    const line = cleanAmazonListingLine(raw, 600);
     if (!line || isJunkAmazonBullet(line)) continue;
     const key = line.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(line);
   }
-  return out.slice(0, 7);
+  // Amazon listings often have 5–10 bullets; keep the full useful set.
+  return out.slice(0, 12);
 }
 
 /** Reject Amazon A+ embedded CSS/JS and other non-prose scraped into description fields. */
 export function isJunkAmazonDescription(text: string): boolean {
   const line = text.trim();
   if (line.length < 20) return true;
+  // Meta / document chrome masquerading as product description.
+  if (/^Amazon\.[a-z.]+\s*:/i.test(line)) return true;
+  if (/^Buy\s+.+\s+online/i.test(line)) return true;
   if (/\.aplus-v2\b|\.premium-aplus-module\b|\.aplus-module\b/i.test(line)) return true;
   if (/function\s*\(\s*\)/i.test(line) || /\bfunction\s+logShoppableMetrics/i.test(line)) return true;
   if (/\bwindow\.(ue|Amazon)\b/i.test(line)) return true;
@@ -89,7 +93,7 @@ export function isJunkAmazonDescription(text: string): boolean {
 
 export function normalizeAmazonDescription(text: string | null | undefined): string | null {
   if (!text?.trim()) return null;
-  const cleaned = cleanAmazonListingLine(text, 8000);
+  const cleaned = cleanAmazonListingLine(text, 12000);
   if (!cleaned || isJunkAmazonDescription(cleaned)) return null;
   return cleaned;
 }
@@ -100,13 +104,16 @@ export function normalizeAmazonAttributes(
   const out: Array<{ attribute: string; value: string }> = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    const attribute = cleanAmazonListingLine(row.attribute, 120);
-    const value = cleanAmazonListingLine(row.value, 500);
+    const attribute = cleanAmazonListingLine(row.attribute, 160);
+    const value = cleanAmazonListingLine(
+      row.value.replace(/[\u200e\u200f\u202a-\u202e]/g, ""),
+      800,
+    );
     if (!attribute || !value) continue;
     const key = attribute.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ attribute, value });
   }
-  return out.slice(0, 40);
+  return out.slice(0, 80);
 }
