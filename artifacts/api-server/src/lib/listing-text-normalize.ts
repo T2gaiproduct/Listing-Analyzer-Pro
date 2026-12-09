@@ -103,6 +103,26 @@ export function normalizeAmazonBulletPoints(bullets: string[]): string[] {
   return out.slice(0, 12);
 }
 
+/** True when description is just "About this item" bullets glued together (would duplicate UI). */
+export function isDescriptionDuplicatingBullets(
+  description: string | null | undefined,
+  bullets: string[] | null | undefined,
+): boolean {
+  const desc = cleanAmazonListingLine(description || "", 12000).toLowerCase();
+  const list = (bullets ?? []).map((b) => cleanAmazonListingLine(b, 600)).filter(Boolean);
+  if (!desc || list.length === 0) return false;
+
+  const joinedNn = list.join("\n\n").toLowerCase();
+  const joinedSpace = list.join(" ").toLowerCase();
+  if (desc === joinedNn || desc === joinedSpace) return true;
+
+  const hits = list.filter((b) => {
+    const needle = b.toLowerCase().slice(0, Math.min(48, b.length));
+    return needle.length >= 12 && desc.includes(needle);
+  }).length;
+  return hits >= Math.max(2, Math.ceil(list.length * 0.7));
+}
+
 /** Reject Amazon A+ embedded CSS/JS and other non-prose scraped into description fields. */
 export function isJunkAmazonDescription(text: string): boolean {
   const line = text.trim();

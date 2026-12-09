@@ -1,6 +1,7 @@
 import type { FetchedListing, FetchedListingAttribute } from "./amazon-fetcher.js";
 import {
   cleanAmazonListingLine,
+  isDescriptionDuplicatingBullets,
   normalizeAmazonAttributes,
   normalizeAmazonBulletPoints,
   normalizeAmazonDescription,
@@ -249,8 +250,11 @@ export async function fetchAmazonListingFromCatalog(opts: {
   const bulletPoints = extractBulletsFromCatalogAttributes(catalogPayload.attributes);
   const imageUrls = extractImagesFromCatalogPayload(catalogPayload);
   const attributes = catalogAttributesToRows(catalogPayload.attributes);
-  const description = descriptionFromCatalogAttributes(catalogPayload.attributes)
-    ?? (bulletPoints.length > 0 ? normalizeAmazonDescription(bulletPoints.join("\n")) : null);
+  // Keep catalog description independent of bullet_point attributes (avoid Content duplication).
+  let description = descriptionFromCatalogAttributes(catalogPayload.attributes);
+  if (isDescriptionDuplicatingBullets(description, bulletPoints)) {
+    description = null;
+  }
   const productName = title.split(",")[0]?.trim() || title.slice(0, 60);
 
   return {
@@ -338,12 +342,15 @@ export async function enrichAmazonListingFromCatalog(opts: {
         ? "sp_api_catalog"
         : "mixed";
 
+  const mergedDescription = description ?? opts.listing.description;
   return {
     ...opts.listing,
     title: title || opts.listing.title,
     bulletPoints,
     imageUrls,
-    description: description ?? opts.listing.description,
+    description: isDescriptionDuplicatingBullets(mergedDescription, bulletPoints)
+      ? null
+      : mergedDescription,
     attributes: mergedAttrs,
     attributesSource: catalogAttrs.length > 0 ? attributesSource : undefined,
   };
