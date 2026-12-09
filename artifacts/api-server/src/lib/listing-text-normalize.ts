@@ -10,6 +10,32 @@ const JUNK_BULLET_PATTERNS = [
   /^click to open/i,
   /^visit the/i,
   /^sponsored/i,
+  // Warranty / protection-plan / returns chrome scraped from wrong page sections (esp. amazon.ae).
+  /\baccidental damage plan\b/i,
+  /\bextended warranty\b/i,
+  /\bprotection plan\b/i,
+  /\bdigital(?:ly)? fulfilled\b/i,
+  /\bno physical kit\b/i,
+  /\bcracked screens?\b/i,
+  /\bbuyer\/?seller messages\b/i,
+  /\bgo to orders\b/i,
+  /\bselect a refund method\b/i,
+  /\boriginal packaging\b/i,
+  /\bamazon gift coupon\b/i,
+  /\binternational coverage\b/i,
+  /\bunlimited number of claims\b/i,
+  /\bhelpline\b/i,
+  /\bprice in (uae|ksa|india|uk|usa)\b/i,
+  /\bfree returns?\b/i,
+  /\breturn (this|the) item\b/i,
+  /\bshipping (rates?|details|and returns)\b/i,
+  /\bcust(omer)? service\b.*\b(call|phone|hotline)\b/i,
+  /^\s*whats?\s*covered\b/i,
+  /^\s*delivery\s*&\s*claim\b/i,
+  /^\s*validity\b/i,
+  /^\s*fulfillment\b/i,
+  /\bplan will be digitally\b/i,
+  /\bnew devices or appliances\b/i,
 ];
 
 export function decodeHtmlEntities(text: string): string {
@@ -50,6 +76,13 @@ export function isJunkAmazonBullet(text: string): boolean {
   if (JUNK_BULLET_PATTERNS.some((re) => re.test(line))) return true;
   if (/^colour\s*:?\s*$/i.test(line)) return true;
   if (/^color\s*:?\s*$/i.test(line)) return true;
+  // Warranty add-on / policy blocks are often long legalistic paragraphs, not product features.
+  if (
+    /\b(warranty|protection plan|damage plan|refund|return policy|claim)\b/i.test(line)
+    && /\b(amazon|plan|months?|repair|replacement|reimbursement)\b/i.test(line)
+  ) {
+    return true;
+  }
   const alpha = line.replace(/[^a-zA-Z]/g, "");
   if (alpha.length < 4) return true;
   return false;
