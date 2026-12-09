@@ -39,6 +39,33 @@ export function isDescriptionDuplicatingBullets(
   return hits >= Math.max(2, Math.ceil(list.length * 0.7));
 }
 
+function normalizeForTitleCompare(text: string): string {
+  return cleanListingDisplayText(text || "")
+    .toLowerCase()
+    .replace(/\s*[:|]\s*amazon\.[a-z.]+.*$/i, "")
+    .replace(/\s*[:|]\s*(grocery|electronics|home|kitchen|beauty|fashion)\s*$/i, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Hide description when it is basically the product title (meta/og chrome). */
+export function isDescriptionDuplicatingTitle(
+  description: string | null | undefined,
+  title: string | null | undefined,
+): boolean {
+  const desc = normalizeForTitleCompare(description || "");
+  const ttl = normalizeForTitleCompare(title || "");
+  if (!desc || !ttl || desc.length < 20) return false;
+  if (desc === ttl) return true;
+  if (desc.startsWith(ttl) || ttl.startsWith(desc)) {
+    const longer = Math.max(desc.length, ttl.length);
+    const shorter = Math.min(desc.length, ttl.length);
+    if (shorter / longer >= 0.85) return true;
+  }
+  return false;
+}
+
 export function cleanListingDisplayText(text: string): string {
   const decoded = text
     .replace(/&nbsp;/gi, " ")
