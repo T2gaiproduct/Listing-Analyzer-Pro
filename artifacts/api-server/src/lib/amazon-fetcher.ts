@@ -1078,3 +1078,64 @@ export async function fetchListing(input: { asin?: string; url?: string }): Prom
   if (input.url) return fetchListingByUrl(input.url);
   throw new Error("Either asin or url must be provided");
 }
+
+/**
+ * Lightweight scrape for Product description / A+ prose only.
+ * Used when SP-API/catalog already supplied title/bullets/images but no description.
+ * Does not fall back to feature bullets (those stay in bulletPoints).
+ */
+export async function scrapeAmazonProductDescription(opts: {
+  asin: string;
+  domain?: string;
+  url?: string;
+}): Promise<string | null> {
+  const asin = opts.asin.trim().toUpperCase();
+  if (!isValidAsin(asin)) return null;
+
+  let domain = (opts.domain || "").trim().toLowerCase();
+  if (!domain && opts.url?.trim()) {
+    try {
+      const resolved = await resolveAmazonUrlForAsin(opts.url);
+      domain = extractMarketplaceDomain(resolved);
+    } catch {
+      domain = "amazon.com";
+    }
+  }
+  if (!domain) domain = "amazon.com";
+
+  // Prefer a fresh full-listing cache hit that already has a real description.
+  const cached = readAmazonScrapeCache(asin, domain, { allowStale: true });
+  if (
+    cached?.description?.trim()
+    && !isJunkAmazonDescription(cached.description)
+    && !isDescriptionDuplicatingBullets(cached.description, cached.bulletPoints)
+  ) {
+    return cached.description.trim();
+  }
+
+  const attemptBudget = { remaining: 8 };
+  const pathStyles: AmazonPathStyle[] = ["desktop", "product", "mobile"];
+
+  for (let round = 0; round < 2; round++) {
+    const cookies = await getSessionCookies(domain);
+    for (const pathStyle of pathStyles) {
+      if (attemptBudget.remaining <= 0) break;
+      attemptBudget.remaining -= 1;
+      try {
+        const html = await fetchAmazonPage(asin, cookies, domain, pathStyle);
+        const $ = cheerio.load(html);
+        const description = extractAmazonDescription($);
+        if (
+          description?.trim()
+          && !isJunkAmazonDescription(description)
+        ) {
+          return description.trim();
+        }
+      } catch {
+        // Soft-block / captcha / 404 — try next style/round.
+      }
+    }
+  }
+
+  return null;
+}
