@@ -17,6 +17,28 @@ export function displayListingDescription(text: string | null | undefined): stri
   return cleanListingDisplayText(trimmed);
 }
 
+/** Hide description when it is just the bullet list glued together (duplicate Content panel). */
+export function isDescriptionDuplicatingBullets(
+  description: string | null | undefined,
+  bullets: string[] | null | undefined,
+): boolean {
+  const desc = cleanListingDisplayText(description || "").toLowerCase();
+  const list = (bullets ?? [])
+    .map((b) => cleanListingDisplayText(b))
+    .filter(Boolean);
+  if (!desc || list.length === 0) return false;
+
+  const joinedNn = list.join("\n\n").toLowerCase();
+  const joinedSpace = list.join(" ").toLowerCase();
+  if (desc === joinedNn || desc === joinedSpace) return true;
+
+  const hits = list.filter((b) => {
+    const needle = b.toLowerCase().slice(0, Math.min(48, b.length));
+    return needle.length >= 12 && desc.includes(needle);
+  }).length;
+  return hits >= Math.max(2, Math.ceil(list.length * 0.7));
+}
+
 export function cleanListingDisplayText(text: string): string {
   const decoded = text
     .replace(/&nbsp;/gi, " ")

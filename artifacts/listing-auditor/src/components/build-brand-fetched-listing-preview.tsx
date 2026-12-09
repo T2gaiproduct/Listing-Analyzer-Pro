@@ -2,7 +2,10 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { FetchedListing } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
-import { displayListingDescription } from "@/lib/listing-display-sanitize";
+import {
+  displayListingDescription,
+  isDescriptionDuplicatingBullets,
+} from "@/lib/listing-display-sanitize";
 import { Button } from "@/components/ui/button";
 
 type PreviewTab = "content" | "attributes";
@@ -19,9 +22,12 @@ export function BuildBrandFetchedListingPreview({
   const [activeImage, setActiveImage] = useState(0);
   const bullets = listing.bulletPoints?.filter(Boolean) ?? [];
   const attributes = listing.attributes?.filter((r) => r.attribute?.trim() && r.value?.trim()) ?? [];
+  const rawDescription = displayListingDescription(listing.description);
+  // Never paste bullets into Description — Content already has a Bullet points section.
   const descriptionText =
-    displayListingDescription(listing.description) ??
-    (bullets.length > 0 ? bullets.join("\n\n") : null);
+    rawDescription && !isDescriptionDuplicatingBullets(rawDescription, bullets)
+      ? rawDescription
+      : null;
 
   const mainImage = images[activeImage] ?? images[0];
 
@@ -110,14 +116,16 @@ export function BuildBrandFetchedListingPreview({
                   </p>
                   <p className="text-sm font-semibold text-foreground leading-snug">{listing.title}</p>
                 </section>
-                <section className="rounded-xl border border-border bg-card p-4">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
-                    Description
-                  </p>
-                  <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
-                    {descriptionText || "No description provided."}
-                  </p>
-                </section>
+                {descriptionText ? (
+                  <section className="rounded-xl border border-border bg-card p-4">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+                      Description
+                    </p>
+                    <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                      {descriptionText}
+                    </p>
+                  </section>
+                ) : null}
                 <section className="rounded-xl border border-border bg-card p-4">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
                     Bullet points

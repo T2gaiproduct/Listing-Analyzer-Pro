@@ -4,6 +4,7 @@ import {
   extractAsinFromUrl,
   fetchListingByAsin,
   fetchListingByUrl,
+  scrapeAmazonProductDescription,
   type FetchedListing,
   type FetchedListingAttribute,
 } from "./amazon-fetcher";
@@ -13,6 +14,10 @@ import {
   resolveMarketplaceCodeForAmazonListing,
 } from "./amazon-catalog-listing.js";
 import { resolveAmazonConnectionForWorkspace } from "./resolve-amazon-settings.js";
+import {
+  isDescriptionDuplicatingBullets,
+  isJunkAmazonDescription,
+} from "./listing-text-normalize.js";
 
 export type { FetchedListing, FetchedListingAttribute };
 import { normalizeShopifyTags } from "./shopify-product-sync.js";
@@ -905,6 +910,42 @@ export type FetchListingSpApiContext = {
   req?: Request;
 };
 
+function listingHasUsableAmazonDescription(listing: FetchedListing): boolean {
+  const description = listing.description?.trim();
+  if (!description || isJunkAmazonDescription(description)) return false;
+  if (isDescriptionDuplicatingBullets(description, listing.bulletPoints)) return false;
+  return true;
+}
+
+/**
+ * SP-API/catalog often returns title/bullets/images without product_description.
+ * Backfill real Product description / A+ prose from the Amazon HTML page only
+ * (never copy feature bullets into description).
+ */
+async function backfillAmazonDescriptionFromHtml(
+  listing: FetchedListing,
+  opts: { asin?: string; url?: string },
+): Promise<FetchedListing> {
+  if (listingHasUsableAmazonDescription(listing)) return listing;
+
+  const asin = (opts.asin || listing.asin || "").trim().toUpperCase();
+  if (!isAmazonAsin(asin)) return listing;
+
+  try {
+    const description = await scrapeAmazonProductDescription({
+      asin,
+      url: opts.url,
+    });
+    if (!description) return listing;
+    if (isDescriptionDuplicatingBullets(description, listing.bulletPoints)) {
+      return listing;
+    }
+    return { ...listing, description };
+  } catch {
+    return listing;
+  }
+}
+
 async function enrichAmazonListingIfConnected(
   listing: FetchedListing,
   opts: { url?: string; spApi?: FetchListingSpApiContext },
@@ -994,9 +1035,14 @@ async function fetchAmazonListingWithCaptchaFallback(input: {
       spApi: input.spApi,
     });
     if (viaSpApi) {
-      return enrichAmazonListingIfConnected(viaSpApi, {
+      const enriched = await enrichAmazonListingIfConnected(viaSpApi, {
         url: marketplaceUrl,
         spApi: input.spApi,
+      });
+      // Catalog often omits product_description even when the PDP has one.
+      return backfillAmazonDescriptionFromHtml(enriched, {
+        asin: resolvedAsin,
+        url: marketplaceUrl,
       });
     }
   }
@@ -1007,9 +1053,13 @@ async function fetchAmazonListingWithCaptchaFallback(input: {
     const listing = resolvedUrl
       ? await fetchListingByUrl(resolvedUrl)
       : await fetchListingByAsin(resolvedAsin || input.asin!.trim());
-    return enrichAmazonListingIfConnected(listing, {
+    const enriched = await enrichAmazonListingIfConnected(listing, {
       url: marketplaceUrl,
       spApi: input.spApi,
+    });
+    return backfillAmazonDescriptionFromHtml(enriched, {
+      asin: resolvedAsin || listing.asin,
+      url: marketplaceUrl,
     });
   } catch (err) {
     // Scrape failed (CAPTCHA, 404, parse) — fall back to SP-API when connected.
@@ -1020,9 +1070,13 @@ async function fetchAmazonListingWithCaptchaFallback(input: {
         spApi: input.spApi,
       });
       if (viaSpApi) {
-        return enrichAmazonListingIfConnected(viaSpApi, {
+        const enriched = await enrichAmazonListingIfConnected(viaSpApi, {
           url: marketplaceUrl,
           spApi: input.spApi,
+        });
+        return backfillAmazonDescriptionFromHtml(enriched, {
+          asin: resolvedAsin,
+          url: marketplaceUrl,
         });
       }
     }
