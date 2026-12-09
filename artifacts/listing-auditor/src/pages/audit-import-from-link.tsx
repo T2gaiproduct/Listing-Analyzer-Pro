@@ -102,9 +102,15 @@ export default function AuditImportFromLinkPage() {
     const trimmed = url.trim();
     if (!trimmed || isFetching) return;
 
-    // Always start clean so a second product after a success/failure works reliably.
-    clearFetchedResult();
-    fetchListing.reset();
+    const sameProductRefetch =
+      Boolean(listing)
+      && sourceUrl.trim().toLowerCase() === trimmed.toLowerCase();
+
+    // Keep the previous preview while re-fetching the same URL so a soft-block
+    // on the second click does not wipe a successful first result.
+    if (!sameProductRefetch) {
+      clearFetchedResult();
+    }
     const generation = ++fetchGeneration.current;
 
     const detected = detectImportMarketplaceFromUrl(trimmed);
@@ -159,11 +165,13 @@ export default function AuditImportFromLinkPage() {
         onSuccess: (data) => {
           if (generation !== fetchGeneration.current) return;
           if (isUnusableFetchedListing(data)) {
-            clearFetchedResult();
+            // Keep the prior good preview when re-fetching the same product.
+            if (!sameProductRefetch) clearFetchedResult();
             toast({
               title: "Could not import listing",
-              description:
-                "Amazon returned incomplete product data (missing images or details). Paste the full product URL and try Fetch again.",
+              description: sameProductRefetch
+                ? "Amazon returned incomplete data on retry. Your previous fetch is still shown — try again in a moment."
+                : "Amazon returned incomplete product data (missing images or details). Paste the full product URL and try Fetch again.",
               variant: "destructive",
             });
             return;
@@ -173,7 +181,7 @@ export default function AuditImportFromLinkPage() {
         },
         onError: (err) => {
           if (generation !== fetchGeneration.current) return;
-          clearFetchedResult();
+          if (!sameProductRefetch) clearFetchedResult();
           const description = err instanceof ApiFetchError
             ? err.message
             : err instanceof Error
@@ -181,7 +189,9 @@ export default function AuditImportFromLinkPage() {
               : "Check the link and try again.";
           toast({
             title: "Could not import listing",
-            description,
+            description: sameProductRefetch
+              ? `${description} Your previous fetch is still shown.`
+              : description,
             variant: "destructive",
           });
         },
