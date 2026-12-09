@@ -203,7 +203,7 @@ export default function AuditImportFromLinkPage() {
         category: listing.category ?? undefined,
         asin: listing.asin || undefined,
         productDescription: listing.description ?? undefined,
-        importAttributes: (listing.attributes ?? []).slice(0, 40),
+        importAttributes: (listing.attributes ?? []).slice(0, 80),
         sourceListingUrl: sourceUrl.trim() || undefined,
         projectOrigin: fromAuditListing
           ? PROJECT_ORIGIN_AUDIT_LISTING

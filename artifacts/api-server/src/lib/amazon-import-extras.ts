@@ -20,7 +20,7 @@ export function readImportAttributesFromBody(body: unknown): ImportAttributeRow[
       : "";
     if (attribute && value) rows.push({ attribute, value });
   }
-  return rows.slice(0, 40);
+  return rows.slice(0, 80);
 }
 
 export async function persistAmazonImportExtras(

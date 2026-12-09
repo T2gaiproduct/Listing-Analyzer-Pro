@@ -235,20 +235,32 @@ function extractAmazonDescription($: cheerio.CheerioAPI): string | null {
       "#aplus .premium-aplus-module li",
       "#aplus_feature_div .aplus-module p",
       "#aplus_feature_div .premium-aplus-module p",
+      "#aplus_feature_div .a-spacing-base",
     ];
     for (const selector of aplusSelectors) {
       $(selector).each((_, el) => pushPart($(el).text()));
     }
   }
 
+  // "About this item" bullets are real product copy when #productDescription is empty.
+  if (parts.length === 0) {
+    $("#feature-bullets ul li span.a-list-item, #feature-bullets .a-list-item").each((_, el) => {
+      const text = cleanAmazonListingLine($(el).text(), 600);
+      if (text && !isJunkAmazonBullet(text)) pushPart(text);
+    });
+  }
+
+  // Never use Amazon.com chrome meta ("Amazon.com : Title : Category") as description.
   if (parts.length === 0) {
     const metaDesc = cleanAmazonDocumentTitle(
       $('meta[name="description"]').attr("content")?.trim() || "",
     );
-    if (metaDesc) pushPart(metaDesc);
+    if (metaDesc && !isJunkAmazonDescription(metaDesc) && !/^Amazon\./i.test(metaDesc)) {
+      pushPart(metaDesc);
+    }
   }
 
-  const joined = parts.join("\n\n").slice(0, 8000);
+  const joined = parts.join("\n\n").slice(0, 12000);
   return normalizeAmazonDescription(joined);
 }
 
@@ -305,14 +317,14 @@ function extractAmazonTitle($: cheerio.CheerioAPI): string {
   ];
 
   for (const raw of candidates) {
-    const title = cleanAmazonListingLine(raw || "", 500);
+    const title = cleanAmazonListingLine(raw || "", 1000);
     if (title && !isJunkAmazonTitle(title)) return title;
   }
 
   let fallback = "";
   $("h1").each((_, el) => {
     if (fallback) return;
-    const title = cleanAmazonListingLine($(el).text(), 500);
+    const title = cleanAmazonListingLine($(el).text(), 1000);
     if (title && !isJunkAmazonTitle(title)) fallback = title;
   });
   return fallback;
@@ -439,7 +451,17 @@ function extractAmazonImageUrls(html: string, $: cheerio.CheerioAPI): string[] {
     return 1;
   };
 
-  return [...imageUrls].sort((a, b) => score(b) - score(a)).slice(0, 9);
+  // Dedupe by Amazon media id (I/XXXX) so size variants don't crowd out gallery shots.
+  const byMediaId = new Map<string, string>();
+  const ordered: string[] = [];
+  for (const url of [...imageUrls].sort((a, b) => score(b) - score(a))) {
+    const idMatch = url.match(/\/images\/I\/([A-Za-z0-9+_-]+)/i);
+    const key = idMatch?.[1]?.replace(/\._.+$/, "") || url;
+    if (byMediaId.has(key)) continue;
+    byMediaId.set(key, url);
+    ordered.push(url);
+  }
+  return ordered.slice(0, 15);
 }
 
 function parseAmazonHtml(html: string, asin: string): FetchedListing {
@@ -449,20 +471,20 @@ function parseAmazonHtml(html: string, asin: string): FetchedListing {
 
   const bulletPoints: string[] = [];
   $("#feature-bullets ul li span.a-list-item").each((_, el) => {
-    const text = cleanAmazonListingLine($(el).text(), 400);
+    const text = cleanAmazonListingLine($(el).text(), 600);
     if (text && !isJunkAmazonBullet(text)) bulletPoints.push(text);
   });
 
   if (bulletPoints.length === 0) {
     $("#feature-bullets .a-list-item").each((_, el) => {
-      const text = cleanAmazonListingLine($(el).text(), 400);
+      const text = cleanAmazonListingLine($(el).text(), 600);
       if (text && !isJunkAmazonBullet(text)) bulletPoints.push(text);
     });
   }
 
   if (bulletPoints.length === 0) {
     $("span.a-list-item").each((_, el) => {
-      const text = cleanAmazonListingLine($(el).text(), 400);
+      const text = cleanAmazonListingLine($(el).text(), 600);
       if (text && !isJunkAmazonBullet(text)) bulletPoints.push(text);
     });
   }
@@ -485,9 +507,11 @@ function parseAmazonHtml(html: string, asin: string): FetchedListing {
 
   const attributes: FetchedListingAttribute[] = [];
   const pushAttr = (attribute: string, value: string) => {
-    const a = attribute.replace(/\s+/g, " ").trim();
-    const v = value.replace(/\s+/g, " ").trim();
-    if (!a || !v || a.length > 120 || v.length > 500) return;
+    const a = attribute.replace(/[\u200e\u200f\u202a-\u202e]/g, "").replace(/\s+/g, " ").trim()
+      .replace(/:$/, "");
+    const v = value.replace(/[\u200e\u200f\u202a-\u202e]/g, "").replace(/\s+/g, " ").trim();
+    if (!a || !v || a.length > 160 || v.length > 800) return;
+    if (/^(customer reviews|best sellers rank|\/dp\/)/i.test(a)) return;
     if (attributes.some((row) => row.attribute.toLowerCase() === a.toLowerCase())) return;
     attributes.push({ attribute: a, value: v });
   };
@@ -498,18 +522,40 @@ function parseAmazonHtml(html: string, asin: string): FetchedListing {
     "#productDetails_detailBullets_sections1 tr",
     "#productDetails_db_sections tr",
     "#productDetails_db_detailBullets_sections1 tr",
+    "#productDetails_expanderTables_depthLeftSections tr",
+    "#productDetails_expanderTables_depthRightSections tr",
+    "#technicalSpecifications_section_1 tr",
+    "#technicalSpecifications_feature_div tr",
     "#prodDetails table tr",
     "#productOverview_feature_div tr",
+    "#poExpander table tr",
+    "table.prodDetTable tr",
+    "table.a-keyvalue.prodDetTable tr",
+    "table.a-keyvalue tr",
   ].join(", ");
 
   $(attributeRowSelectors).each((_, row) => {
-    const cells = $(row).find("th, td");
+    const $row = $(row);
+    const th = $row.find("th, td.a-span3, td.prodDetSectionEntry.a-text-bold, .prodDetSectionEntry.a-text-bold").first();
+    const td = $row.find("td.a-span9, td:not(.a-span3)").last();
+    if (th.length && td.length && th[0] !== td[0]) {
+      pushAttr(th.text(), td.text());
+      return;
+    }
+    const cells = $row.find("th, td");
     if (cells.length >= 2) {
       pushAttr($(cells[0]).text(), $(cells[1]).text());
     }
   });
 
   $("#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li").each((_, el) => {
+    const bold = $(el).find(".a-text-bold").first().text().replace(/\s+/g, " ").trim();
+    if (bold) {
+      const full = $(el).text().replace(/\s+/g, " ").trim();
+      const value = full.slice(bold.length).replace(/^[:\s]+/, "").trim();
+      pushAttr(bold.replace(/:$/, ""), value);
+      return;
+    }
     const text = $(el).text().replace(/\s+/g, " ").trim();
     const colon = text.indexOf(":");
     if (colon > 0 && colon < 80) {
@@ -518,30 +564,106 @@ function parseAmazonHtml(html: string, asin: string): FetchedListing {
   });
 
   const keywords = extractKeywordsFromListing(title, bulletPoints);
-  const productName = title.split(",")[0]?.trim() || title.slice(0, 60) || "Product";
+  const productName = title.split(",")[0]?.trim() || title.slice(0, 80) || "Product";
 
   const normalizedBullets = normalizeAmazonBulletPoints(bulletPoints);
   const normalizedAttributes = normalizeAmazonAttributes(attributes);
-  const cleanTitle = cleanAmazonListingLine(title, 500);
-  const cleanProductName = cleanAmazonListingLine(productName, 120) || cleanTitle.slice(0, 60) || "Product";
+  const cleanTitle = cleanAmazonListingLine(title, 1000);
+  const cleanProductName = cleanAmazonListingLine(productName, 160) || cleanTitle.slice(0, 80) || "Product";
 
   let description = extractAmazonDescription($);
   if (!description && normalizedBullets.length > 0) {
-    description = normalizeAmazonDescription(normalizedBullets.join("\n"));
+    description = normalizeAmazonDescription(normalizedBullets.join("\n\n"));
   }
 
   return {
     productName: cleanProductName,
     asin,
-    category: category ? cleanAmazonListingLine(category, 120) : null,
+    category: category ? cleanAmazonListingLine(category, 160) : null,
     title: cleanTitle,
     bulletPoints: normalizedBullets,
-    imageUrls: imageUrls.slice(0, 9),
+    imageUrls: imageUrls.slice(0, 15),
     targetKeywords: keywords,
     description,
     price,
     rating,
     attributes: normalizedAttributes,
+  };
+}
+
+function listingRichnessScore(listing: FetchedListing): number {
+  const descLen = listing.description?.trim().length ?? 0;
+  const weakDesc = !listing.description || isJunkAmazonDescription(listing.description);
+  return (
+    (listing.imageUrls?.length ?? 0) * 4
+    + (listing.bulletPoints?.length ?? 0) * 3
+    + (listing.attributes?.length ?? 0) * 5
+    + (weakDesc ? 0 : Math.min(descLen, 2000) / 40)
+    + Math.min(listing.title?.length ?? 0, 300) / 50
+  );
+}
+
+function isRichAmazonListing(listing: FetchedListing): boolean {
+  const images = listing.imageUrls?.length ?? 0;
+  const bullets = listing.bulletPoints?.length ?? 0;
+  const attrs = listing.attributes?.length ?? 0;
+  const descOk = Boolean(listing.description?.trim()) && !isJunkAmazonDescription(listing.description || "");
+  return images >= 5 && bullets >= 5 && attrs >= 8 && descOk;
+}
+
+/** Merge desktop overview + mobile tech-spec pages into one fuller listing. */
+function mergeFetchedListings(primary: FetchedListing, secondary: FetchedListing): FetchedListing {
+  const title = (secondary.title?.length || 0) > (primary.title?.length || 0)
+    ? secondary.title
+    : primary.title;
+  const productName = (secondary.productName?.length || 0) > (primary.productName?.length || 0)
+    ? secondary.productName
+    : primary.productName;
+
+  const bulletPoints = normalizeAmazonBulletPoints([
+    ...(primary.bulletPoints ?? []),
+    ...(secondary.bulletPoints ?? []),
+  ]);
+  const attributes = normalizeAmazonAttributes([
+    ...(primary.attributes ?? []),
+    ...(secondary.attributes ?? []),
+  ]);
+
+  const imageUrls: string[] = [];
+  const seenImg = new Set<string>();
+  for (const url of [...(primary.imageUrls ?? []), ...(secondary.imageUrls ?? [])]) {
+    const idMatch = url.match(/\/images\/I\/([A-Za-z0-9+_-]+)/i);
+    const key = idMatch?.[1]?.replace(/\._.+$/, "") || url;
+    if (seenImg.has(key)) continue;
+    seenImg.add(key);
+    imageUrls.push(url);
+  }
+
+  const pickDesc = (...candidates: Array<string | null | undefined>) => {
+    let best: string | null = null;
+    for (const c of candidates) {
+      const n = normalizeAmazonDescription(c);
+      if (!n) continue;
+      if (!best || n.length > best.length) best = n;
+    }
+    return best;
+  };
+
+  const description = pickDesc(primary.description, secondary.description)
+    ?? (bulletPoints.length > 0 ? normalizeAmazonDescription(bulletPoints.join("\n\n")) : null);
+
+  return {
+    productName: cleanAmazonListingLine(productName, 160) || productName,
+    asin: primary.asin || secondary.asin,
+    category: primary.category || secondary.category,
+    title: cleanAmazonListingLine(title, 1000) || title,
+    bulletPoints,
+    imageUrls: imageUrls.slice(0, 15),
+    targetKeywords: extractKeywordsFromListing(title, bulletPoints),
+    description,
+    price: primary.price || secondary.price,
+    rating: primary.rating || secondary.rating,
+    attributes,
   };
 }
 
@@ -603,6 +725,7 @@ function assertUsableAmazonListing(listing: FetchedListing): void {
   const noBullets = !listing.bulletPoints?.length;
   const weakDescription =
     !listing.description?.trim()
+    || isJunkAmazonDescription(listing.description)
     || /^Amazon\./i.test(listing.description.trim())
     || /^Buy\s+/i.test(listing.description.trim());
   if (noBullets && weakDescription) {
@@ -628,6 +751,7 @@ async function fetchListingByAsinOnDomain(
 ): Promise<FetchedListing> {
   let sawCaptcha = false;
   let lastError: Error | null = null;
+  let best: FetchedListing | null = null;
 
   for (let round = 0; round < DOMAIN_FETCH_ROUNDS; round++) {
     if (attemptBudget.remaining <= 0) break;
@@ -638,13 +762,14 @@ async function fetchListingByAsinOnDomain(
 
     // Fresh session cookies each round — second user clicks often worked because of this.
     const cookies = await getSessionCookies(domain);
+    // Prefer desktop + mobile in the same round so overview attrs merge with tech specs.
     const attempts: Array<{ cookies: string; pathStyle: AmazonPathStyle }> = [
       { cookies, pathStyle: "desktop" },
+      { cookies, pathStyle: "mobile" },
       { cookies: "", pathStyle: "desktop" },
+      { cookies: "", pathStyle: "mobile" },
       { cookies, pathStyle: "product" },
       { cookies: "", pathStyle: "product" },
-      { cookies, pathStyle: "mobile" },
-      { cookies: "", pathStyle: "mobile" },
     ];
 
     for (let i = 0; i < attempts.length; i++) {
@@ -664,7 +789,10 @@ async function fetchListingByAsinOnDomain(
         );
         const listing = parseAmazonHtml(html, normalizedAsin);
         assertUsableAmazonListing(listing);
-        return listing;
+        best = best ? mergeFetchedListings(best, listing) : listing;
+        if (isRichAmazonListing(best)) {
+          return best;
+        }
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
         if (lastError.message === "CAPTCHA") {
@@ -677,7 +805,14 @@ async function fetchListingByAsinOnDomain(
         }
       }
     }
+
+    // After a full round with usable data, keep going one more round only if still thin.
+    if (best && round >= 1 && listingRichnessScore(best) >= 40) {
+      return best;
+    }
   }
+
+  if (best) return best;
 
   if (sawCaptcha && (!lastError || /404|not found/i.test(lastError.message))) {
     throw new Error(
