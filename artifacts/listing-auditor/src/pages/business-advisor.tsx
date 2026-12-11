@@ -727,7 +727,9 @@ export default function BusinessAdvisorPage() {
     () => (metricsQuery.data?.facts ?? []).slice(0, 8),
     [metricsQuery.data],
   );
-  const showEmptyHome = activeChatId == null || (messages.length === 0 && !historyQuery.isLoading);
+  // Home greeting only when no chat is selected. Selecting a sidebar chat always
+  // opens the thread pane (even while messages are still loading / empty).
+  const showEmptyHome = activeChatId == null;
 
   const composerBlock = (
     <>
