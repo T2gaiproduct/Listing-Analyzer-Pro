@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AudioLines,
   BarChart3,
+  Brain,
   FileSpreadsheet,
   ImageIcon,
   Loader2,
+  Mic,
   MoreHorizontal,
   Paperclip,
   Pencil,
@@ -20,7 +23,6 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
@@ -52,6 +54,22 @@ import {
 
 const FILE_ACCEPT =
   ".csv,.xlsx,.xls,.pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp,image/*,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel";
+
+type SpeechRecognitionEventLike = {
+  resultIndex: number;
+  results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>;
+};
+
+type SpeechRecognitionLike = {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  start: () => void;
+  stop: () => void;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+};
 
 type ChatRole = "user" | "assistant";
 
@@ -269,6 +287,9 @@ export default function BusinessAdvisorPage() {
   const [hydratedChatId, setHydratedChatId] = useState<number | null>(null);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [thinkEnabled, setThinkEnabled] = useState(false);
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   const chatsQuery = useQuery({
     queryKey: ["business-advisor-chats", workspaceId],
@@ -433,6 +454,85 @@ export default function BusinessAdvisorPage() {
       return current.filter((f) => f.id !== id);
     });
   }
+
+  function stopListening() {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      /* ignore */
+    }
+    recognitionRef.current = null;
+    setListening(false);
+  }
+
+  function startVoiceInput() {
+    const SpeechRecognitionCtor =
+      (window as unknown as {
+        SpeechRecognition?: new () => SpeechRecognitionLike;
+        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+      }).SpeechRecognition
+      ?? (window as unknown as {
+        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+      }).webkitSpeechRecognition;
+
+    if (!SpeechRecognitionCtor) {
+      toast({
+        title: "Voice not supported",
+        description: "This browser does not support speech recognition. Type your message instead.",
+      });
+      return;
+    }
+
+    if (listening) {
+      stopListening();
+      return;
+    }
+
+    const recognition = new SpeechRecognitionCtor();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.lang = "en-US";
+    recognitionRef.current = recognition;
+    setListening(true);
+
+    recognition.onresult = (event: SpeechRecognitionEventLike) => {
+      let transcript = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        transcript += event.results[i]?.[0]?.transcript ?? "";
+      }
+      if (transcript) {
+        setDraft((prev) => (prev ? `${prev.trim()} ${transcript}` : transcript).trim());
+      }
+    };
+    recognition.onerror = () => {
+      stopListening();
+    };
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      setListening(false);
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      stopListening();
+      toast({
+        title: "Microphone unavailable",
+        description: "Allow mic access or type your message.",
+        variant: "destructive",
+      });
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, []);
 
   async function handleNewChat() {
     try {
@@ -666,7 +766,7 @@ export default function BusinessAdvisorPage() {
 
   return (
     <div
-      className="flex h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-6xl mx-auto border border-slate-200 rounded-xl overflow-hidden bg-white"
+      className="flex h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-6xl mx-auto border border-slate-200 rounded-xl overflow-hidden bg-[#f7f7f8]"
       key={workspaceId}
     >
       {/* Chat history sidebar — Pinned / Recents */}
@@ -796,8 +896,8 @@ export default function BusinessAdvisorPage() {
       </aside>
 
       {/* Main pane */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <div className="shrink-0 px-5 py-3 border-b border-slate-100">
+      <div className="flex-1 min-w-0 flex flex-col bg-[#f7f7f8]">
+        <div className="shrink-0 px-5 py-3 bg-[#f7f7f8]">
           <h1 className="text-base font-semibold text-slate-900 flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-orange-500" />
             Business Advisor
@@ -808,7 +908,7 @@ export default function BusinessAdvisorPage() {
           </p>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 bg-[#f7f7f8]">
           {showEmptyHome ? (
             <div className="max-w-xl mx-auto pt-4 space-y-1">
               <p className="text-sm text-slate-500 mb-4 px-1">
@@ -941,14 +1041,14 @@ export default function BusinessAdvisorPage() {
           )}
         </div>
 
-        <div className="shrink-0 border-t border-slate-200 bg-white px-4 pt-3 pb-3">
-          <div className="max-w-2xl mx-auto rounded-2xl border border-slate-200 bg-white shadow-sm p-3">
+        <div className="shrink-0 bg-[#f7f7f8] px-4 pt-2 pb-4">
+          <div className="max-w-2xl mx-auto">
             {pendingFiles.length > 0 ? (
-              <div className="flex flex-wrap gap-2 mb-2">
+              <div className="flex flex-wrap gap-2 mb-2 px-1">
                 {pendingFiles.map((pending) => (
                   <div
                     key={pending.id}
-                    className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 pr-8 text-xs"
+                    className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 pr-8 text-xs shadow-sm"
                   >
                     {pending.previewUrl ? (
                       <img
@@ -980,84 +1080,132 @@ export default function BusinessAdvisorPage() {
               </div>
             ) : null}
 
-            <Textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Message Business Advisor…"
-              className="min-h-[72px] resize-none border-0 shadow-none focus-visible:ring-0 text-sm"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              onPaste={(e) => {
-                const items = e.clipboardData?.files;
-                if (items && items.length > 0) {
-                  e.preventDefault();
-                  addFiles(items);
-                }
-              }}
-            />
-
-            <div className="flex items-center justify-between pt-2">
-              <div className="flex items-center gap-2">
-                <input
-                  ref={fileRef}
-                  type="file"
-                  multiple
-                  accept={FILE_ACCEPT}
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files?.length) addFiles(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-label="Attach files"
-                      className={cn(
-                        "w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-slate-50",
-                        "disabled:opacity-40 disabled:pointer-events-none",
-                      )}
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    side="top"
-                    align="start"
-                    sideOffset={8}
-                    className="z-[60] w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+            {/* ChatGPT-style pill composer */}
+            <div className="flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white pl-2 pr-2 py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                accept={FILE_ACCEPT}
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="Add files"
+                    className={cn(
+                      "shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100",
+                      "disabled:opacity-40 disabled:pointer-events-none",
+                    )}
                   >
-                    <DropdownMenuItem
-                      onSelect={(event) => {
-                        event.preventDefault();
-                        window.setTimeout(() => fileRef.current?.click(), 80);
-                      }}
-                    >
-                      <Paperclip className="w-4 h-4 mr-2" />
-                      Excel, CSV, or images
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <span className="text-[11px] text-slate-400 hidden sm:inline">
-                  private to this workspace
-                </span>
-              </div>
-              <Button
+                    <Plus className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  side="top"
+                  align="start"
+                  sideOffset={8}
+                  className="z-[60] w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                >
+                  <DropdownMenuItem
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      window.setTimeout(() => fileRef.current?.click(), 80);
+                    }}
+                  >
+                    <Paperclip className="w-4 h-4 mr-2" />
+                    Excel, CSV, or images
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <input
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={listening ? "Listening…" : "Ask Business Advisor"}
+                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-slate-900 placeholder:text-slate-400 py-2"
+                disabled={busy}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.files;
+                  if (items && items.length > 0) {
+                    e.preventDefault();
+                    addFiles(items);
+                  }
+                }}
+              />
+
+              <button
                 type="button"
-                size="icon"
-                className="rounded-full bg-orange-500 hover:bg-orange-600"
-                disabled={busy || (!draft.trim() && pendingFiles.length === 0)}
-                onClick={() => void handleSend()}
+                aria-pressed={thinkEnabled}
+                aria-label="Think"
+                onClick={() => setThinkEnabled((v) => !v)}
+                className={cn(
+                  "hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 h-9 text-sm",
+                  thinkEnabled
+                    ? "bg-slate-100 text-slate-900"
+                    : "text-slate-500 hover:bg-slate-100 hover:text-slate-700",
+                )}
               >
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              </Button>
+                <Brain className="w-4 h-4" strokeWidth={1.75} />
+                Think
+              </button>
+
+              <button
+                type="button"
+                aria-label={listening ? "Stop listening" : "Dictate with microphone"}
+                onClick={() => startVoiceInput()}
+                className={cn(
+                  "shrink-0 w-9 h-9 rounded-full flex items-center justify-center",
+                  listening
+                    ? "bg-red-50 text-red-600"
+                    : "text-slate-600 hover:bg-slate-100",
+                )}
+              >
+                <Mic className="w-[18px] h-[18px]" strokeWidth={1.75} />
+              </button>
+
+              {draft.trim() || pendingFiles.length > 0 ? (
+                <Button
+                  type="button"
+                  size="icon"
+                  className="shrink-0 w-9 h-9 rounded-full bg-[#0d6efd] hover:bg-[#0b5ed7] text-white shadow-none"
+                  disabled={busy}
+                  onClick={() => void handleSend()}
+                  aria-label="Send message"
+                >
+                  {busy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                </Button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Voice mode"
+                  onClick={() => startVoiceInput()}
+                  className="shrink-0 w-9 h-9 rounded-full bg-[#0d6efd] hover:bg-[#0b5ed7] text-white flex items-center justify-center"
+                >
+                  <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
+                </button>
+              )}
             </div>
+            <p className="text-center text-[11px] text-slate-400 mt-2">
+              Private to this workspace · Excel, CSV, and images via +
+            </p>
           </div>
         </div>
       </div>
