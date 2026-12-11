@@ -870,7 +870,7 @@ export default function BusinessAdvisorPage() {
           <Button
             type="button"
             size="icon"
-            className="shrink-0 w-9 h-9 rounded-full bg-[#0d6efd] hover:bg-[#0b5ed7] text-white shadow-none"
+            className="shrink-0 w-9 h-9 rounded-full bg-orange-500 hover:bg-orange-600 text-white shadow-none"
             disabled={busy}
             onClick={() => void handleSend()}
             aria-label="Send message"
@@ -886,7 +886,7 @@ export default function BusinessAdvisorPage() {
             type="button"
             aria-label="Voice mode"
             onClick={() => startVoiceInput()}
-            className="shrink-0 w-9 h-9 rounded-full bg-[#0d6efd] hover:bg-[#0b5ed7] text-white flex items-center justify-center"
+            className="shrink-0 w-9 h-9 rounded-full bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center"
           >
             <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
           </button>
