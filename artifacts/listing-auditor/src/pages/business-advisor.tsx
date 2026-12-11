@@ -5,9 +5,18 @@ import {
   FileSpreadsheet,
   ImageIcon,
   Loader2,
+  MoreHorizontal,
   Paperclip,
+  Pencil,
+  Pin,
+  PinOff,
   Plus,
   Send,
+  Sparkles,
+  Target,
+  Trash2,
+  TrendingUp,
+  Upload,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +26,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
@@ -25,12 +35,17 @@ import { ApiFetchError } from "@/lib/api-fetch";
 import { cn } from "@/lib/utils";
 import {
   confirmBusinessDocumentType,
+  createBusinessAdvisorChat,
+  deleteBusinessAdvisorChat,
+  fetchBusinessAdvisorChats,
   fetchBusinessAdvisorMessages,
   fetchBusinessDocuments,
   fetchBusinessMetrics,
   postBusinessAdvisorMessage,
   processBusinessDocument,
+  updateBusinessAdvisorChat,
   uploadBusinessDocument,
+  type BusinessAdvisorChat,
   type BusinessAdvisorChatMessage,
   type BusinessDocument,
 } from "@/lib/business-advisor-api";
@@ -56,13 +71,43 @@ type PendingFile = {
   previewUrl?: string;
 };
 
-const WELCOME: ChatMessage = {
-  id: "welcome",
-  role: "assistant",
-  content:
-    "Hi — drop Amazon ads or sales reports (Excel/CSV), or attach images for context. Ask anything about your business performance. Chats stay inside this workspace only.",
-  createdAt: 0,
-};
+const STARTER_TOPICS = [
+  {
+    id: "ads",
+    icon: TrendingUp,
+    title: "Advertising performance",
+    description: "ACOS, wasted spend, and campaign efficiency",
+    prompt: "Help me review advertising performance and cut wasted spend.",
+  },
+  {
+    id: "sales",
+    icon: BarChart3,
+    title: "Sales & conversion",
+    description: "Sessions, units, and conversion trends",
+    prompt: "Analyze sales and conversion trends for this workspace.",
+  },
+  {
+    id: "goals",
+    icon: Target,
+    title: "Goals & priorities",
+    description: "Set targets for revenue, profit, or returns",
+    prompt: "Help me set clear business goals for this quarter.",
+  },
+  {
+    id: "upload",
+    icon: Upload,
+    title: "Upload a report",
+    description: "Excel or CSV Amazon ads / sales exports",
+    prompt: "I want to upload an Amazon advertising or business report.",
+  },
+  {
+    id: "memory",
+    icon: Sparkles,
+    title: "Workspace memory",
+    description: "Ask about notes saved in this workspace only",
+    prompt: "What have we discussed so far in this workspace?",
+  },
+] as const;
 
 function isImageFile(file: File): boolean {
   return file.type.startsWith("image/") || /\.(jpe?g|png|gif|webp|bmp)$/i.test(file.name);
@@ -133,6 +178,83 @@ function assistantReplyForDocument(doc: BusinessDocument, deduplicated: boolean)
   };
 }
 
+function ChatSidebarItem({
+  chat,
+  active,
+  onSelect,
+  onPin,
+  onRename,
+  onDelete,
+}: {
+  chat: BusinessAdvisorChat;
+  active: boolean;
+  onSelect: () => void;
+  onPin: () => void;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "group relative flex items-center rounded-lg text-sm",
+        active ? "bg-slate-100 text-slate-900" : "text-slate-700 hover:bg-slate-50",
+      )}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex-1 min-w-0 text-left px-2.5 py-2 truncate pr-8"
+        title={chat.title}
+      >
+        {chat.title || "New chat"}
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              "absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:bg-slate-200 hover:text-slate-700",
+              "opacity-0 group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100",
+              active && "opacity-100",
+            )}
+            aria-label="Chat options"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-44">
+          <DropdownMenuItem onSelect={onPin}>
+            {chat.pinned ? (
+              <>
+                <PinOff className="w-4 h-4 mr-2" />
+                Unpin
+              </>
+            ) : (
+              <>
+                <Pin className="w-4 h-4 mr-2" />
+                Pin chat
+              </>
+            )}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onRename}>
+            <Pencil className="w-4 h-4 mr-2" />
+            Rename
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            className="text-red-600 focus:text-red-600"
+            onSelect={onDelete}
+          >
+            <Trash2 className="w-4 h-4 mr-2" />
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
 export default function BusinessAdvisorPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -142,13 +264,25 @@ export default function BusinessAdvisorPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
-  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME]);
-  const [hydratedWorkspaceId, setHydratedWorkspaceId] = useState<number | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  const [hydratedChatId, setHydratedChatId] = useState<number | null>(null);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  const chatsQuery = useQuery({
+    queryKey: ["business-advisor-chats", workspaceId],
+    enabled: workspaceId > 0,
+    queryFn: async () => (await fetchBusinessAdvisorChats(workspaceId)).chats,
+  });
 
   const historyQuery = useQuery({
-    queryKey: ["business-advisor-messages", workspaceId],
-    enabled: workspaceId > 0,
-    queryFn: async () => (await fetchBusinessAdvisorMessages(workspaceId)).messages,
+    queryKey: ["business-advisor-messages", workspaceId, activeChatId],
+    enabled: workspaceId > 0 && activeChatId != null,
+    queryFn: async () => {
+      if (activeChatId == null) return [];
+      return (await fetchBusinessAdvisorMessages(workspaceId, activeChatId)).messages;
+    },
   });
 
   const documentsQuery = useQuery({
@@ -167,7 +301,11 @@ export default function BusinessAdvisorPage() {
     queryFn: async () => fetchBusinessMetrics(workspaceId),
   });
 
-  // Hard isolation: reset local chat when workspace changes.
+  const chats = chatsQuery.data ?? [];
+  const pinnedChats = useMemo(() => chats.filter((c) => c.pinned), [chats]);
+  const recentChats = useMemo(() => chats.filter((c) => !c.pinned), [chats]);
+
+  // Hard isolation: reset local state when workspace changes.
   useEffect(() => {
     setDraft("");
     setPendingFiles((prev) => {
@@ -176,21 +314,18 @@ export default function BusinessAdvisorPage() {
       }
       return [];
     });
-    setMessages([WELCOME]);
-    setHydratedWorkspaceId(null);
+    setMessages([]);
+    setActiveChatId(null);
+    setHydratedChatId(null);
+    setRenamingId(null);
   }, [workspaceId]);
 
   useEffect(() => {
-    if (!historyQuery.isSuccess || historyQuery.data == null) return;
-    if (hydratedWorkspaceId === workspaceId) return;
-    const rows = historyQuery.data;
-    if (rows.length === 0) {
-      setMessages([WELCOME]);
-    } else {
-      setMessages(rows.map(fromPersisted));
-    }
-    setHydratedWorkspaceId(workspaceId);
-  }, [historyQuery.isSuccess, historyQuery.dataUpdatedAt, historyQuery.data, workspaceId, hydratedWorkspaceId]);
+    if (!historyQuery.isSuccess || historyQuery.data == null || activeChatId == null) return;
+    if (hydratedChatId === activeChatId) return;
+    setMessages(historyQuery.data.map(fromPersisted));
+    setHydratedChatId(activeChatId);
+  }, [historyQuery.isSuccess, historyQuery.dataUpdatedAt, historyQuery.data, activeChatId, hydratedChatId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -231,6 +366,16 @@ export default function BusinessAdvisorPage() {
     },
   });
 
+  async function ensureActiveChat(): Promise<number> {
+    if (activeChatId != null) return activeChatId;
+    const created = await createBusinessAdvisorChat(workspaceId);
+    await queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
+    setActiveChatId(created.chat.id);
+    setHydratedChatId(created.chat.id);
+    setMessages([]);
+    return created.chat.id;
+  }
+
   const confirmMutation = useMutation({
     mutationFn: ({
       documentId,
@@ -242,20 +387,21 @@ export default function BusinessAdvisorPage() {
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
       await queryClient.invalidateQueries({ queryKey: ["business-metrics", workspaceId] });
-      if (result.document) {
+      if (result.document && activeChatId != null) {
         const reply = assistantReplyForDocument(result.document, false);
         const saved = await postBusinessAdvisorMessage(workspaceId, {
+          chatId: activeChatId,
           content: reply.content.replace(/\*\*/g, "").replace(/`/g, ""),
           role: "assistant",
           documentId: result.document.id,
           autoReply: false,
           metadata: { needsConfirm: false },
         });
-        setMessages((prev) => [
-          ...prev,
-          fromPersisted(saved.message),
-        ]);
-        void queryClient.invalidateQueries({ queryKey: ["business-advisor-messages", workspaceId] });
+        setMessages((prev) => [...prev, fromPersisted(saved.message)]);
+        void queryClient.invalidateQueries({
+          queryKey: ["business-advisor-messages", workspaceId, activeChatId],
+        });
+        void queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
       }
     },
     onError: (err) => {
@@ -288,14 +434,100 @@ export default function BusinessAdvisorPage() {
     });
   }
 
-  async function handleSend() {
-    const text = draft.trim();
+  async function handleNewChat() {
+    try {
+      const created = await createBusinessAdvisorChat(workspaceId);
+      await queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
+      setActiveChatId(created.chat.id);
+      setHydratedChatId(created.chat.id);
+      setMessages([]);
+      setDraft("");
+      setPendingFiles((prev) => {
+        for (const p of prev) {
+          if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+        }
+        return [];
+      });
+    } catch (err) {
+      toast({
+        title: "Could not start chat",
+        description: err instanceof ApiFetchError ? err.message : "Try again",
+        variant: "destructive",
+      });
+    }
+  }
+
+  async function handlePin(chat: BusinessAdvisorChat) {
+    try {
+      await updateBusinessAdvisorChat(workspaceId, chat.id, { pinned: !chat.pinned });
+      await queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
+    } catch (err) {
+      toast({
+        title: "Could not update pin",
+        description: err instanceof ApiFetchError ? err.message : "Try again",
+        variant: "destructive",
+      });
+    }
+  }
+
+  async function handleRenameSubmit(chatId: number) {
+    const title = renameDraft.trim();
+    if (!title) {
+      setRenamingId(null);
+      return;
+    }
+    try {
+      await updateBusinessAdvisorChat(workspaceId, chatId, { title });
+      await queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
+      setRenamingId(null);
+    } catch (err) {
+      toast({
+        title: "Rename failed",
+        description: err instanceof ApiFetchError ? err.message : "Try again",
+        variant: "destructive",
+      });
+    }
+  }
+
+  async function handleDelete(chat: BusinessAdvisorChat) {
+    if (!window.confirm(`Delete “${chat.title}”? This cannot be undone.`)) return;
+    try {
+      await deleteBusinessAdvisorChat(workspaceId, chat.id);
+      await queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
+      if (activeChatId === chat.id) {
+        setActiveChatId(null);
+        setHydratedChatId(null);
+        setMessages([]);
+      }
+    } catch (err) {
+      toast({
+        title: "Delete failed",
+        description: err instanceof ApiFetchError ? err.message : "Try again",
+        variant: "destructive",
+      });
+    }
+  }
+
+  async function handleSend(overrideText?: string) {
+    const text = (overrideText ?? draft).trim();
     const files = [...pendingFiles];
     if (!text && files.length === 0) return;
     if (!workspaceId) return;
 
     setDraft("");
     setPendingFiles([]);
+
+    let chatId: number;
+    try {
+      chatId = await ensureActiveChat();
+    } catch (err) {
+      toast({
+        title: "Could not open chat",
+        description: err instanceof ApiFetchError ? err.message : "Try again",
+        variant: "destructive",
+      });
+      return;
+    }
 
     if (text && files.length === 0) {
       setMessages((prev) => [
@@ -304,6 +536,7 @@ export default function BusinessAdvisorPage() {
       ]);
       try {
         const result = await postBusinessAdvisorMessage(workspaceId, {
+          chatId,
           content: text,
           role: "user",
           autoReply: true,
@@ -314,7 +547,10 @@ export default function BusinessAdvisorPage() {
           if (result.assistantMessage) next.push(fromPersisted(result.assistantMessage));
           return next;
         });
-        void queryClient.invalidateQueries({ queryKey: ["business-advisor-messages", workspaceId] });
+        void queryClient.invalidateQueries({
+          queryKey: ["business-advisor-messages", workspaceId, chatId],
+        });
+        void queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
       } catch (err) {
         setMessages((prev) => [
           ...prev,
@@ -336,6 +572,7 @@ export default function BusinessAdvisorPage() {
       ]);
       try {
         await postBusinessAdvisorMessage(workspaceId, {
+          chatId,
           content: text,
           role: "user",
           autoReply: false,
@@ -358,6 +595,7 @@ export default function BusinessAdvisorPage() {
       ]);
       try {
         await postBusinessAdvisorMessage(workspaceId, {
+          chatId,
           content: `Uploaded: ${names}`,
           role: "user",
           autoReply: false,
@@ -373,6 +611,7 @@ export default function BusinessAdvisorPage() {
         await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
         const reply = assistantReplyForDocument(result.document, result.deduplicated);
         const saved = await postBusinessAdvisorMessage(workspaceId, {
+          chatId,
           content: reply.content.replace(/\*\*/g, "").replace(/`/g, ""),
           role: "assistant",
           documentId: result.document.id,
@@ -403,7 +642,10 @@ export default function BusinessAdvisorPage() {
         if (pending.previewUrl) URL.revokeObjectURL(pending.previewUrl);
       }
     }
-    void queryClient.invalidateQueries({ queryKey: ["business-advisor-messages", workspaceId] });
+    void queryClient.invalidateQueries({
+      queryKey: ["business-advisor-messages", workspaceId, chatId],
+    });
+    void queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
   }
 
   const factCount = metricsQuery.data?.summary.factCount ?? 0;
@@ -411,6 +653,7 @@ export default function BusinessAdvisorPage() {
     () => (metricsQuery.data?.facts ?? []).slice(0, 8),
     [metricsQuery.data],
   );
+  const showEmptyHome = activeChatId == null || (messages.length === 0 && !historyQuery.isLoading);
 
   if (workspacesLoading || !workspaceId) {
     return (
@@ -422,234 +665,399 @@ export default function BusinessAdvisorPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-3xl mx-auto" key={workspaceId}>
-      <div className="shrink-0 px-1 pb-3">
-        <h1 className="text-xl font-semibold flex items-center gap-2">
-          <BarChart3 className="w-5 h-5 text-orange-500" />
-          Business Advisor
-        </h1>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          Workspace-private chat memory (pgvector). Attach Excel, CSV, or images.
-          {factCount > 0 ? ` · ${factCount} metric facts` : ""}
-        </p>
-      </div>
-
-      <div className="flex-1 min-h-0 overflow-y-auto px-1 space-y-4 pb-4">
-        {historyQuery.isLoading && hydratedWorkspaceId !== workspaceId ? (
-          <div className="flex items-center gap-2 text-sm text-slate-500">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            Loading this workspace’s chat…
-          </div>
-        ) : null}
-
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={cn(
-              "flex",
-              message.role === "user" ? "justify-end" : "justify-start",
-            )}
+    <div
+      className="flex h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-6xl mx-auto border border-slate-200 rounded-xl overflow-hidden bg-white"
+      key={workspaceId}
+    >
+      {/* Chat history sidebar — Pinned / Recents */}
+      <aside className="w-[240px] shrink-0 border-r border-slate-200 bg-slate-50/80 flex flex-col">
+        <div className="p-3 border-b border-slate-200">
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full justify-start gap-2 h-9 text-sm"
+            onClick={() => void handleNewChat()}
           >
-            <div
-              className={cn(
-                "max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap",
-                message.role === "user"
-                  ? "bg-orange-500 text-white"
-                  : "bg-slate-100 text-slate-800",
-              )}
-            >
-              {message.content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
-                if (part.startsWith("**") && part.endsWith("**")) {
-                  return <strong key={i}>{part.slice(2, -2)}</strong>;
-                }
-                if (part.startsWith("`") && part.endsWith("`")) {
-                  return (
-                    <code key={i} className="text-xs bg-black/10 rounded px-1">
-                      {part.slice(1, -1)}
-                    </code>
-                  );
-                }
-                return <span key={i}>{part}</span>;
-              })}
-              {message.needsConfirm && message.documentId ? (
-                <div className="flex flex-wrap gap-2 mt-3">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-8"
-                    disabled={confirmMutation.isPending}
-                    onClick={() =>
-                      confirmMutation.mutate({
-                        documentId: message.documentId!,
-                        reportType: "amazon_advertising",
-                      })
-                    }
-                  >
-                    Advertising report
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-8"
-                    disabled={confirmMutation.isPending}
-                    onClick={() =>
-                      confirmMutation.mutate({
-                        documentId: message.documentId!,
-                        reportType: "amazon_business_sales",
-                      })
-                    }
-                  >
-                    Business / sales report
-                  </Button>
+            <Plus className="w-4 h-4" />
+            New chat
+          </Button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto px-2 py-3 space-y-4">
+          {chatsQuery.isLoading ? (
+            <div className="flex items-center gap-2 px-2 text-xs text-slate-500">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              Loading chats…
+            </div>
+          ) : chats.length === 0 ? (
+            <p className="px-2 text-xs text-slate-400 leading-relaxed">
+              No chats yet. Start a conversation — it stays private to this workspace.
+            </p>
+          ) : (
+            <>
+              {pinnedChats.length > 0 ? (
+                <div>
+                  <div className="px-2 mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Pinned
+                  </div>
+                  <div className="space-y-0.5">
+                    {pinnedChats.map((chat) =>
+                      renamingId === chat.id ? (
+                        <form
+                          key={chat.id}
+                          className="px-1"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleRenameSubmit(chat.id);
+                          }}
+                        >
+                          <input
+                            autoFocus
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={() => void handleRenameSubmit(chat.id)}
+                            className="w-full text-sm rounded-md border border-slate-300 px-2 py-1.5 outline-none focus:ring-1 focus:ring-orange-400"
+                          />
+                        </form>
+                      ) : (
+                        <ChatSidebarItem
+                          key={chat.id}
+                          chat={chat}
+                          active={activeChatId === chat.id}
+                          onSelect={() => {
+                            setActiveChatId(chat.id);
+                            setHydratedChatId(null);
+                            setMessages([]);
+                          }}
+                          onPin={() => void handlePin(chat)}
+                          onRename={() => {
+                            setRenamingId(chat.id);
+                            setRenameDraft(chat.title);
+                          }}
+                          onDelete={() => void handleDelete(chat)}
+                        />
+                      ),
+                    )}
+                  </div>
                 </div>
               ) : null}
-            </div>
-          </div>
-        ))}
 
-        {busy ? (
-          <div className="flex items-center gap-2 text-sm text-slate-500">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            Working…
-          </div>
-        ) : null}
-
-        {recentFacts.length > 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-            <div className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-              Recent metric facts (this workspace)
-            </div>
-            <div className="space-y-1">
-              {recentFacts.map((fact) => (
-                <div key={fact.id} className="flex flex-wrap gap-2 text-xs text-slate-700">
-                  <Badge variant="secondary" className="font-normal">{fact.metricName}</Badge>
-                  <span>{fact.metricValue}</span>
-                  {fact.asin ? <span className="text-slate-400">{fact.asin}</span> : null}
+              <div>
+                <div className="px-2 mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Recents
                 </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        <div ref={messagesEndRef} />
-      </div>
-
-      <div className="shrink-0 border-t border-slate-200 bg-white pt-3 pb-1">
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-3">
-          {pendingFiles.length > 0 ? (
-            <div className="flex flex-wrap gap-2 mb-2">
-              {pendingFiles.map((pending) => (
-                <div
-                  key={pending.id}
-                  className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 pr-8 text-xs"
-                >
-                  {pending.previewUrl ? (
-                    <img
-                      src={pending.previewUrl}
-                      alt=""
-                      className="w-8 h-8 rounded object-cover"
-                    />
-                  ) : isImageFile(pending.file) ? (
-                    <ImageIcon className="w-4 h-4 text-slate-500" />
-                  ) : (
-                    <FileSpreadsheet className="w-4 h-4 text-slate-500" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="truncate max-w-[10rem] font-medium text-slate-700">
-                      {pending.file.name}
-                    </div>
-                    <div className="text-slate-400">{formatBytes(pending.file.size)}</div>
-                  </div>
-                  <button
-                    type="button"
-                    className="absolute top-1 right-1 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-                    aria-label="Remove file"
-                    onClick={() => removePending(pending.id)}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          <Textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Message this workspace’s Business Advisor…"
-            className="min-h-[72px] resize-none border-0 shadow-none focus-visible:ring-0 text-sm"
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void handleSend();
-              }
-            }}
-            onPaste={(e) => {
-              const items = e.clipboardData?.files;
-              if (items && items.length > 0) {
-                e.preventDefault();
-                addFiles(items);
-              }
-            }}
-          />
-
-          <div className="flex items-center justify-between pt-2">
-            <div className="flex items-center gap-2">
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                accept={FILE_ACCEPT}
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files?.length) addFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-label="Attach files"
-                    className={cn(
-                      "w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-slate-50",
-                      "disabled:opacity-40 disabled:pointer-events-none",
+                {recentChats.length === 0 ? (
+                  <p className="px-2 text-xs text-slate-400">Pinned chats only — start a new one anytime.</p>
+                ) : (
+                  <div className="space-y-0.5">
+                    {recentChats.map((chat) =>
+                      renamingId === chat.id ? (
+                        <form
+                          key={chat.id}
+                          className="px-1"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleRenameSubmit(chat.id);
+                          }}
+                        >
+                          <input
+                            autoFocus
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={() => void handleRenameSubmit(chat.id)}
+                            className="w-full text-sm rounded-md border border-slate-300 px-2 py-1.5 outline-none focus:ring-1 focus:ring-orange-400"
+                          />
+                        </form>
+                      ) : (
+                        <ChatSidebarItem
+                          key={chat.id}
+                          chat={chat}
+                          active={activeChatId === chat.id}
+                          onSelect={() => {
+                            setActiveChatId(chat.id);
+                            setHydratedChatId(null);
+                            setMessages([]);
+                          }}
+                          onPin={() => void handlePin(chat)}
+                          onRename={() => {
+                            setRenamingId(chat.id);
+                            setRenameDraft(chat.title);
+                          }}
+                          onDelete={() => void handleDelete(chat)}
+                        />
+                      ),
                     )}
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  side="top"
-                  align="start"
-                  sideOffset={8}
-                  className="z-[60] w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
-                >
-                  <DropdownMenuItem
-                    onSelect={(event) => {
-                      event.preventDefault();
-                      window.setTimeout(() => fileRef.current?.click(), 80);
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </aside>
+
+      {/* Main pane */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <div className="shrink-0 px-5 py-3 border-b border-slate-100">
+          <h1 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-orange-500" />
+            Business Advisor
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Workspace-private chats
+            {factCount > 0 ? ` · ${factCount} metric facts` : ""}
+          </p>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+          {showEmptyHome ? (
+            <div className="max-w-xl mx-auto pt-4 space-y-1">
+              <p className="text-sm text-slate-500 mb-4 px-1">
+                Ask about ads, sales, or goals — or pick a topic to start.
+              </p>
+              {STARTER_TOPICS.map((topic) => {
+                const Icon = topic.icon;
+                return (
+                  <button
+                    key={topic.id}
+                    type="button"
+                    className="w-full flex items-center gap-3 px-2 py-3.5 text-left border-b border-slate-100 hover:bg-slate-50/80 transition-colors rounded-sm"
+                    onClick={() => {
+                      if (topic.id === "upload") {
+                        void ensureActiveChat().then(() => fileRef.current?.click()).catch(() => undefined);
+                        return;
+                      }
+                      void handleSend(topic.prompt);
                     }}
                   >
-                    <Paperclip className="w-4 h-4 mr-2" />
-                    Excel, CSV, or images
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <span className="text-[11px] text-slate-400 hidden sm:inline">
-                private to this workspace
-              </span>
+                    <Icon className="w-5 h-5 text-slate-500 shrink-0" strokeWidth={1.5} />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold text-slate-900">{topic.title}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">{topic.description}</div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-            <Button
-              type="button"
-              size="icon"
-              className="rounded-full bg-orange-500 hover:bg-orange-600"
-              disabled={busy || (!draft.trim() && pendingFiles.length === 0)}
-              onClick={() => void handleSend()}
-            >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            </Button>
+          ) : (
+            <div className="max-w-2xl mx-auto space-y-4 pb-4">
+              {historyQuery.isLoading && hydratedChatId !== activeChatId ? (
+                <div className="flex items-center gap-2 text-sm text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Loading chat…
+                </div>
+              ) : null}
+
+              {messages.map((message) => (
+                <div
+                  key={message.id}
+                  className={cn(
+                    "flex",
+                    message.role === "user" ? "justify-end" : "justify-start",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap",
+                      message.role === "user"
+                        ? "bg-orange-500 text-white"
+                        : "bg-slate-100 text-slate-800",
+                    )}
+                  >
+                    {message.content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+                      if (part.startsWith("**") && part.endsWith("**")) {
+                        return <strong key={i}>{part.slice(2, -2)}</strong>;
+                      }
+                      if (part.startsWith("`") && part.endsWith("`")) {
+                        return (
+                          <code key={i} className="text-xs bg-black/10 rounded px-1">
+                            {part.slice(1, -1)}
+                          </code>
+                        );
+                      }
+                      return <span key={i}>{part}</span>;
+                    })}
+                    {message.needsConfirm && message.documentId ? (
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-8"
+                          disabled={confirmMutation.isPending}
+                          onClick={() =>
+                            confirmMutation.mutate({
+                              documentId: message.documentId!,
+                              reportType: "amazon_advertising",
+                            })
+                          }
+                        >
+                          Advertising report
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-8"
+                          disabled={confirmMutation.isPending}
+                          onClick={() =>
+                            confirmMutation.mutate({
+                              documentId: message.documentId!,
+                              reportType: "amazon_business_sales",
+                            })
+                          }
+                        >
+                          Business / sales report
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+
+              {busy ? (
+                <div className="flex items-center gap-2 text-sm text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Working…
+                </div>
+              ) : null}
+
+              {recentFacts.length > 0 && messages.length > 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                  <div className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    Recent metric facts (this workspace)
+                  </div>
+                  <div className="space-y-1">
+                    {recentFacts.map((fact) => (
+                      <div key={fact.id} className="flex flex-wrap gap-2 text-xs text-slate-700">
+                        <Badge variant="secondary" className="font-normal">{fact.metricName}</Badge>
+                        <span>{fact.metricValue}</span>
+                        {fact.asin ? <span className="text-slate-400">{fact.asin}</span> : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 border-t border-slate-200 bg-white px-4 pt-3 pb-3">
+          <div className="max-w-2xl mx-auto rounded-2xl border border-slate-200 bg-white shadow-sm p-3">
+            {pendingFiles.length > 0 ? (
+              <div className="flex flex-wrap gap-2 mb-2">
+                {pendingFiles.map((pending) => (
+                  <div
+                    key={pending.id}
+                    className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 pr-8 text-xs"
+                  >
+                    {pending.previewUrl ? (
+                      <img
+                        src={pending.previewUrl}
+                        alt=""
+                        className="w-8 h-8 rounded object-cover"
+                      />
+                    ) : isImageFile(pending.file) ? (
+                      <ImageIcon className="w-4 h-4 text-slate-500" />
+                    ) : (
+                      <FileSpreadsheet className="w-4 h-4 text-slate-500" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="truncate max-w-[10rem] font-medium text-slate-700">
+                        {pending.file.name}
+                      </div>
+                      <div className="text-slate-400">{formatBytes(pending.file.size)}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="absolute top-1 right-1 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                      aria-label="Remove file"
+                      onClick={() => removePending(pending.id)}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <Textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Message Business Advisor…"
+              className="min-h-[72px] resize-none border-0 shadow-none focus-visible:ring-0 text-sm"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              onPaste={(e) => {
+                const items = e.clipboardData?.files;
+                if (items && items.length > 0) {
+                  e.preventDefault();
+                  addFiles(items);
+                }
+              }}
+            />
+
+            <div className="flex items-center justify-between pt-2">
+              <div className="flex items-center gap-2">
+                <input
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  accept={FILE_ACCEPT}
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label="Attach files"
+                      className={cn(
+                        "w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-slate-50",
+                        "disabled:opacity-40 disabled:pointer-events-none",
+                      )}
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    side="top"
+                    align="start"
+                    sideOffset={8}
+                    className="z-[60] w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                  >
+                    <DropdownMenuItem
+                      onSelect={(event) => {
+                        event.preventDefault();
+                        window.setTimeout(() => fileRef.current?.click(), 80);
+                      }}
+                    >
+                      <Paperclip className="w-4 h-4 mr-2" />
+                      Excel, CSV, or images
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <span className="text-[11px] text-slate-400 hidden sm:inline">
+                  private to this workspace
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="icon"
+                className="rounded-full bg-orange-500 hover:bg-orange-600"
+                disabled={busy || (!draft.trim() && pendingFiles.length === 0)}
+                onClick={() => void handleSend()}
+              >
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </Button>
+            </div>
           </div>
         </div>
       </div>

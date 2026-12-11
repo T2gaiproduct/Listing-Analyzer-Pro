@@ -33,9 +33,15 @@ import {
 } from "../lib/business-document-processor.js";
 import {
   buildAdvisorAckWithMemory,
+  createBusinessAdvisorChat,
+  deleteBusinessAdvisorChat,
+  ensureLegacyMessagesHaveChat,
+  getBusinessAdvisorChatInWorkspace,
+  listBusinessAdvisorChats,
   listBusinessAdvisorMessages,
   retrieveSimilarWorkspaceChunks,
   saveBusinessAdvisorMessage,
+  updateBusinessAdvisorChat,
 } from "../lib/business-advisor-embeddings.js";
 
 const router: IRouter = Router();
@@ -520,8 +526,108 @@ router.get(
   },
 );
 
-// ─── Chat memory (workspace-isolated + pgvector) ─────────────────────────────
+// ─── Chat threads (ChatGPT-style) + message memory (workspace-isolated) ──────
 
+router.get(
+  "/workspaces/:workspaceId/business-advisor/chats",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceView("business_advisor"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const userId = (req as AuthedRequest).userId;
+    await ensureLegacyMessagesHaveChat(workspaceId, userId);
+    const chats = await listBusinessAdvisorChats(workspaceId);
+    res.json({ chats, workspaceId });
+  },
+);
+
+router.post(
+  "/workspaces/:workspaceId/business-advisor/chats",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceAction("business_advisor", "create"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const userId = (req as AuthedRequest).userId;
+    const title = req.body?.title != null ? String(req.body.title) : undefined;
+    const chat = await createBusinessAdvisorChat({ workspaceId, userId, title });
+    res.status(201).json({ chat, workspaceId });
+  },
+);
+
+router.patch(
+  "/workspaces/:workspaceId/business-advisor/chats/:chatId",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceAction("business_advisor", "edit"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const chatId = Number(req.params.chatId);
+    if (!chatId || Number.isNaN(chatId)) {
+      res.status(400).json({ error: "Invalid chat id" });
+      return;
+    }
+    const title = req.body?.title != null ? String(req.body.title) : undefined;
+    const pinned = typeof req.body?.pinned === "boolean" ? req.body.pinned : undefined;
+    if (title === undefined && pinned === undefined) {
+      res.status(400).json({ error: "Provide title and/or pinned" });
+      return;
+    }
+    const chat = await updateBusinessAdvisorChat({ chatId, workspaceId, title, pinned });
+    if (!chat) {
+      res.status(404).json({ error: "Chat not found in this workspace" });
+      return;
+    }
+    res.json({ chat, workspaceId });
+  },
+);
+
+router.delete(
+  "/workspaces/:workspaceId/business-advisor/chats/:chatId",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceAction("business_advisor", "delete"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const chatId = Number(req.params.chatId);
+    if (!chatId || Number.isNaN(chatId)) {
+      res.status(400).json({ error: "Invalid chat id" });
+      return;
+    }
+    const ok = await deleteBusinessAdvisorChat(chatId, workspaceId);
+    if (!ok) {
+      res.status(404).json({ error: "Chat not found in this workspace" });
+      return;
+    }
+    res.json({ ok: true, workspaceId, chatId });
+  },
+);
+
+router.get(
+  "/workspaces/:workspaceId/business-advisor/chats/:chatId/messages",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceView("business_advisor"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const chatId = Number(req.params.chatId);
+    if (!chatId || Number.isNaN(chatId)) {
+      res.status(400).json({ error: "Invalid chat id" });
+      return;
+    }
+    const chat = await getBusinessAdvisorChatInWorkspace(chatId, workspaceId);
+    if (!chat) {
+      res.status(404).json({ error: "Chat not found in this workspace" });
+      return;
+    }
+    const limit = req.query.limit ? Number(req.query.limit) : 100;
+    const messages = await listBusinessAdvisorMessages(workspaceId, chatId, limit);
+    res.json({ messages, chat, workspaceId });
+  },
+);
+
+/** @deprecated Prefer /chats/:chatId/messages — kept for older clients. */
 router.get(
   "/workspaces/:workspaceId/business-advisor/messages",
   requireAuth,
@@ -529,9 +635,21 @@ router.get(
   requireWorkspaceView("business_advisor"),
   async (req, res): Promise<void> => {
     const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const userId = (req as AuthedRequest).userId;
+    await ensureLegacyMessagesHaveChat(workspaceId, userId);
+    const chatId = req.query.chatId != null ? Number(req.query.chatId) : NaN;
+    if (!chatId || Number.isNaN(chatId)) {
+      res.status(400).json({ error: "chatId query param is required" });
+      return;
+    }
+    const chat = await getBusinessAdvisorChatInWorkspace(chatId, workspaceId);
+    if (!chat) {
+      res.status(404).json({ error: "Chat not found in this workspace" });
+      return;
+    }
     const limit = req.query.limit ? Number(req.query.limit) : 100;
-    const messages = await listBusinessAdvisorMessages(workspaceId, limit);
-    res.json({ messages, workspaceId });
+    const messages = await listBusinessAdvisorMessages(workspaceId, chatId, limit);
+    res.json({ messages, chat, workspaceId });
   },
 );
 
@@ -545,6 +663,11 @@ router.post(
     const userId = (req as AuthedRequest).userId;
     const content = String(req.body?.content ?? "").trim();
     const role = String(req.body?.role ?? "user");
+    const chatId = Number(req.body?.chatId);
+    if (!chatId || Number.isNaN(chatId)) {
+      res.status(400).json({ error: "chatId is required" });
+      return;
+    }
     if (!content) {
       res.status(400).json({ error: "content is required" });
       return;
@@ -554,15 +677,23 @@ router.post(
       return;
     }
 
+    const chat = await getBusinessAdvisorChatInWorkspace(chatId, workspaceId);
+    if (!chat) {
+      res.status(404).json({ error: "Chat not found in this workspace" });
+      return;
+    }
+
     const documentId = req.body?.documentId != null ? Number(req.body.documentId) : null;
     const userMessage = await saveBusinessAdvisorMessage({
       workspaceId,
+      chatId,
       userId,
       role: role as "user" | "assistant" | "system",
       content,
       documentId: documentId && !Number.isNaN(documentId) ? documentId : null,
       metadata: typeof req.body?.metadata === "object" && req.body.metadata ? req.body.metadata : {},
       embed: true,
+      maybeSetChatTitle: role === "user",
     });
 
     let assistantMessage = null;
@@ -572,6 +703,7 @@ router.post(
       similar = built.similar;
       assistantMessage = await saveBusinessAdvisorMessage({
         workspaceId,
+        chatId,
         userId,
         role: "assistant",
         content: built.reply,
@@ -580,10 +712,13 @@ router.post(
       });
     }
 
+    const refreshedChat = await getBusinessAdvisorChatInWorkspace(chatId, workspaceId);
+
     res.status(201).json({
       message: userMessage,
       assistantMessage,
       similar,
+      chat: refreshedChat,
       workspaceId,
     });
   },

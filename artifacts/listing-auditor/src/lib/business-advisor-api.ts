@@ -198,9 +198,20 @@ export async function fetchBusinessMetrics(workspaceId: number, documentId?: num
   }>(`${basePath}/api/workspaces/${workspaceId}/business-metrics${qs}`);
 }
 
+export type BusinessAdvisorChat = {
+  id: number;
+  workspaceId: number;
+  userId: string;
+  title: string;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type BusinessAdvisorChatMessage = {
   id: number;
   workspaceId: number;
+  chatId: number | null;
   userId: string;
   role: string;
   content: string;
@@ -209,15 +220,62 @@ export type BusinessAdvisorChatMessage = {
   createdAt: string;
 };
 
-export async function fetchBusinessAdvisorMessages(workspaceId: number) {
-  return fetchJson<{ messages: BusinessAdvisorChatMessage[]; workspaceId: number }>(
-    `${basePath}/api/workspaces/${workspaceId}/business-advisor/messages`,
+export async function fetchBusinessAdvisorChats(workspaceId: number) {
+  return fetchJson<{ chats: BusinessAdvisorChat[]; workspaceId: number }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-advisor/chats`,
+  );
+}
+
+export async function createBusinessAdvisorChat(
+  workspaceId: number,
+  body?: { title?: string },
+) {
+  return fetchJson<{ chat: BusinessAdvisorChat; workspaceId: number }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-advisor/chats`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    },
+  );
+}
+
+export async function updateBusinessAdvisorChat(
+  workspaceId: number,
+  chatId: number,
+  body: { title?: string; pinned?: boolean },
+) {
+  return fetchJson<{ chat: BusinessAdvisorChat; workspaceId: number }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-advisor/chats/${chatId}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export async function deleteBusinessAdvisorChat(workspaceId: number, chatId: number) {
+  return fetchJson<{ ok: boolean; workspaceId: number; chatId: number }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-advisor/chats/${chatId}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function fetchBusinessAdvisorMessages(workspaceId: number, chatId: number) {
+  return fetchJson<{
+    messages: BusinessAdvisorChatMessage[];
+    chat: BusinessAdvisorChat;
+    workspaceId: number;
+  }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-advisor/chats/${chatId}/messages`,
   );
 }
 
 export async function postBusinessAdvisorMessage(
   workspaceId: number,
   body: {
+    chatId: number;
     content: string;
     role?: "user" | "assistant" | "system";
     documentId?: number | null;
@@ -229,6 +287,7 @@ export async function postBusinessAdvisorMessage(
     message: BusinessAdvisorChatMessage;
     assistantMessage: BusinessAdvisorChatMessage | null;
     similar: Array<{ id: number; messageId: number; chunkText: string; distance: number }>;
+    chat: BusinessAdvisorChat | null;
     workspaceId: number;
   }>(`${basePath}/api/workspaces/${workspaceId}/business-advisor/messages`, {
     method: "POST",

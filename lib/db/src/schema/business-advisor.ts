@@ -1,4 +1,5 @@
 import {
+  boolean,
   integer,
   jsonb,
   pgTable,
@@ -204,12 +205,41 @@ export const businessMetricFactsTable = pgTable(
   }),
 );
 
-/** Durable chat history — always filtered by workspace_id. */
+/**
+ * One ChatGPT-style conversation thread per workspace.
+ * Always filtered by workspace_id — never cross tenants.
+ */
+export const businessAdvisorChatsTable = pgTable(
+  "business_advisor_chats",
+  {
+    id: serial("id").primaryKey(),
+    workspaceId: integer("workspace_id").notNull(),
+    userId: text("user_id").notNull(),
+    title: text("title").notNull().default("New chat"),
+    pinned: boolean("pinned").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    workspaceUpdatedIdx: index("business_advisor_chats_ws_updated_idx").on(
+      t.workspaceId,
+      t.updatedAt,
+    ),
+    workspacePinnedIdx: index("business_advisor_chats_ws_pinned_idx").on(
+      t.workspaceId,
+      t.pinned,
+    ),
+  }),
+);
+
+/** Durable chat history — always filtered by workspace_id (+ chat_id). */
 export const businessAdvisorMessagesTable = pgTable(
   "business_advisor_messages",
   {
     id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id").notNull(),
+    /** Null only for pre-migration rows; backfilled into a default chat on read. */
+    chatId: integer("chat_id"),
     userId: text("user_id").notNull(),
     role: text("role").notNull(),
     content: text("content").notNull(),
@@ -220,6 +250,10 @@ export const businessAdvisorMessagesTable = pgTable(
   (t) => ({
     workspaceCreatedIdx: index("business_advisor_messages_ws_created_idx").on(
       t.workspaceId,
+      t.createdAt,
+    ),
+    chatCreatedIdx: index("business_advisor_messages_chat_created_idx").on(
+      t.chatId,
       t.createdAt,
     ),
   }),
@@ -264,5 +298,6 @@ export type BusinessDocument = typeof businessDocumentsTable.$inferSelect;
 export type BusinessProcessingJob = typeof businessProcessingJobsTable.$inferSelect;
 export type BusinessDataQualityIssue = typeof businessDataQualityIssuesTable.$inferSelect;
 export type BusinessMetricFact = typeof businessMetricFactsTable.$inferSelect;
+export type BusinessAdvisorChat = typeof businessAdvisorChatsTable.$inferSelect;
 export type BusinessAdvisorMessage = typeof businessAdvisorMessagesTable.$inferSelect;
 export type BusinessAdvisorChunk = typeof businessAdvisorChunksTable.$inferSelect;
