@@ -97,6 +97,7 @@ export const AdminBillingCoupons = lazyWithRetry(() => import("@/pages/admin/bil
 export const AdminContentGenerated = lazyWithRetry(() => import("@/pages/admin/content/generated"));
 export const AdminContentImages = lazyWithRetry(() => import("@/pages/admin/content/images"));
 export const AdminContentLogs = lazyWithRetry(() => import("@/pages/admin/content/logs"));
+export const AdminBusinessAdvisorData = lazyWithRetry(() => import("@/pages/admin/content/business-advisor"));
 export const AdminBuildBrandLogs = lazyWithRetry(() => import("@/pages/admin/content/build-brand-logs"));
 export const AdminContentDownloads = lazyWithRetry(() => import("@/pages/admin/content/downloads"));
 export const AdminGraphicsLogs = lazyWithRetry(() => import("@/pages/admin/content/graphics-logs"));

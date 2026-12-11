@@ -43,6 +43,7 @@ export const adminNavSections: AdminNavSection[] = [
       { href: "/admin/content/build-brand-logs", label: "Build Your Brand", icon: ClipboardList, permission: "view_logs" },
       { href: "/admin/content/logs", label: "Audit Listing", icon: FileSearch, permission: "view_logs" },
       { href: "/admin/content/graphics-logs", label: "Graphics Creation", icon: Palette, permission: "view_logs" },
+      { href: "/admin/content/business-advisor", label: "Business Advisor Data", icon: BarChart2, permission: "view_logs" },
       { href: "/videos", label: "Create Videos", icon: Video, permission: "view_logs" },
       { href: "/ads/campaigns", label: "Manage Ads", icon: Megaphone, permission: "view_logs" },
     ],

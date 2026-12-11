@@ -127,12 +127,15 @@ export const businessDocumentsTable = pgTable(
     status: text("status").notNull().default("pending"),
     errorCode: text("error_code"),
     errorMessage: text("error_message"),
+    /** Admin may mark for AI training / corpus export. */
+    trainingEligible: boolean("training_eligible").notNull().default(false),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => ({
     workspaceIdx: index("business_documents_workspace_idx").on(t.workspaceId),
     checksumIdx: index("business_documents_workspace_checksum_idx").on(t.workspaceId, t.checksum),
+    trainingIdx: index("business_documents_training_idx").on(t.trainingEligible),
   }),
 );
 
@@ -217,6 +220,8 @@ export const businessAdvisorChatsTable = pgTable(
     userId: text("user_id").notNull(),
     title: text("title").notNull().default("New chat"),
     pinned: boolean("pinned").notNull().default(false),
+    /** Admin may mark chat thread for AI training / corpus export. */
+    trainingEligible: boolean("training_eligible").notNull().default(false),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -229,6 +234,7 @@ export const businessAdvisorChatsTable = pgTable(
       t.workspaceId,
       t.pinned,
     ),
+    trainingIdx: index("business_advisor_chats_training_idx").on(t.trainingEligible),
   }),
 );
 

@@ -120,6 +120,7 @@ import {
   AdminContentGenerated,
   AdminContentImages,
   AdminContentLogs,
+  AdminBusinessAdvisorData,
   AdminBuildBrandLogs,
   AdminContentDownloads,
   AdminGraphicsLogs,
@@ -830,6 +831,9 @@ function Router() {
       </Route>
       <Route path="/admin/content/logs">
         <AdminRoute><AdminContentLogs /></AdminRoute>
+      </Route>
+      <Route path="/admin/content/business-advisor">
+        <AdminRoute><AdminBusinessAdvisorData /></AdminRoute>
       </Route>
       <Route path="/admin/content/downloads">
         <AdminRoute><AdminContentDownloads /></AdminRoute>
