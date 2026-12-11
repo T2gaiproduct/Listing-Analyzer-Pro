@@ -155,6 +155,7 @@ import {
   CustomerReport,
   SubscriptionReport,
   SellerMateAiPage,
+  BusinessAdvisorPage,
 } from "@/routes/lazy-pages";
 
 const queryClient = new QueryClient({
@@ -1172,6 +1173,11 @@ function Router() {
       </Route>
       <Route path="/settings">
         <WorkspaceProtectedRoute><SettingsPage /></WorkspaceProtectedRoute>
+      </Route>
+      <Route path="/business-advisor">
+        <WorkspaceProtectedRoute>
+          <BusinessAdvisorPage />
+        </WorkspaceProtectedRoute>
       </Route>
       <Route path="/support-ticket">
         <WorkspaceProtectedRoute><SupportTicketPage /></WorkspaceProtectedRoute>

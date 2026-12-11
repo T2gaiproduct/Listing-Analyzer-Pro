@@ -57,6 +57,7 @@ export const NotificationsPage = lazyWithRetry(() => import("@/pages/notificatio
 export const VideosPage = lazyWithRetry(() => import("@/pages/videos"));
 export const AdsPage = lazyWithRetry(() => import("@/pages/ads"));
 export const SellerMateAiPage = lazyWithRetry(() => import("@/pages/sellermate-ai"));
+export const BusinessAdvisorPage = lazyWithRetry(() => import("@/pages/business-advisor"));
 export const AdsCampaignsConsolePage = lazyWithRetry(() => import("@/pages/ads-console-campaigns"));
 export const AdsCampaignManagerPage = lazyWithRetry(() => import("@/pages/ads-console-manager"));
 export const AdsTargetsConsolePage = lazyWithRetry(() => import("@/pages/ads-console-targets"));

@@ -1,0 +1,199 @@
+import { fetchJson } from "@/lib/api-fetch";
+
+const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+export const BUSINESS_GOAL_TYPES = [
+  "increase_revenue",
+  "improve_profit",
+  "reduce_ad_waste",
+  "improve_conversion",
+  "reduce_returns",
+  "improve_inventory_health",
+] as const;
+
+export type BusinessGoalType = (typeof BUSINESS_GOAL_TYPES)[number];
+
+export type BusinessProfile = {
+  id: number;
+  workspaceId: number;
+  brandName: string;
+  marketplace: string;
+  region: string;
+  storeIdentifier: string | null;
+  businessModel: string | null;
+  reportingCurrency: string;
+  reportingPeriodStart: string | null;
+  reportingPeriodEnd: string | null;
+  asinSkuScope: { asins?: string[]; skus?: string[] };
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BusinessGoal = {
+  id: number;
+  workspaceId: number;
+  goalType: string;
+  targetValue: number | null;
+  targetPeriod: string | null;
+  priority: number;
+  status: string;
+  notes: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BusinessDocument = {
+  id: number;
+  workspaceId: number;
+  uploadedBy: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  checksum: string;
+  fileType: string;
+  reportType: string;
+  classificationConfidence: number | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  status: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BusinessMetricFact = {
+  id: number;
+  workspaceId: number;
+  documentId: number;
+  marketplace: string | null;
+  asin: string | null;
+  sku: string | null;
+  metricName: string;
+  metricValue: number;
+  currency: string | null;
+  metricDate: string | null;
+  sourceRow: number | null;
+  sourceSheet: string | null;
+  createdAt: string;
+};
+
+export type BusinessQualityIssue = {
+  id: number;
+  documentId: number;
+  workspaceId: number;
+  sheetName: string | null;
+  rowNumber: number | null;
+  fieldName: string | null;
+  issueType: string;
+  details: string;
+  resolutionStatus: string;
+  createdAt: string;
+};
+
+export function goalTypeLabel(goalType: string): string {
+  return goalType.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export async function fetchBusinessProfile(workspaceId: number) {
+  return fetchJson<{ profile: BusinessProfile | null }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-profile`,
+  );
+}
+
+export async function saveBusinessProfile(
+  workspaceId: number,
+  body: Partial<BusinessProfile> & {
+    brandName: string;
+    marketplace?: string;
+    region?: string;
+    reportingCurrency?: string;
+    asinSkuScope?: { asins?: string[]; skus?: string[] };
+  },
+) {
+  return fetchJson<{ profile: BusinessProfile }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-profile`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export async function fetchBusinessGoals(workspaceId: number) {
+  return fetchJson<{ goals: BusinessGoal[] }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-goals`,
+  );
+}
+
+export async function createBusinessGoal(
+  workspaceId: number,
+  body: { goalType: BusinessGoalType; targetValue?: number | null; targetPeriod?: string | null; notes?: string },
+) {
+  return fetchJson<{ goal: BusinessGoal }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-goals`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export async function fetchBusinessDocuments(workspaceId: number) {
+  return fetchJson<{ documents: BusinessDocument[] }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-documents`,
+  );
+}
+
+export async function uploadBusinessDocument(
+  workspaceId: number,
+  file: File,
+) {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+  const fileBase64 = btoa(binary);
+  return fetchJson<{ document: BusinessDocument; deduplicated: boolean }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-documents`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fileName: file.name, fileBase64 }),
+    },
+  );
+}
+
+export async function processBusinessDocument(documentId: number) {
+  return fetchJson<{ ok: boolean; documentId: number; status: string }>(
+    `${basePath}/api/business-documents/${documentId}/process`,
+    { method: "POST" },
+  );
+}
+
+export async function confirmBusinessDocumentType(
+  documentId: number,
+  reportType: "amazon_advertising" | "amazon_business_sales",
+) {
+  return fetchJson<{ document: BusinessDocument | null }>(
+    `${basePath}/api/business-documents/${documentId}/confirm-type`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reportType }),
+    },
+  );
+}
+
+export async function fetchBusinessMetrics(workspaceId: number, documentId?: number) {
+  const qs = documentId ? `?documentId=${documentId}` : "";
+  return fetchJson<{
+    facts: BusinessMetricFact[];
+    summary: { factCount: number; sumValue: number };
+    qualityIssues: BusinessQualityIssue[];
+  }>(`${basePath}/api/workspaces/${workspaceId}/business-metrics${qs}`);
+}

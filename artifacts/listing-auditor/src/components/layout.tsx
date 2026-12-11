@@ -39,6 +39,7 @@ import {
   Eye,
   Sparkles,
   Link2,
+  BarChart3,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { SiteLogo, SiteLogoMark, SiteLogoIcon } from "@/components/site-logo";
@@ -104,6 +105,7 @@ const mainNavItems: Array<{
   { icon: Video, label: "Create Video", href: "/videos", feature: "videos", comingSoon: CREATE_VIDEOS_COMING_SOON },
   { icon: Folder, label: "Recent Projects", href: "/recent-projects", feature: "recent_projects" },
   { icon: Sparkles, label: "__AI__", href: "/ai", feature: "sellermate_ai" },
+  { icon: BarChart3, label: "Business Advisor", href: "/business-advisor", feature: "business_advisor", workInProgress: true },
 ];
 
 // --- Tooltip ----------------------------------------------------------------
@@ -156,6 +158,7 @@ function isCreateGraphicsNavActive(location: string, search = ""): boolean {
 function getPageTitle(location: string, appName: string): string {
   if (location === "/" || location === "/dashboard") return "Dashboard";
   if (location === "/ai") return platformAiName(appName);
+  if (location === "/business-advisor") return "Business Advisor";
   if (location === "/products") return "Product Explorer";
   if (location.startsWith("/products/")) return "Product Details";
   if (location === "/recent-projects") return "Recent Projects";

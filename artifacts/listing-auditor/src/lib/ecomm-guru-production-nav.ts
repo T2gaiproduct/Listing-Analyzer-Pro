@@ -7,6 +7,7 @@ const HIDDEN_FEATURES_ON_PRODUCTION = new Set<WorkspaceFeature>([
   "videos",
   "ads",
   "sellermate_ai",
+  "business_advisor",
 ]);
 
 export function isEcommGuruProductionSite(hostname?: string): boolean {
@@ -22,6 +23,6 @@ export function isEcommGuruProductionNavHiddenFeature(feature: WorkspaceFeature)
 export function isEcommGuruProductionRestrictedPath(pathname: string): boolean {
   if (!isEcommGuruProductionSite()) return false;
   const p = pathname.split("?")[0] ?? pathname;
-  if (p === "/ai" || p === "/videos") return true;
+  if (p === "/ai" || p === "/videos" || p === "/business-advisor") return true;
   return p === "/ads" || p.startsWith("/ads/");
 }

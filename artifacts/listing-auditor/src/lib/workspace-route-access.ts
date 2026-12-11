@@ -9,6 +9,7 @@ export function viewFeatureForPath(path: string): WorkspaceFeature | null {
   if (p === "/" || p === "/dashboard") return null;
   if (p === "/marketplaces") return "settings";
   if (p === "/ai") return "sellermate_ai";
+  if (p === "/business-advisor") return "business_advisor";
   if (p === "/products") return "build_brand";
   if (p.startsWith("/products/")) return "build_brand";
   if (p === "/recent-projects") return "recent_projects";
