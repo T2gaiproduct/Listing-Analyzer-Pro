@@ -20,6 +20,7 @@ import {
   getWorkspaceCtx,
 } from "../lib/workspace-route-helpers.js";
 import {
+  BUSINESS_DOCUMENT_ACCEPT_LABEL,
   BUSINESS_DOCUMENT_MAX_BYTES,
   buildBusinessDocumentStorageKey,
   checksumBuffer,
@@ -306,7 +307,7 @@ router.post(
     }
     if (!isAllowedBusinessDocumentFilename(fileName)) {
       res.status(400).json({
-        error: "Unsupported file type. Use CSV, XLSX, XLS, PDF, or common images (JPG, PNG, WEBP…).",
+        error: `Unsupported file type. Allowed: ${BUSINESS_DOCUMENT_ACCEPT_LABEL}.`,
       });
       return;
     }

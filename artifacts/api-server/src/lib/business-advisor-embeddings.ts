@@ -570,7 +570,7 @@ export async function buildAdvisorAckWithMemory(
     return {
       similar,
       reply:
-        "Got it. I saved this in your workspace chat memory. Attach Excel/CSV Amazon ads or sales reports — or PDF/image screenshots for OCR — when you want KPI facts extracted.",
+        "Got it. I saved this in your workspace chat memory. Attach any business document (Excel, CSV, PDF, Word, text, JSON, HTML, or images) and I’ll analyze it for this workspace.",
     };
   }
 
@@ -593,7 +593,7 @@ export async function buildAdvisorAckWithMemory(
     reply:
       "Saved to this workspace’s memory. Related notes from earlier in this workspace only:\n"
       + `${snippets}\n\n`
-      + "Attach Excel/CSV/PDF/image reports anytime to extract metrics.",
+      + "Attach any document anytime — I’ll analyze it and retrieve the right chunks when you ask.",
   };
 }
 

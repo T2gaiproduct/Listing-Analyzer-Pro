@@ -49,8 +49,39 @@ import {
   type BusinessDocument,
 } from "@/lib/business-advisor-api";
 
-const FILE_ACCEPT =
-  ".csv,.xlsx,.xls,.pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp,image/*,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel";
+const FILE_ACCEPT = [
+  ".csv",
+  ".tsv",
+  ".xlsx",
+  ".xls",
+  ".pdf",
+  ".docx",
+  ".txt",
+  ".md",
+  ".markdown",
+  ".json",
+  ".html",
+  ".htm",
+  ".rtf",
+  ".log",
+  ".jpg",
+  ".jpeg",
+  ".jfif",
+  ".png",
+  ".gif",
+  ".webp",
+  ".bmp",
+  ".heic",
+  ".heif",
+  "image/*",
+  "text/*",
+  "application/pdf",
+  "application/json",
+  "application/rtf",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+].join(",");
 
 type SpeechRecognitionEventLike = {
   resultIndex: number;
@@ -133,19 +164,19 @@ function assistantReplyForDocument(doc: BusinessDocument, deduplicated: boolean)
       needsConfirm: false,
     };
   }
-  if (doc.status === "completed" && doc.errorMessage?.toLowerCase().includes("image")) {
-    return {
-      content: `Attached image **${doc.fileName}** for context. KPI extraction works from CSV/Excel reports.`,
-      needsConfirm: false,
-    };
-  }
   if (doc.status === "completed") {
+    const analyzed =
+      doc.errorMessage?.trim()
+      || (doc.reportType && doc.reportType !== "unknown"
+        ? `Processed as \`${doc.reportType}\`.`
+        : "Analyzed and indexed for chat retrieval.");
     return {
       content:
-        `Processed **${doc.fileName}** as \`${doc.reportType}\`.`
-        + (doc.classificationConfidence != null
+        `Finished **${doc.fileName}**. ${analyzed}`
+        + (doc.classificationConfidence != null && doc.reportType !== "unknown"
           ? ` Confidence ${(doc.classificationConfidence * 100).toFixed(0)}%.`
-          : ""),
+          : "")
+        + " Ask me anything about this document.",
       needsConfirm: false,
     };
   }
@@ -809,7 +840,7 @@ export default function BusinessAdvisorPage() {
               }}
             >
               <Paperclip className="w-4 h-4 mr-2" />
-              Excel, CSV, or images
+              Upload any document
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

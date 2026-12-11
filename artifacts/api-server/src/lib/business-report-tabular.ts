@@ -127,6 +127,19 @@ export async function loadTabularSheets(
       error: "PDF binary parse is handled via text extraction / OCR upstream.",
     };
   }
+  if (lower.endsWith(".tsv")) {
+    const asCsv = buffer
+      .toString("utf8")
+      .split(/\r?\n/)
+      .map((line) =>
+        line
+          .split("\t")
+          .map((c) => (c.includes(",") || c.includes('"') ? `"${c.replace(/"/g, '""')}"` : c))
+          .join(","),
+      )
+      .join("\n");
+    return { sheets: [parseCsv(asCsv)] };
+  }
   if (lower.endsWith(".csv") || lower.endsWith(".txt")) {
     return { sheets: [parseCsv(buffer.toString("utf8"))] };
   }

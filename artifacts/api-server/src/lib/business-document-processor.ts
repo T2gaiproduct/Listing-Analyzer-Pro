@@ -13,23 +13,24 @@ import {
   classifyBusinessReportSheets,
 } from "./business-report-classify.js";
 import { extractBusinessReportFacts } from "./business-report-extract.js";
-import {
-  businessDocumentExtension,
-  isBusinessImageExtension,
-  readBusinessDocumentFile,
-} from "./business-document-storage.js";
+import { readBusinessDocumentFile } from "./business-document-storage.js";
 import {
   loadTabularSheets,
   loadTabularSheetsFromText,
   type TabularSheet,
 } from "./business-report-tabular.js";
 import {
-  extractDocumentText,
-  isOcrImageExtension,
-  isPdfExtension,
   ocrTableToCsvLike,
   ocrTextLooksTabular,
 } from "./business-document-ocr.js";
+import {
+  extractAnyDocumentText,
+  methodLabel,
+} from "./business-document-extract.js";
+import {
+  analyzeGeneralDocumentText,
+  formatAnalysisForIndex,
+} from "./business-document-analyze.js";
 import {
   buildMetricsSummaryText,
   indexDocumentChunks,
@@ -78,28 +79,141 @@ export async function processBusinessDocument(
 
     try {
       const buffer = readBusinessDocumentFile(doc.storageKey);
-      const ext = businessDocumentExtension(doc.fileName);
 
-      // Images / PDFs: OCR or text-layer extract, then optional tabular KPI path.
-      if (isBusinessImageExtension(ext) || isOcrImageExtension(doc.fileName) || isPdfExtension(doc.fileName)) {
-        await processOcrOrPdfDocument(doc, job?.id, buffer, opts);
+      let extracted;
+      try {
+        extracted = await extractAnyDocumentText(buffer, doc.fileName);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Failed to read document";
+        await failDocument(doc.id, job?.id, "PARSE_ERROR", message);
         return;
       }
 
-      const { sheets, error } = await loadTabularSheets(buffer, doc.fileName);
-      if (error) {
-        await failDocument(doc.id, job?.id, "PARSE_ERROR", error);
-        return;
-      }
-      if (!sheets.some((s) => s.headers.length > 0)) {
-        await failDocument(doc.id, job?.id, "EMPTY_FILE", "No tabular data found in file");
+      if (!extracted.text.trim()) {
+        await db
+          .delete(businessDataQualityIssuesTable)
+          .where(eq(businessDataQualityIssuesTable.documentId, doc.id));
+        await db.insert(businessDataQualityIssuesTable).values({
+          documentId: doc.id,
+          workspaceId: doc.workspaceId,
+          issueType: "empty_extract",
+          details: "No readable text could be extracted from this file.",
+        });
+        await failDocument(
+          doc.id,
+          job?.id,
+          "EMPTY_FILE",
+          "No readable text found. Try CSV/Excel, a text-based PDF, DOCX, or a clearer image.",
+        );
         return;
       }
 
-      await classifyExtractAndIndex(doc, job?.id, sheets, opts, {
-        ocrText: null,
-        extractionNote: null,
+      const extractNote = methodLabel(extracted.method);
+      await db
+        .delete(businessDataQualityIssuesTable)
+        .where(eq(businessDataQualityIssuesTable.documentId, doc.id));
+      await db.insert(businessDataQualityIssuesTable).values({
+        documentId: doc.id,
+        workspaceId: doc.workspaceId,
+        issueType: "text_extracted",
+        details:
+          `${extractNote}: ${extracted.text.length} chars`
+          + (extracted.pageCount != null ? `, ${extracted.pageCount} pages` : "")
+          + (extracted.truncated ? " (truncated)" : ""),
       });
+
+      // Build optional tabular sheets for Amazon KPI path.
+      let sheets: TabularSheet[] = [];
+      if (extracted.looksTabular) {
+        const tabular = await loadTabularSheets(buffer, doc.fileName);
+        if (!tabular.error) sheets = tabular.sheets;
+      }
+      if (!sheets.some((s) => s.headers.length > 0) && ocrTextLooksTabular(extracted.text)) {
+        sheets = [loadTabularSheetsFromText(ocrTableToCsvLike(extracted.text), "Extracted")];
+      }
+
+      const forced = opts?.forcedReportType;
+      if (forced && (forced === "amazon_advertising" || forced === "amazon_business_sales")) {
+        if (!sheets.some((s) => s.headers.length > 0)) {
+          await failDocument(
+            doc.id,
+            job?.id,
+            "NO_TABULAR",
+            "Confirmed report type needs tabular columns; none were found.",
+          );
+          return;
+        }
+        await classifyExtractAndIndex(doc, job?.id, sheets, { forcedReportType: forced }, {
+          sourceText: extracted.text,
+          extractionNote: extractNote,
+          skipGeneralIfFacts: false,
+        });
+        return;
+      }
+
+      // Prefer KPI extract when classification is confident; otherwise general analysis.
+      if (sheets.some((s) => s.headers.length > 0)) {
+        const classification = classifyBusinessReportSheets(sheets);
+        if (
+          classification.reportType !== "unknown"
+          && classification.confidence >= CLASSIFICATION_CONFIRM_THRESHOLD
+        ) {
+          await classifyExtractAndIndex(doc, job?.id, sheets, {
+            forcedReportType: classification.reportType,
+          }, {
+            sourceText: extracted.text,
+            extractionNote: extractNote,
+            skipGeneralIfFacts: false,
+          });
+          return;
+        }
+
+        // Ambiguous Amazon-looking sheet → ask confirmation, but still index general analysis.
+        if (
+          classification.reportType !== "unknown"
+          || classification.confidence >= 0.35
+        ) {
+          const analysis = await analyzeGeneralDocumentText({
+            filename: doc.fileName,
+            text: extracted.text,
+            extractMethod: extractNote,
+          });
+          await indexDocumentChunks({
+            workspaceId: doc.workspaceId,
+            documentId: doc.id,
+            ocrText: extracted.text,
+            documentSummary: formatAnalysisForIndex(doc.fileName, analysis),
+          }).catch((err) => console.warn("[business-advisor] index chunks failed", err));
+
+          await db
+            .update(businessDocumentsTable)
+            .set({
+              reportType: classification.reportType,
+              classificationConfidence: classification.confidence,
+              status: "needs_confirmation",
+              errorCode: "NEEDS_CONFIRMATION",
+              errorMessage: classification.reason,
+              updatedAt: new Date(),
+            })
+            .where(eq(businessDocumentsTable.id, doc.id));
+          if (job) {
+            await db
+              .update(businessProcessingJobsTable)
+              .set({
+                status: "completed",
+                completedAt: new Date(),
+                updatedAt: new Date(),
+                errorCode: "NEEDS_CONFIRMATION",
+                errorMessage: classification.reason,
+              })
+              .where(eq(businessProcessingJobsTable.id, job.id));
+          }
+          return;
+        }
+      }
+
+      // General document path — any kind of readable file.
+      await completeAsGeneralDocument(doc, job?.id, extracted.text, extractNote);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Processing failed";
       await failDocument(doc.id, job?.id, "PROCESS_ERROR", message);
@@ -109,100 +223,57 @@ export async function processBusinessDocument(
   }
 }
 
-async function processOcrOrPdfDocument(
+async function completeAsGeneralDocument(
   doc: typeof businessDocumentsTable.$inferSelect,
   jobId: number | undefined,
-  buffer: Buffer,
-  opts?: { forcedReportType?: BusinessReportType },
+  sourceText: string,
+  extractNote: string,
 ): Promise<void> {
-  await db
-    .delete(businessDataQualityIssuesTable)
-    .where(eq(businessDataQualityIssuesTable.documentId, doc.id));
-
-  let extracted;
-  try {
-    extracted = await extractDocumentText(buffer, doc.fileName);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "OCR failed";
-    await failDocument(doc.id, jobId, "OCR_ERROR", message);
-    return;
-  }
-
-  if (!extracted.text.trim()) {
-    await db.insert(businessDataQualityIssuesTable).values({
-      documentId: doc.id,
-      workspaceId: doc.workspaceId,
-      issueType: isPdfExtension(doc.fileName) ? "pdf_no_text" : "ocr_unreadable",
-      details: isPdfExtension(doc.fileName)
-        ? "PDF had no extractable text layer. Export as CSV/XLSX or upload a clearer scan."
-        : "Image OCR returned no readable text.",
-    });
-    await failDocument(
-      doc.id,
-      jobId,
-      "OCR_EMPTY",
-      "No readable text extracted from document",
-    );
-    return;
-  }
-
-  const methodLabel = extracted.method === "vision_ocr" ? "vision OCR" : "PDF text extract";
-  await db.insert(businessDataQualityIssuesTable).values({
-    documentId: doc.id,
-    workspaceId: doc.workspaceId,
-    issueType: "ocr_extracted",
-    details:
-      `${methodLabel}: ${extracted.text.length} chars`
-      + (extracted.pageCount != null ? `, ${extracted.pageCount} pages` : "")
-      + (extracted.truncated ? " (truncated)" : ""),
+  const analysis = await analyzeGeneralDocumentText({
+    filename: doc.fileName,
+    text: sourceText,
+    extractMethod: extractNote,
   });
+  const summary = formatAnalysisForIndex(doc.fileName, analysis);
 
-  // Always index OCR/PDF text into workspace vectors for retrieval.
   await indexDocumentChunks({
     workspaceId: doc.workspaceId,
     documentId: doc.id,
-    ocrText: extracted.text,
-    documentSummary: `Uploaded document ${doc.fileName} analyzed via ${methodLabel}.`,
-  }).catch((err) => {
-    console.warn("[business-advisor] index OCR chunks failed", err);
+    ocrText: sourceText,
+    documentSummary: summary,
+  }).catch((err) => console.warn("[business-advisor] index general chunks failed", err));
+
+  await db.insert(businessDataQualityIssuesTable).values({
+    documentId: doc.id,
+    workspaceId: doc.workspaceId,
+    issueType: "general_analysis",
+    details: `kind=${analysis.documentKind}; points=${analysis.keyPoints.length}; metrics=${analysis.metricsMentioned.length}`,
   });
 
-  let sheets: TabularSheet[] = [];
-  if (ocrTextLooksTabular(extracted.text)) {
-    const csvLike = ocrTableToCsvLike(extracted.text);
-    sheets = [loadTabularSheetsFromText(csvLike, "OCR")];
-  }
+  await db
+    .update(businessDocumentsTable)
+    .set({
+      reportType: "unknown",
+      classificationConfidence: 1,
+      status: "completed",
+      errorCode: null,
+      errorMessage: `Analyzed as ${analysis.documentKind} via ${extractNote}.`,
+      updatedAt: new Date(),
+    })
+    .where(eq(businessDocumentsTable.id, doc.id));
 
-  if (!sheets.some((s) => s.headers.length > 0)) {
-    // Context-only success: searchable OCR without KPI rows.
+  if (jobId) {
     await db
-      .update(businessDocumentsTable)
+      .update(businessProcessingJobsTable)
       .set({
-        reportType: "unknown",
-        classificationConfidence: 1,
         status: "completed",
-        errorCode: null,
-        errorMessage: `${methodLabel} indexed for chat retrieval (no tabular KPI columns detected).`,
+        completedAt: new Date(),
         updatedAt: new Date(),
+        errorCode: null,
+        errorMessage: null,
       })
-      .where(eq(businessDocumentsTable.id, doc.id));
-    if (jobId) {
-      await db
-        .update(businessProcessingJobsTable)
-        .set({
-          status: "completed",
-          completedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(businessProcessingJobsTable.id, jobId));
-    }
-    return;
+      .where(eq(businessProcessingJobsTable.id, jobId));
   }
-
-  await classifyExtractAndIndex(doc, jobId, sheets, opts, {
-    ocrText: extracted.text,
-    extractionNote: methodLabel,
-  });
 }
 
 async function classifyExtractAndIndex(
@@ -210,7 +281,11 @@ async function classifyExtractAndIndex(
   jobId: number | undefined,
   sheets: TabularSheet[],
   opts: { forcedReportType?: BusinessReportType } | undefined,
-  extra: { ocrText: string | null; extractionNote: string | null },
+  extra: {
+    sourceText: string | null;
+    extractionNote: string | null;
+    skipGeneralIfFacts: boolean;
+  },
 ): Promise<void> {
   let reportType: BusinessReportType = (opts?.forcedReportType
     ?? doc.reportType
@@ -231,40 +306,38 @@ async function classifyExtractAndIndex(
     !opts?.forcedReportType
     && (reportType === "unknown" || (confidence ?? 0) < CLASSIFICATION_CONFIRM_THRESHOLD)
   ) {
-    // Keep OCR searchable even when classification needs confirmation.
-    if (extra.ocrText) {
-      await indexDocumentChunks({
-        workspaceId: doc.workspaceId,
-        documentId: doc.id,
-        ocrText: extra.ocrText,
-        documentSummary:
-          `Document ${doc.fileName} needs report-type confirmation. Heuristic: ${classificationReason}`,
-      }).catch(() => undefined);
-    }
-    await db
-      .update(businessDocumentsTable)
-      .set({
-        reportType,
-        classificationConfidence: confidence,
-        status: "needs_confirmation",
-        errorCode: "NEEDS_CONFIRMATION",
-        errorMessage: classificationReason,
-        updatedAt: new Date(),
-      })
-      .where(eq(businessDocumentsTable.id, doc.id));
-    if (jobId) {
+    if (extra.sourceText) {
+      await completeAsGeneralDocument(
+        doc,
+        jobId,
+        extra.sourceText,
+        extra.extractionNote || "document extract",
+      );
       await db
-        .update(businessProcessingJobsTable)
+        .update(businessDocumentsTable)
         .set({
-          status: "completed",
-          completedAt: new Date(),
-          updatedAt: new Date(),
+          reportType,
+          classificationConfidence: confidence,
+          status: "needs_confirmation",
           errorCode: "NEEDS_CONFIRMATION",
           errorMessage: classificationReason,
+          updatedAt: new Date(),
         })
-        .where(eq(businessProcessingJobsTable.id, jobId));
+        .where(eq(businessDocumentsTable.id, doc.id));
+      if (jobId) {
+        await db
+          .update(businessProcessingJobsTable)
+          .set({
+            status: "completed",
+            completedAt: new Date(),
+            updatedAt: new Date(),
+            errorCode: "NEEDS_CONFIRMATION",
+            errorMessage: classificationReason,
+          })
+          .where(eq(businessProcessingJobsTable.id, jobId));
+      }
+      return;
     }
-    return;
   }
 
   const [profile] = await db
@@ -279,15 +352,12 @@ async function classifyExtractAndIndex(
   await db
     .delete(businessMetricFactsTable)
     .where(eq(businessMetricFactsTable.documentId, doc.id));
-  await db
-    .delete(businessDataQualityIssuesTable)
-    .where(eq(businessDataQualityIssuesTable.documentId, doc.id));
 
   if (extra.extractionNote) {
     await db.insert(businessDataQualityIssuesTable).values({
       documentId: doc.id,
       workspaceId: doc.workspaceId,
-      issueType: "ocr_extracted",
+      issueType: "text_extracted",
       details: `Source: ${extra.extractionNote}`,
     });
   }
@@ -336,46 +406,39 @@ async function classifyExtractAndIndex(
     facts: extracted.facts,
   });
 
-  // Index OCR + metrics into pgvector for correct chunk retrieval.
+  let documentSummary =
+    extracted.facts.length > 0
+      ? `Document ${doc.fileName} classified as ${reportType} with ${extracted.facts.length} metric facts.`
+      : null;
+
+  if (extra.sourceText && !(extra.skipGeneralIfFacts && extracted.facts.length > 0)) {
+    const analysis = await analyzeGeneralDocumentText({
+      filename: doc.fileName,
+      text: extra.sourceText,
+      extractMethod: extra.extractionNote || "document extract",
+    });
+    documentSummary = formatAnalysisForIndex(doc.fileName, analysis)
+      + (metricsSummary ? `\n\n${metricsSummary}` : "");
+  }
+
   await indexDocumentChunks({
     workspaceId: doc.workspaceId,
     documentId: doc.id,
-    ocrText: extra.ocrText,
+    ocrText: extra.sourceText,
     metricsSummary: metricsSummary || null,
-    documentSummary:
-      extracted.facts.length > 0
-        ? `Document ${doc.fileName} classified as ${reportType} with ${extracted.facts.length} metric facts.`
-        : `Document ${doc.fileName} classified as ${reportType} but no metric facts extracted.`,
+    documentSummary,
   }).catch((err) => {
     console.warn("[business-advisor] index document chunks failed", err);
   });
 
   if (extracted.facts.length === 0) {
-    // If we had OCR text, still mark completed (searchable) rather than hard-fail.
-    if (extra.ocrText?.trim()) {
-      await db
-        .update(businessDocumentsTable)
-        .set({
-          reportType,
-          classificationConfidence: confidence,
-          status: "completed",
-          errorCode: null,
-          errorMessage: "Classified but no metric facts extracted; OCR/text indexed for retrieval.",
-          updatedAt: new Date(),
-        })
-        .where(eq(businessDocumentsTable.id, doc.id));
-      if (jobId) {
-        await db
-          .update(businessProcessingJobsTable)
-          .set({
-            status: "completed",
-            completedAt: new Date(),
-            updatedAt: new Date(),
-            errorCode: "NO_FACTS",
-            errorMessage: "No metric facts extracted",
-          })
-          .where(eq(businessProcessingJobsTable.id, jobId));
-      }
+    if (extra.sourceText?.trim()) {
+      await completeAsGeneralDocument(
+        doc,
+        jobId,
+        extra.sourceText,
+        extra.extractionNote || "document extract",
+      );
       return;
     }
     await failDocument(

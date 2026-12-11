@@ -13,22 +13,35 @@ export const BUSINESS_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
 
 export const BUSINESS_DOCUMENT_EXTENSIONS = [
   ".csv",
+  ".tsv",
   ".xlsx",
   ".xls",
   ".pdf",
+  ".docx",
+  ".txt",
+  ".md",
+  ".markdown",
+  ".json",
+  ".html",
+  ".htm",
+  ".rtf",
+  ".log",
   ".jpg",
   ".jpeg",
+  ".jfif",
   ".png",
   ".gif",
   ".webp",
   ".bmp",
+  ".heic",
+  ".heif",
 ] as const;
 
 export const BUSINESS_DOCUMENT_ACCEPT_LABEL =
-  "CSV, XLSX, XLS, PDF, JPG, PNG, GIF, WEBP, and BMP";
+  "CSV, TSV, Excel, PDF, Word (DOCX), TXT, Markdown, JSON, HTML, RTF, and images";
 
 export function isBusinessImageExtension(ext: string): boolean {
-  return [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"].includes(ext);
+  return [".jpg", ".jpeg", ".jfif", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif"].includes(ext);
 }
 
 export function businessDocumentExtension(filename: string): string {
@@ -88,13 +101,24 @@ export function readBusinessDocumentFile(storageKey: string): Buffer {
 export function mimeForBusinessDocument(filename: string): string {
   const ext = businessDocumentExtension(filename);
   if (ext === ".csv") return "text/csv";
+  if (ext === ".tsv") return "text/tab-separated-values";
   if (ext === ".xlsx") return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   if (ext === ".xls") return "application/vnd.ms-excel";
   if (ext === ".pdf") return "application/pdf";
-  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".docx") {
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  }
+  if (ext === ".txt" || ext === ".log") return "text/plain";
+  if (ext === ".md" || ext === ".markdown") return "text/markdown";
+  if (ext === ".json") return "application/json";
+  if (ext === ".html" || ext === ".htm") return "text/html";
+  if (ext === ".rtf") return "application/rtf";
+  if (ext === ".jpg" || ext === ".jpeg" || ext === ".jfif") return "image/jpeg";
   if (ext === ".png") return "image/png";
   if (ext === ".gif") return "image/gif";
   if (ext === ".webp") return "image/webp";
   if (ext === ".bmp") return "image/bmp";
+  if (ext === ".heic") return "image/heic";
+  if (ext === ".heif") return "image/heif";
   return "application/octet-stream";
 }
