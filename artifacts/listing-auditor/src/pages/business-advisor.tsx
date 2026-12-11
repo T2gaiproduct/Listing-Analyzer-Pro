@@ -906,7 +906,7 @@ export default function BusinessAdvisorPage() {
 
   return (
     <div
-      className="flex h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-6xl mx-auto border border-slate-200 rounded-xl overflow-hidden bg-[#f7f7f8]"
+      className="flex h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-6xl mx-auto overflow-hidden bg-[#f7f7f8]"
       key={workspaceId}
     >
       {/* Chat history sidebar — hidden when minimized */}
@@ -1051,24 +1051,15 @@ export default function BusinessAdvisorPage() {
       {/* Main pane */}
       <div className="flex-1 min-w-0 flex flex-col bg-[#f7f7f8] relative">
         {!sidebarOpen ? (
-          <div className="absolute top-3 left-3 z-10 flex items-center gap-1">
+          <div className="absolute top-3 left-3 z-10">
             <button
               type="button"
               aria-label="Maximize chat sidebar"
               title="Show chats"
               onClick={() => setSidebarOpenPersist(true)}
-              className="w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50 flex items-center justify-center"
+              className="w-9 h-9 rounded-lg text-slate-600 hover:bg-slate-200/70 flex items-center justify-center"
             >
               <PanelLeftOpen className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="New chat"
-              title="New chat"
-              onClick={() => void handleNewChat()}
-              className="w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50 flex items-center justify-center"
-            >
-              <Plus className="w-4 h-4" />
             </button>
           </div>
         ) : null}
