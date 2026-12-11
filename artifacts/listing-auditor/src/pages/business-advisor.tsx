@@ -3,14 +3,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AudioLines,
   Brain,
+  File,
+  FileCode2,
   FileSpreadsheet,
+  FileText,
   ImageIcon,
   Loader2,
   Mic,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
-  Paperclip,
   Pencil,
   Pin,
   PinOff,
@@ -111,20 +113,213 @@ type ChatMessage = {
   persistedId?: number;
 };
 
+type SheetPreview = {
+  headers: string[];
+  rows: string[][];
+};
+
 type PendingFile = {
   id: string;
   file: File;
   previewUrl?: string;
+  sheetPreview?: SheetPreview;
 };
 
 function isImageFile(file: File): boolean {
-  return file.type.startsWith("image/") || /\.(jpe?g|png|gif|webp|bmp)$/i.test(file.name);
+  return file.type.startsWith("image/") || /\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif)$/i.test(file.name);
 }
 
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+function isSpreadsheetFile(file: File): boolean {
+  return (
+    /spreadsheet|excel|csv|tab-separated/i.test(file.type)
+    || /\.(csv|tsv|xlsx|xls)$/i.test(file.name)
+  );
+}
+
+function isPdfFile(file: File): boolean {
+  return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+}
+
+function isDocFile(file: File): boolean {
+  return (
+    /wordprocessingml|msword|rtf/i.test(file.type)
+    || /\.(docx|doc|rtf)$/i.test(file.name)
+  );
+}
+
+function isCodeLikeFile(file: File): boolean {
+  return (
+    /json|javascript|html|xml/i.test(file.type)
+    || /\.(json|html|htm|xml|md|markdown|log)$/i.test(file.name)
+  );
+}
+
+function truncateFileName(name: string, max = 14): string {
+  const dot = name.lastIndexOf(".");
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  if (base.length <= max) return name;
+  return `${base.slice(0, max)}…${ext}`;
+}
+
+function parseDelimitedPreview(text: string, delim: string): SheetPreview {
+  const lines = text
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .filter((l) => l.trim().length > 0)
+    .slice(0, 5);
+  const split = (line: string) => {
+    if (delim === "\t") return line.split("\t").map((c) => c.trim());
+    const out: string[] = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i]!;
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+        continue;
+      }
+      if (ch === "," && !inQuotes) {
+        out.push(cur.trim());
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  if (lines.length === 0) return { headers: [], rows: [] };
+  const headers = split(lines[0]!).slice(0, 4);
+  const rows = lines.slice(1, 4).map((l) => split(l).slice(0, 4));
+  return { headers, rows };
+}
+
+async function buildPendingFile(file: File): Promise<PendingFile> {
+  const id = crypto.randomUUID();
+  if (isImageFile(file)) {
+    return { id, file, previewUrl: URL.createObjectURL(file) };
+  }
+  if (/\.(csv|tsv)$/i.test(file.name) || file.type === "text/csv" || file.type === "text/tab-separated-values") {
+    try {
+      const text = await file.slice(0, 12_000).text();
+      const delim = /\.tsv$/i.test(file.name) || file.type.includes("tab-separated") ? "\t" : ",";
+      const sheetPreview = parseDelimitedPreview(text, delim);
+      return { id, file, sheetPreview };
+    } catch {
+      return { id, file };
+    }
+  }
+  return { id, file };
+}
+
+function AttachmentTypeIcon({ file }: { file: File }) {
+  if (isSpreadsheetFile(file)) {
+    return <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" strokeWidth={2} />;
+  }
+  if (isPdfFile(file)) {
+    return <FileText className="w-3.5 h-3.5 text-rose-600" strokeWidth={2} />;
+  }
+  if (isDocFile(file)) {
+    return <FileText className="w-3.5 h-3.5 text-sky-600" strokeWidth={2} />;
+  }
+  if (isCodeLikeFile(file)) {
+    return <FileCode2 className="w-3.5 h-3.5 text-violet-600" strokeWidth={2} />;
+  }
+  if (isImageFile(file)) {
+    return <ImageIcon className="w-3.5 h-3.5 text-slate-600" strokeWidth={2} />;
+  }
+  return <File className="w-3.5 h-3.5 text-slate-500" strokeWidth={2} />;
+}
+
+function AttachmentPreviewCard({
+  pending,
+  onRemove,
+}: {
+  pending: PendingFile;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="group relative w-[7.25rem] shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <button
+        type="button"
+        className="absolute right-1 top-1 z-10 rounded-full bg-white/95 p-0.5 text-slate-500 opacity-0 shadow-sm ring-1 ring-slate-200/80 transition-opacity hover:text-slate-800 group-hover:opacity-100 focus:opacity-100"
+        aria-label={`Remove ${pending.file.name}`}
+        onClick={onRemove}
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
+
+      <div className="h-[4.6rem] overflow-hidden bg-slate-50">
+        {pending.previewUrl ? (
+          <img
+            src={pending.previewUrl}
+            alt=""
+            className="h-full w-full object-cover object-top"
+          />
+        ) : pending.sheetPreview && pending.sheetPreview.headers.length > 0 ? (
+          <div className="h-full w-full overflow-hidden p-1.5">
+            <table className="w-full border-collapse text-[7px] leading-tight text-slate-600">
+              <thead>
+                <tr className="bg-emerald-50/80">
+                  {pending.sheetPreview.headers.map((h) => (
+                    <th
+                      key={h}
+                      className="truncate border border-slate-200/80 px-0.5 py-0.5 text-left font-semibold text-slate-700"
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {pending.sheetPreview.rows.map((row, i) => (
+                  <tr key={i}>
+                    {row.map((cell, j) => (
+                      <td
+                        key={`${i}-${j}`}
+                        className="truncate border border-slate-200/70 px-0.5 py-0.5"
+                      >
+                        {cell || " "}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "flex h-full w-full items-center justify-center",
+              isSpreadsheetFile(pending.file) && "bg-gradient-to-br from-emerald-50 to-white",
+              isPdfFile(pending.file) && "bg-gradient-to-br from-rose-50 to-white",
+              isDocFile(pending.file) && "bg-gradient-to-br from-sky-50 to-white",
+              !isSpreadsheetFile(pending.file)
+                && !isPdfFile(pending.file)
+                && !isDocFile(pending.file)
+                && "bg-gradient-to-br from-slate-50 to-white",
+            )}
+          >
+            <AttachmentTypeIcon file={pending.file} />
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center gap-1 border-t border-slate-100 px-2 py-1.5">
+        <AttachmentTypeIcon file={pending.file} />
+        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-slate-700" title={pending.file.name}>
+          {truncateFileName(pending.file.name)}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
@@ -444,13 +639,10 @@ export default function BusinessAdvisorPage() {
 
   function addFiles(fileList: FileList | File[]) {
     const files = Array.from(fileList);
-    const next: PendingFile[] = [];
-    for (const file of files) {
-      const id = crypto.randomUUID();
-      const previewUrl = isImageFile(file) ? URL.createObjectURL(file) : undefined;
-      next.push({ id, file, previewUrl });
-    }
-    setPendingFiles((current) => [...current, ...next]);
+    void (async () => {
+      const next = await Promise.all(files.map((file) => buildPendingFile(file)));
+      setPendingFiles((current) => [...current, ...next]);
+    })();
   }
 
   function removePending(id: string) {
@@ -763,94 +955,51 @@ export default function BusinessAdvisorPage() {
   const showEmptyHome = activeChatId == null;
 
   const composerBlock = (
-    <>
+    <div className="rounded-[28px] border border-slate-200/90 bg-white px-2.5 pt-2.5 pb-2 shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        accept={FILE_ACCEPT}
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) addFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
+
       {pendingFiles.length > 0 ? (
-        <div className="flex flex-wrap gap-2 mb-2 px-1">
+        <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1">
           {pendingFiles.map((pending) => (
-            <div
+            <AttachmentPreviewCard
               key={pending.id}
-              className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 pr-8 text-xs shadow-sm"
-            >
-              {pending.previewUrl ? (
-                <img
-                  src={pending.previewUrl}
-                  alt=""
-                  className="w-8 h-8 rounded object-cover"
-                />
-              ) : isImageFile(pending.file) ? (
-                <ImageIcon className="w-4 h-4 text-slate-500" />
-              ) : (
-                <FileSpreadsheet className="w-4 h-4 text-slate-500" />
-              )}
-              <div className="min-w-0">
-                <div className="truncate max-w-[10rem] font-medium text-slate-700">
-                  {pending.file.name}
-                </div>
-                <div className="text-slate-400">{formatBytes(pending.file.size)}</div>
-              </div>
-              <button
-                type="button"
-                className="absolute top-1 right-1 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-                aria-label="Remove file"
-                onClick={() => removePending(pending.id)}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+              pending={pending}
+              onRemove={() => removePending(pending.id)}
+            />
           ))}
         </div>
       ) : null}
 
-      <div className="flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white pl-2 pr-2 py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          accept={FILE_ACCEPT}
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files?.length) addFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              disabled={busy}
-              aria-label="Add files"
-              className={cn(
-                "shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100",
-                "disabled:opacity-40 disabled:pointer-events-none",
-              )}
-            >
-              <Plus className="w-[18px] h-[18px]" strokeWidth={1.75} />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            side="top"
-            align="start"
-            sideOffset={8}
-            className="z-[60] w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
-          >
-            <DropdownMenuItem
-              onSelect={(event) => {
-                event.preventDefault();
-                window.setTimeout(() => fileRef.current?.click(), 80);
-              }}
-            >
-              <Paperclip className="w-4 h-4 mr-2" />
-              Upload any document
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+      <div className="flex items-end gap-1.5">
+        <button
+          type="button"
+          disabled={busy}
+          aria-label="Add files"
+          onClick={() => fileRef.current?.click()}
+          className={cn(
+            "mb-0.5 shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100",
+            "disabled:opacity-40 disabled:pointer-events-none",
+          )}
+        >
+          <Plus className="w-[18px] h-[18px]" strokeWidth={1.75} />
+        </button>
 
         <input
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={listening ? "Listening…" : "Ask Business Advisor"}
-          className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-slate-900 placeholder:text-slate-400 py-2"
+          className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-slate-900 placeholder:text-slate-400 py-2.5"
           disabled={busy}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -873,7 +1022,7 @@ export default function BusinessAdvisorPage() {
           aria-label="Think"
           onClick={() => setThinkEnabled((v) => !v)}
           className={cn(
-            "hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 h-9 text-sm",
+            "mb-0.5 hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 h-9 text-sm",
             thinkEnabled
               ? "bg-slate-100 text-slate-900"
               : "text-slate-500 hover:bg-slate-100 hover:text-slate-700",
@@ -888,7 +1037,7 @@ export default function BusinessAdvisorPage() {
           aria-label={listening ? "Stop listening" : "Dictate with microphone"}
           onClick={() => startVoiceInput()}
           className={cn(
-            "shrink-0 w-9 h-9 rounded-full flex items-center justify-center",
+            "mb-0.5 shrink-0 w-9 h-9 rounded-full flex items-center justify-center",
             listening
               ? "bg-red-50 text-red-600"
               : "text-slate-600 hover:bg-slate-100",
@@ -901,7 +1050,7 @@ export default function BusinessAdvisorPage() {
           <Button
             type="button"
             size="icon"
-            className="shrink-0 w-9 h-9 rounded-full bg-orange-500 hover:bg-orange-600 text-white shadow-none"
+            className="mb-0.5 shrink-0 w-9 h-9 rounded-full bg-orange-500 hover:bg-orange-600 text-white shadow-none"
             disabled={busy}
             onClick={() => void handleSend()}
             aria-label="Send message"
@@ -917,13 +1066,13 @@ export default function BusinessAdvisorPage() {
             type="button"
             aria-label="Voice mode"
             onClick={() => startVoiceInput()}
-            className="shrink-0 w-9 h-9 rounded-full bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center"
+            className="mb-0.5 shrink-0 w-9 h-9 rounded-full bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center"
           >
             <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
           </button>
         )}
       </div>
-    </>
+    </div>
   );
 
   if (workspacesLoading || !workspaceId) {
