@@ -25,10 +25,13 @@ import { ApiFetchError } from "@/lib/api-fetch";
 import { cn } from "@/lib/utils";
 import {
   confirmBusinessDocumentType,
+  fetchBusinessAdvisorMessages,
   fetchBusinessDocuments,
   fetchBusinessMetrics,
+  postBusinessAdvisorMessage,
   processBusinessDocument,
   uploadBusinessDocument,
+  type BusinessAdvisorChatMessage,
   type BusinessDocument,
 } from "@/lib/business-advisor-api";
 
@@ -44,12 +47,21 @@ type ChatMessage = {
   documentId?: number;
   needsConfirm?: boolean;
   createdAt: number;
+  persistedId?: number;
 };
 
 type PendingFile = {
   id: string;
   file: File;
   previewUrl?: string;
+};
+
+const WELCOME: ChatMessage = {
+  id: "welcome",
+  role: "assistant",
+  content:
+    "Hi — drop Amazon ads or sales reports (Excel/CSV), or attach images for context. Ask anything about your business performance. Chats stay inside this workspace only.",
+  createdAt: 0,
 };
 
 function isImageFile(file: File): boolean {
@@ -62,66 +74,62 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function assistantReplyForDocument(doc: BusinessDocument, deduplicated: boolean): ChatMessage {
+function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
+  const meta = row.metadata ?? {};
+  return {
+    id: `db-${row.id}`,
+    persistedId: row.id,
+    role: row.role === "user" ? "user" : "assistant",
+    content: row.content,
+    documentId: row.documentId ?? undefined,
+    needsConfirm: Boolean(meta.needsConfirm),
+    createdAt: new Date(row.createdAt).getTime(),
+  };
+}
+
+function assistantReplyForDocument(doc: BusinessDocument, deduplicated: boolean): {
+  content: string;
+  needsConfirm: boolean;
+} {
   if (deduplicated) {
     return {
-      id: crypto.randomUUID(),
-      role: "assistant",
       content: `Reused an existing completed upload for **${doc.fileName}** (same checksum).`,
-      documentId: doc.id,
-      createdAt: Date.now(),
+      needsConfirm: false,
     };
   }
   if (doc.status === "needs_confirmation") {
     return {
-      id: crypto.randomUUID(),
-      role: "assistant",
       content:
         `Uploaded **${doc.fileName}**. I could not confidently classify this report.\n\n`
         + `${doc.errorMessage ?? "Please confirm whether this is an Advertising or Business/Sales export."}`,
-      documentId: doc.id,
       needsConfirm: true,
-      createdAt: Date.now(),
     };
   }
   if (doc.status === "failed") {
     return {
-      id: crypto.randomUUID(),
-      role: "assistant",
       content: `Could not process **${doc.fileName}**: ${doc.errorMessage ?? doc.errorCode ?? "unknown error"}`,
-      documentId: doc.id,
-      createdAt: Date.now(),
+      needsConfirm: false,
     };
   }
   if (doc.status === "completed" && doc.errorMessage?.toLowerCase().includes("image")) {
     return {
-      id: crypto.randomUUID(),
-      role: "assistant",
-      content: `Attached image **${doc.fileName}** for context. KPI extraction works from CSV/Excel reports — upload those when you want metric facts.`,
-      documentId: doc.id,
-      createdAt: Date.now(),
+      content: `Attached image **${doc.fileName}** for context. KPI extraction works from CSV/Excel reports.`,
+      needsConfirm: false,
     };
   }
   if (doc.status === "completed") {
     return {
-      id: crypto.randomUUID(),
-      role: "assistant",
       content:
         `Processed **${doc.fileName}** as \`${doc.reportType}\`.`
         + (doc.classificationConfidence != null
           ? ` Confidence ${(doc.classificationConfidence * 100).toFixed(0)}%.`
-          : "")
-        + " Open metrics below or ask another question.",
-      documentId: doc.id,
-      createdAt: Date.now(),
+          : ""),
+      needsConfirm: false,
     };
   }
   return {
-    id: crypto.randomUUID(),
-    role: "assistant",
     content: `Received **${doc.fileName}** — processing now…`,
-    documentId: doc.id,
-    createdAt: Date.now(),
+    needsConfirm: false,
   };
 }
 
@@ -134,15 +142,14 @@ export default function BusinessAdvisorPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content:
-        "Hi — drop Amazon ads or sales reports (Excel/CSV), or attach images for context. Ask anything about your business performance.",
-      createdAt: Date.now(),
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME]);
+  const [hydratedWorkspaceId, setHydratedWorkspaceId] = useState<number | null>(null);
+
+  const historyQuery = useQuery({
+    queryKey: ["business-advisor-messages", workspaceId],
+    enabled: workspaceId > 0,
+    queryFn: async () => (await fetchBusinessAdvisorMessages(workspaceId)).messages,
+  });
 
   const documentsQuery = useQuery({
     queryKey: ["business-documents", workspaceId],
@@ -160,11 +167,35 @@ export default function BusinessAdvisorPage() {
     queryFn: async () => fetchBusinessMetrics(workspaceId),
   });
 
+  // Hard isolation: reset local chat when workspace changes.
+  useEffect(() => {
+    setDraft("");
+    setPendingFiles((prev) => {
+      for (const p of prev) {
+        if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+      }
+      return [];
+    });
+    setMessages([WELCOME]);
+    setHydratedWorkspaceId(null);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    if (!historyQuery.isSuccess || historyQuery.data == null) return;
+    if (hydratedWorkspaceId === workspaceId) return;
+    const rows = historyQuery.data;
+    if (rows.length === 0) {
+      setMessages([WELCOME]);
+    } else {
+      setMessages(rows.map(fromPersisted));
+    }
+    setHydratedWorkspaceId(workspaceId);
+  }, [historyQuery.isSuccess, historyQuery.dataUpdatedAt, historyQuery.data, workspaceId, hydratedWorkspaceId]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, pendingFiles.length]);
 
-  // When a processing doc finishes, refresh the last assistant "processing" bubble.
   useEffect(() => {
     const docs = documentsQuery.data ?? [];
     if (!docs.length) return;
@@ -173,12 +204,11 @@ export default function BusinessAdvisorPage() {
       const next = prev.map((msg) => {
         if (!msg.documentId || msg.role !== "assistant") return msg;
         const doc = docs.find((d) => d.id === msg.documentId);
-        if (!doc) return msg;
-        if (doc.status === "pending" || doc.status === "processing") return msg;
+        if (!doc || doc.status === "pending" || doc.status === "processing") return msg;
         const refreshed = assistantReplyForDocument(doc, false);
         if (refreshed.content === msg.content && refreshed.needsConfirm === msg.needsConfirm) return msg;
         changed = true;
-        return { ...refreshed, id: msg.id, createdAt: msg.createdAt };
+        return { ...msg, content: refreshed.content, needsConfirm: refreshed.needsConfirm };
       });
       return changed ? next : prev;
     });
@@ -192,7 +222,6 @@ export default function BusinessAdvisorPage() {
       const uploaded = await uploadBusinessDocument(workspaceId, file);
       if (!uploaded.deduplicated) {
         await processBusinessDocument(uploaded.document.id);
-        // Re-fetch document after a short wait so UI can show needs_confirmation/completed
         await new Promise((r) => setTimeout(r, 800));
         const docs = (await fetchBusinessDocuments(workspaceId)).documents;
         const latest = docs.find((d) => d.id === uploaded.document.id) ?? uploaded.document;
@@ -214,10 +243,19 @@ export default function BusinessAdvisorPage() {
       await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
       await queryClient.invalidateQueries({ queryKey: ["business-metrics", workspaceId] });
       if (result.document) {
+        const reply = assistantReplyForDocument(result.document, false);
+        const saved = await postBusinessAdvisorMessage(workspaceId, {
+          content: reply.content.replace(/\*\*/g, "").replace(/`/g, ""),
+          role: "assistant",
+          documentId: result.document.id,
+          autoReply: false,
+          metadata: { needsConfirm: false },
+        });
         setMessages((prev) => [
           ...prev,
-          assistantReplyForDocument(result.document!, false),
+          fromPersisted(saved.message),
         ]);
+        void queryClient.invalidateQueries({ queryKey: ["business-advisor-messages", workspaceId] });
       }
     },
     onError: (err) => {
@@ -259,12 +297,54 @@ export default function BusinessAdvisorPage() {
     setDraft("");
     setPendingFiles([]);
 
+    if (text && files.length === 0) {
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), role: "user", content: text, createdAt: Date.now() },
+      ]);
+      try {
+        const result = await postBusinessAdvisorMessage(workspaceId, {
+          content: text,
+          role: "user",
+          autoReply: true,
+        });
+        setMessages((prev) => {
+          const withoutOptimisticTail = prev.slice(0, -1);
+          const next = [...withoutOptimisticTail, fromPersisted(result.message)];
+          if (result.assistantMessage) next.push(fromPersisted(result.assistantMessage));
+          return next;
+        });
+        void queryClient.invalidateQueries({ queryKey: ["business-advisor-messages", workspaceId] });
+      } catch (err) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content: err instanceof ApiFetchError ? err.message : "Could not save message",
+            createdAt: Date.now(),
+          },
+        ]);
+      }
+      return;
+    }
+
     if (text) {
       setMessages((prev) => [
         ...prev,
         { id: crypto.randomUUID(), role: "user", content: text, createdAt: Date.now() },
       ]);
+      try {
+        await postBusinessAdvisorMessage(workspaceId, {
+          content: text,
+          role: "user",
+          autoReply: false,
+        });
+      } catch {
+        /* upload path still continues */
+      }
     }
+
     if (files.length) {
       const names = files.map((f) => f.file.name).join(", ");
       setMessages((prev) => [
@@ -272,35 +352,40 @@ export default function BusinessAdvisorPage() {
         {
           id: crypto.randomUUID(),
           role: "user",
-          content: text
-            ? `Attachments: ${names}`
-            : `Uploaded ${files.length === 1 ? files[0]!.file.name : `${files.length} files`}`,
+          content: `Uploaded ${files.length === 1 ? files[0]!.file.name : names}`,
           createdAt: Date.now(),
         },
       ]);
-    }
-
-    if (text && files.length === 0) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content:
-            "Got it. Attach an Excel/CSV Amazon ads or sales report when you are ready and I will extract KPI facts for this workspace.",
-          createdAt: Date.now(),
-        },
-      ]);
-      return;
+      try {
+        await postBusinessAdvisorMessage(workspaceId, {
+          content: `Uploaded: ${names}`,
+          role: "user",
+          autoReply: false,
+        });
+      } catch {
+        /* continue */
+      }
     }
 
     for (const pending of files) {
       try {
         const result = await uploadMutation.mutateAsync(pending.file);
         await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
+        const reply = assistantReplyForDocument(result.document, result.deduplicated);
+        const saved = await postBusinessAdvisorMessage(workspaceId, {
+          content: reply.content.replace(/\*\*/g, "").replace(/`/g, ""),
+          role: "assistant",
+          documentId: result.document.id,
+          autoReply: false,
+          metadata: { needsConfirm: reply.needsConfirm },
+        });
         setMessages((prev) => [
           ...prev,
-          assistantReplyForDocument(result.document, result.deduplicated),
+          {
+            ...fromPersisted(saved.message),
+            needsConfirm: reply.needsConfirm,
+            documentId: result.document.id,
+          },
         ]);
       } catch (err) {
         setMessages((prev) => [
@@ -318,6 +403,7 @@ export default function BusinessAdvisorPage() {
         if (pending.previewUrl) URL.revokeObjectURL(pending.previewUrl);
       }
     }
+    void queryClient.invalidateQueries({ queryKey: ["business-advisor-messages", workspaceId] });
   }
 
   const factCount = metricsQuery.data?.summary.factCount ?? 0;
@@ -336,19 +422,26 @@ export default function BusinessAdvisorPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-3xl mx-auto">
+    <div className="flex flex-col h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-3xl mx-auto" key={workspaceId}>
       <div className="shrink-0 px-1 pb-3">
         <h1 className="text-xl font-semibold flex items-center gap-2">
           <BarChart3 className="w-5 h-5 text-orange-500" />
           Business Advisor
         </h1>
         <p className="text-sm text-muted-foreground mt-0.5">
-          Chat-style intake — attach Excel, CSV, or images.
-          {factCount > 0 ? ` · ${factCount} metric facts in this workspace` : ""}
+          Workspace-private chat memory (pgvector). Attach Excel, CSV, or images.
+          {factCount > 0 ? ` · ${factCount} metric facts` : ""}
         </p>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto px-1 space-y-4 pb-4">
+        {historyQuery.isLoading && hydratedWorkspaceId !== workspaceId ? (
+          <div className="flex items-center gap-2 text-sm text-slate-500">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Loading this workspace’s chat…
+          </div>
+        ) : null}
+
         {messages.map((message) => (
           <div
             key={message.id}
@@ -424,7 +517,7 @@ export default function BusinessAdvisorPage() {
         {recentFacts.length > 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
             <div className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-              Recent metric facts
+              Recent metric facts (this workspace)
             </div>
             <div className="space-y-1">
               {recentFacts.map((fact) => (
@@ -483,7 +576,7 @@ export default function BusinessAdvisorPage() {
           <Textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Ask about performance, or attach Excel / CSV / images…"
+            placeholder="Message this workspace’s Business Advisor…"
             className="min-h-[72px] resize-none border-0 shadow-none focus-visible:ring-0 text-sm"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -545,7 +638,7 @@ export default function BusinessAdvisorPage() {
                 </DropdownMenuContent>
               </DropdownMenu>
               <span className="text-[11px] text-slate-400 hidden sm:inline">
-                .xlsx · .csv · images
+                private to this workspace
               </span>
             </div>
             <Button

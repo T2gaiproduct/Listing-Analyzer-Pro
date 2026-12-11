@@ -197,3 +197,42 @@ export async function fetchBusinessMetrics(workspaceId: number, documentId?: num
     qualityIssues: BusinessQualityIssue[];
   }>(`${basePath}/api/workspaces/${workspaceId}/business-metrics${qs}`);
 }
+
+export type BusinessAdvisorChatMessage = {
+  id: number;
+  workspaceId: number;
+  userId: string;
+  role: string;
+  content: string;
+  documentId: number | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+};
+
+export async function fetchBusinessAdvisorMessages(workspaceId: number) {
+  return fetchJson<{ messages: BusinessAdvisorChatMessage[]; workspaceId: number }>(
+    `${basePath}/api/workspaces/${workspaceId}/business-advisor/messages`,
+  );
+}
+
+export async function postBusinessAdvisorMessage(
+  workspaceId: number,
+  body: {
+    content: string;
+    role?: "user" | "assistant" | "system";
+    documentId?: number | null;
+    autoReply?: boolean;
+    metadata?: Record<string, unknown>;
+  },
+) {
+  return fetchJson<{
+    message: BusinessAdvisorChatMessage;
+    assistantMessage: BusinessAdvisorChatMessage | null;
+    similar: Array<{ id: number; messageId: number; chunkText: string; distance: number }>;
+    workspaceId: number;
+  }>(`${basePath}/api/workspaces/${workspaceId}/business-advisor/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}

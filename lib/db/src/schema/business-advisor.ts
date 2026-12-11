@@ -8,9 +8,13 @@ import {
   timestamp,
   uniqueIndex,
   index,
+  vector,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
+
+/** OpenAI text-embedding-3-small default size. */
+export const BUSINESS_ADVISOR_EMBEDDING_DIMENSIONS = 1536 as const;
 
 export const BUSINESS_GOAL_TYPES = [
   "increase_revenue",
@@ -200,6 +204,47 @@ export const businessMetricFactsTable = pgTable(
   }),
 );
 
+/** Durable chat history — always filtered by workspace_id. */
+export const businessAdvisorMessagesTable = pgTable(
+  "business_advisor_messages",
+  {
+    id: serial("id").primaryKey(),
+    workspaceId: integer("workspace_id").notNull(),
+    userId: text("user_id").notNull(),
+    role: text("role").notNull(),
+    content: text("content").notNull(),
+    documentId: integer("document_id"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    workspaceCreatedIdx: index("business_advisor_messages_ws_created_idx").on(
+      t.workspaceId,
+      t.createdAt,
+    ),
+  }),
+);
+
+/**
+ * Workspace-scoped semantic memory for chat messages (pgvector).
+ * Never query without workspace_id — tenant boundary for RAG.
+ */
+export const businessAdvisorChunksTable = pgTable(
+  "business_advisor_chunks",
+  {
+    id: serial("id").primaryKey(),
+    workspaceId: integer("workspace_id").notNull(),
+    messageId: integer("message_id").notNull(),
+    chunkText: text("chunk_text").notNull(),
+    embedding: vector("embedding", { dimensions: BUSINESS_ADVISOR_EMBEDDING_DIMENSIONS }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    workspaceIdx: index("business_advisor_chunks_workspace_idx").on(t.workspaceId),
+    messageIdx: index("business_advisor_chunks_message_idx").on(t.messageId),
+  }),
+);
+
 export const insertBusinessProfileSchema = createInsertSchema(businessProfilesTable).omit({
   id: true,
   createdAt: true,
@@ -219,3 +264,5 @@ export type BusinessDocument = typeof businessDocumentsTable.$inferSelect;
 export type BusinessProcessingJob = typeof businessProcessingJobsTable.$inferSelect;
 export type BusinessDataQualityIssue = typeof businessDataQualityIssuesTable.$inferSelect;
 export type BusinessMetricFact = typeof businessMetricFactsTable.$inferSelect;
+export type BusinessAdvisorMessage = typeof businessAdvisorMessagesTable.$inferSelect;
+export type BusinessAdvisorChunk = typeof businessAdvisorChunksTable.$inferSelect;

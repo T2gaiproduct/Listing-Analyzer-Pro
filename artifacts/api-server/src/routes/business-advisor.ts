@@ -31,6 +31,12 @@ import {
   confirmBusinessDocumentReportType,
   enqueueBusinessDocumentProcessing,
 } from "../lib/business-document-processor.js";
+import {
+  buildAdvisorAckWithMemory,
+  listBusinessAdvisorMessages,
+  retrieveSimilarWorkspaceChunks,
+  saveBusinessAdvisorMessage,
+} from "../lib/business-advisor-embeddings.js";
 
 const router: IRouter = Router();
 
@@ -511,6 +517,93 @@ router.get(
       },
       qualityIssues: issues,
     });
+  },
+);
+
+// ─── Chat memory (workspace-isolated + pgvector) ─────────────────────────────
+
+router.get(
+  "/workspaces/:workspaceId/business-advisor/messages",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceView("business_advisor"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const limit = req.query.limit ? Number(req.query.limit) : 100;
+    const messages = await listBusinessAdvisorMessages(workspaceId, limit);
+    res.json({ messages, workspaceId });
+  },
+);
+
+router.post(
+  "/workspaces/:workspaceId/business-advisor/messages",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceAction("business_advisor", "create"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const userId = (req as AuthedRequest).userId;
+    const content = String(req.body?.content ?? "").trim();
+    const role = String(req.body?.role ?? "user");
+    if (!content) {
+      res.status(400).json({ error: "content is required" });
+      return;
+    }
+    if (role !== "user" && role !== "assistant" && role !== "system") {
+      res.status(400).json({ error: "role must be user, assistant, or system" });
+      return;
+    }
+
+    const documentId = req.body?.documentId != null ? Number(req.body.documentId) : null;
+    const userMessage = await saveBusinessAdvisorMessage({
+      workspaceId,
+      userId,
+      role: role as "user" | "assistant" | "system",
+      content,
+      documentId: documentId && !Number.isNaN(documentId) ? documentId : null,
+      metadata: typeof req.body?.metadata === "object" && req.body.metadata ? req.body.metadata : {},
+      embed: true,
+    });
+
+    let assistantMessage = null;
+    let similar: Awaited<ReturnType<typeof retrieveSimilarWorkspaceChunks>> = [];
+    if (role === "user" && req.body?.autoReply !== false) {
+      const built = await buildAdvisorAckWithMemory(workspaceId, content);
+      similar = built.similar;
+      assistantMessage = await saveBusinessAdvisorMessage({
+        workspaceId,
+        userId,
+        role: "assistant",
+        content: built.reply,
+        metadata: { similarChunkIds: similar.map((s) => s.id) },
+        embed: true,
+      });
+    }
+
+    res.status(201).json({
+      message: userMessage,
+      assistantMessage,
+      similar,
+      workspaceId,
+    });
+  },
+);
+
+router.post(
+  "/workspaces/:workspaceId/business-advisor/retrieve",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceView("business_advisor"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const query = String(req.body?.query ?? "").trim();
+    if (!query) {
+      res.status(400).json({ error: "query is required" });
+      return;
+    }
+    const limit = req.body?.limit != null ? Number(req.body.limit) : 5;
+    const chunks = await retrieveSimilarWorkspaceChunks(workspaceId, query, limit);
+    res.json({ workspaceId, chunks });
   },
 );
 
