@@ -293,7 +293,9 @@ router.post(
       return;
     }
     if (!isAllowedBusinessDocumentFilename(fileName)) {
-      res.status(400).json({ error: "Unsupported file type. Use CSV, XLSX, XLS, or PDF." });
+      res.status(400).json({
+        error: "Unsupported file type. Use CSV, XLSX, XLS, PDF, or common images (JPG, PNG, WEBP…).",
+      });
       return;
     }
 

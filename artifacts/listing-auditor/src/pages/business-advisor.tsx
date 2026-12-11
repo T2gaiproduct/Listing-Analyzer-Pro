@@ -3,47 +3,126 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
   FileSpreadsheet,
+  ImageIcon,
   Loader2,
+  Paperclip,
   Plus,
-  Target,
-  Upload,
+  Send,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { ApiFetchError } from "@/lib/api-fetch";
+import { cn } from "@/lib/utils";
 import {
-  BUSINESS_GOAL_TYPES,
   confirmBusinessDocumentType,
-  createBusinessGoal,
   fetchBusinessDocuments,
-  fetchBusinessGoals,
   fetchBusinessMetrics,
-  fetchBusinessProfile,
-  goalTypeLabel,
   processBusinessDocument,
-  saveBusinessProfile,
   uploadBusinessDocument,
-  type BusinessGoalType,
+  type BusinessDocument,
 } from "@/lib/business-advisor-api";
 
-function statusBadgeVariant(status: string): "default" | "secondary" | "destructive" | "outline" {
-  if (status === "completed") return "default";
-  if (status === "failed") return "destructive";
-  if (status === "needs_confirmation") return "outline";
-  return "secondary";
+const FILE_ACCEPT =
+  ".csv,.xlsx,.xls,.pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp,image/*,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel";
+
+type ChatRole = "user" | "assistant";
+
+type ChatMessage = {
+  id: string;
+  role: ChatRole;
+  content: string;
+  documentId?: number;
+  needsConfirm?: boolean;
+  createdAt: number;
+};
+
+type PendingFile = {
+  id: string;
+  file: File;
+  previewUrl?: string;
+};
+
+function isImageFile(file: File): boolean {
+  return file.type.startsWith("image/") || /\.(jpe?g|png|gif|webp|bmp)$/i.test(file.name);
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function assistantReplyForDocument(doc: BusinessDocument, deduplicated: boolean): ChatMessage {
+  if (deduplicated) {
+    return {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: `Reused an existing completed upload for **${doc.fileName}** (same checksum).`,
+      documentId: doc.id,
+      createdAt: Date.now(),
+    };
+  }
+  if (doc.status === "needs_confirmation") {
+    return {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content:
+        `Uploaded **${doc.fileName}**. I could not confidently classify this report.\n\n`
+        + `${doc.errorMessage ?? "Please confirm whether this is an Advertising or Business/Sales export."}`,
+      documentId: doc.id,
+      needsConfirm: true,
+      createdAt: Date.now(),
+    };
+  }
+  if (doc.status === "failed") {
+    return {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: `Could not process **${doc.fileName}**: ${doc.errorMessage ?? doc.errorCode ?? "unknown error"}`,
+      documentId: doc.id,
+      createdAt: Date.now(),
+    };
+  }
+  if (doc.status === "completed" && doc.errorMessage?.toLowerCase().includes("image")) {
+    return {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: `Attached image **${doc.fileName}** for context. KPI extraction works from CSV/Excel reports — upload those when you want metric facts.`,
+      documentId: doc.id,
+      createdAt: Date.now(),
+    };
+  }
+  if (doc.status === "completed") {
+    return {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content:
+        `Processed **${doc.fileName}** as \`${doc.reportType}\`.`
+        + (doc.classificationConfidence != null
+          ? ` Confidence ${(doc.classificationConfidence * 100).toFixed(0)}%.`
+          : "")
+        + " Open metrics below or ask another question.",
+      documentId: doc.id,
+      createdAt: Date.now(),
+    };
+  }
+  return {
+    id: crypto.randomUUID(),
+    role: "assistant",
+    content: `Received **${doc.fileName}** — processing now…`,
+    documentId: doc.id,
+    createdAt: Date.now(),
+  };
 }
 
 export default function BusinessAdvisorPage() {
@@ -52,49 +131,18 @@ export default function BusinessAdvisorPage() {
   const { activeWorkspaceId, isLoading: workspacesLoading } = useWorkspace();
   const workspaceId = activeWorkspaceId ?? 0;
   const fileRef = useRef<HTMLInputElement>(null);
-
-  const [brandName, setBrandName] = useState("");
-  const [marketplace, setMarketplace] = useState("amazon");
-  const [region, setRegion] = useState("");
-  const [currency, setCurrency] = useState("USD");
-  const [asinText, setAsinText] = useState("");
-  const [goalType, setGoalType] = useState<BusinessGoalType>("increase_revenue");
-  const [goalTarget, setGoalTarget] = useState("");
-  const [goalPeriod, setGoalPeriod] = useState("");
-  const [goalNotes, setGoalNotes] = useState("");
-  const profileQuery = useQuery({
-    queryKey: ["business-profile", workspaceId],
-    enabled: workspaceId > 0,
-    queryFn: async () => {
-      const data = await fetchBusinessProfile(workspaceId);
-      return data.profile;
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState("");
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      content:
+        "Hi — drop Amazon ads or sales reports (Excel/CSV), or attach images for context. Ask anything about your business performance.",
+      createdAt: Date.now(),
     },
-  });
-
-  useEffect(() => {
-    setBrandName("");
-    setMarketplace("amazon");
-    setRegion("");
-    setCurrency("USD");
-    setAsinText("");
-  }, [workspaceId]);
-
-  useEffect(() => {
-    if (!profileQuery.isSuccess) return;
-    const profile = profileQuery.data;
-    if (!profile) return;
-    setBrandName(profile.brandName ?? "");
-    setMarketplace(profile.marketplace || "amazon");
-    setRegion(profile.region ?? "");
-    setCurrency(profile.reportingCurrency || "USD");
-    setAsinText((profile.asinSkuScope?.asins ?? []).join(", "));
-  }, [profileQuery.isSuccess, profileQuery.dataUpdatedAt, profileQuery.data]);
-
-  const goalsQuery = useQuery({
-    queryKey: ["business-goals", workspaceId],
-    enabled: workspaceId > 0,
-    queryFn: async () => (await fetchBusinessGoals(workspaceId)).goals,
-  });
+  ]);
 
   const documentsQuery = useQuery({
     queryKey: ["business-documents", workspaceId],
@@ -112,81 +160,45 @@ export default function BusinessAdvisorPage() {
     queryFn: async () => fetchBusinessMetrics(workspaceId),
   });
 
-  const saveProfileMutation = useMutation({
-    mutationFn: () =>
-      saveBusinessProfile(workspaceId, {
-        brandName,
-        marketplace,
-        region,
-        reportingCurrency: currency,
-        asinSkuScope: {
-          asins: asinText
-            .split(/[\s,]+/)
-            .map((s) => s.trim())
-            .filter(Boolean),
-        },
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["business-profile", workspaceId] });
-      toast({ title: "Business profile saved" });
-    },
-    onError: (err) => {
-      toast({
-        title: "Could not save profile",
-        description: err instanceof ApiFetchError ? err.message : "Try again",
-        variant: "destructive",
-      });
-    },
-  });
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, pendingFiles.length]);
 
-  const createGoalMutation = useMutation({
-    mutationFn: () =>
-      createBusinessGoal(workspaceId, {
-        goalType,
-        targetValue: goalTarget ? Number(goalTarget) : null,
-        targetPeriod: goalPeriod || null,
-        notes: goalNotes,
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["business-goals", workspaceId] });
-      setGoalTarget("");
-      setGoalPeriod("");
-      setGoalNotes("");
-      toast({ title: "Goal added" });
-    },
-    onError: (err) => {
-      toast({
-        title: "Could not add goal",
-        description: err instanceof ApiFetchError ? err.message : "Try again",
-        variant: "destructive",
+  // When a processing doc finishes, refresh the last assistant "processing" bubble.
+  useEffect(() => {
+    const docs = documentsQuery.data ?? [];
+    if (!docs.length) return;
+    setMessages((prev) => {
+      let changed = false;
+      const next = prev.map((msg) => {
+        if (!msg.documentId || msg.role !== "assistant") return msg;
+        const doc = docs.find((d) => d.id === msg.documentId);
+        if (!doc) return msg;
+        if (doc.status === "pending" || doc.status === "processing") return msg;
+        const refreshed = assistantReplyForDocument(doc, false);
+        if (refreshed.content === msg.content && refreshed.needsConfirm === msg.needsConfirm) return msg;
+        changed = true;
+        return { ...refreshed, id: msg.id, createdAt: msg.createdAt };
       });
-    },
-  });
+      return changed ? next : prev;
+    });
+    if (docs.some((d) => d.status === "completed")) {
+      void queryClient.invalidateQueries({ queryKey: ["business-metrics", workspaceId] });
+    }
+  }, [documentsQuery.dataUpdatedAt, documentsQuery.data, queryClient, workspaceId]);
 
   const uploadMutation = useMutation({
     mutationFn: async (file: File) => {
       const uploaded = await uploadBusinessDocument(workspaceId, file);
       if (!uploaded.deduplicated) {
         await processBusinessDocument(uploaded.document.id);
+        // Re-fetch document after a short wait so UI can show needs_confirmation/completed
+        await new Promise((r) => setTimeout(r, 800));
+        const docs = (await fetchBusinessDocuments(workspaceId)).documents;
+        const latest = docs.find((d) => d.id === uploaded.document.id) ?? uploaded.document;
+        return { document: latest, deduplicated: false };
       }
       return uploaded;
-    },
-    onSuccess: (uploaded) => {
-      queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
-      queryClient.invalidateQueries({ queryKey: ["business-metrics", workspaceId] });
-      toast({
-        title: uploaded.deduplicated ? "Duplicate report reused" : "Report uploaded",
-        description: uploaded.deduplicated
-          ? "A completed upload with the same checksum already existed."
-          : "Processing started.",
-      });
-    },
-    onError: (err) => {
-      toast({
-        title: "Upload failed",
-        description: err instanceof ApiFetchError ? err.message : "Try again",
-        variant: "destructive",
-      });
     },
   });
 
@@ -198,10 +210,15 @@ export default function BusinessAdvisorPage() {
       documentId: number;
       reportType: "amazon_advertising" | "amazon_business_sales";
     }) => confirmBusinessDocumentType(documentId, reportType),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
-      queryClient.invalidateQueries({ queryKey: ["business-metrics", workspaceId] });
-      toast({ title: "Report type confirmed" });
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
+      await queryClient.invalidateQueries({ queryKey: ["business-metrics", workspaceId] });
+      if (result.document) {
+        setMessages((prev) => [
+          ...prev,
+          assistantReplyForDocument(result.document!, false),
+        ]);
+      }
     },
     onError: (err) => {
       toast({
@@ -212,10 +229,102 @@ export default function BusinessAdvisorPage() {
     },
   });
 
-  const metricPreview = useMemo(() => {
-    const facts = metricsQuery.data?.facts ?? [];
-    return facts.slice(0, 50);
-  }, [metricsQuery.data]);
+  const busy = uploadMutation.isPending;
+
+  function addFiles(fileList: FileList | File[]) {
+    const files = Array.from(fileList);
+    const next: PendingFile[] = [];
+    for (const file of files) {
+      const id = crypto.randomUUID();
+      const previewUrl = isImageFile(file) ? URL.createObjectURL(file) : undefined;
+      next.push({ id, file, previewUrl });
+    }
+    setPendingFiles((current) => [...current, ...next]);
+  }
+
+  function removePending(id: string) {
+    setPendingFiles((current) => {
+      const target = current.find((f) => f.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return current.filter((f) => f.id !== id);
+    });
+  }
+
+  async function handleSend() {
+    const text = draft.trim();
+    const files = [...pendingFiles];
+    if (!text && files.length === 0) return;
+    if (!workspaceId) return;
+
+    setDraft("");
+    setPendingFiles([]);
+
+    if (text) {
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), role: "user", content: text, createdAt: Date.now() },
+      ]);
+    }
+    if (files.length) {
+      const names = files.map((f) => f.file.name).join(", ");
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          role: "user",
+          content: text
+            ? `Attachments: ${names}`
+            : `Uploaded ${files.length === 1 ? files[0]!.file.name : `${files.length} files`}`,
+          createdAt: Date.now(),
+        },
+      ]);
+    }
+
+    if (text && files.length === 0) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content:
+            "Got it. Attach an Excel/CSV Amazon ads or sales report when you are ready and I will extract KPI facts for this workspace.",
+          createdAt: Date.now(),
+        },
+      ]);
+      return;
+    }
+
+    for (const pending of files) {
+      try {
+        const result = await uploadMutation.mutateAsync(pending.file);
+        await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
+        setMessages((prev) => [
+          ...prev,
+          assistantReplyForDocument(result.document, result.deduplicated),
+        ]);
+      } catch (err) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content:
+              `Failed to upload **${pending.file.name}**: `
+              + (err instanceof ApiFetchError ? err.message : "Try again"),
+            createdAt: Date.now(),
+          },
+        ]);
+      } finally {
+        if (pending.previewUrl) URL.revokeObjectURL(pending.previewUrl);
+      }
+    }
+  }
+
+  const factCount = metricsQuery.data?.summary.factCount ?? 0;
+  const recentFacts = useMemo(
+    () => (metricsQuery.data?.facts ?? []).slice(0, 8),
+    [metricsQuery.data],
+  );
 
   if (workspacesLoading || !workspaceId) {
     return (
@@ -227,273 +336,230 @@ export default function BusinessAdvisorPage() {
   }
 
   return (
-    <div className="w-full min-w-0 max-w-5xl space-y-6 p-1">
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
-          <BarChart3 className="w-6 h-6 text-orange-500" />
+    <div className="flex flex-col h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-3xl mx-auto">
+      <div className="shrink-0 px-1 pb-3">
+        <h1 className="text-xl font-semibold flex items-center gap-2">
+          <BarChart3 className="w-5 h-5 text-orange-500" />
           Business Advisor
         </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Capture business context, upload Amazon ads or sales reports, and review normalized KPI facts.
+        <p className="text-sm text-muted-foreground mt-0.5">
+          Chat-style intake — attach Excel, CSV, or images.
+          {factCount > 0 ? ` · ${factCount} metric facts in this workspace` : ""}
         </p>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Business profile</CardTitle>
-          <CardDescription>Workspace-scoped brand, marketplace, and reporting defaults.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="ba-brand">Brand name</Label>
-              <Input id="ba-brand" value={brandName} onChange={(e) => setBrandName(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ba-marketplace">Marketplace</Label>
-              <Input id="ba-marketplace" value={marketplace} onChange={(e) => setMarketplace(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ba-region">Region</Label>
-              <Input id="ba-region" value={region} onChange={(e) => setRegion(e.target.value)} placeholder="US, AE, UK…" />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ba-currency">Reporting currency</Label>
-              <Input id="ba-currency" value={currency} onChange={(e) => setCurrency(e.target.value)} />
-            </div>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="ba-asins">ASIN scope (comma-separated)</Label>
-            <Textarea
-              id="ba-asins"
-              value={asinText}
-              onChange={(e) => setAsinText(e.target.value)}
-              rows={2}
-              placeholder="B0XXXX, B0YYYY"
-            />
-          </div>
-          <Button
-            onClick={() => saveProfileMutation.mutate()}
-            disabled={saveProfileMutation.isPending || !brandName.trim()}
-          >
-            {saveProfileMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-            Save profile
-          </Button>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg flex items-center gap-2">
-            <Target className="w-4 h-4" />
-            Goals
-          </CardTitle>
-          <CardDescription>Structured goals analytics and recommendations can reference later.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label>Goal type</Label>
-              <Select value={goalType} onValueChange={(v) => setGoalType(v as BusinessGoalType)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {BUSINESS_GOAL_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>{goalTypeLabel(t)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ba-goal-target">Target value</Label>
-              <Input
-                id="ba-goal-target"
-                value={goalTarget}
-                onChange={(e) => setGoalTarget(e.target.value)}
-                placeholder="e.g. 20"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ba-goal-period">Target period</Label>
-              <Input
-                id="ba-goal-period"
-                value={goalPeriod}
-                onChange={(e) => setGoalPeriod(e.target.value)}
-                placeholder="Q2 2026 / 30 days"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ba-goal-notes">Notes</Label>
-              <Input id="ba-goal-notes" value={goalNotes} onChange={(e) => setGoalNotes(e.target.value)} />
-            </div>
-          </div>
-          <Button onClick={() => createGoalMutation.mutate()} disabled={createGoalMutation.isPending}>
-            {createGoalMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Plus className="w-4 h-4 mr-2" />}
-            Add goal
-          </Button>
-          <div className="space-y-2">
-            {(goalsQuery.data ?? []).length === 0 ? (
-              <p className="text-sm text-muted-foreground">No goals yet.</p>
-            ) : (
-              (goalsQuery.data ?? []).map((goal) => (
-                <div key={goal.id} className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm">
-                  <Badge variant="secondary">{goalTypeLabel(goal.goalType)}</Badge>
-                  {goal.targetValue != null ? <span>Target {goal.targetValue}</span> : null}
-                  {goal.targetPeriod ? <span className="text-muted-foreground">{goal.targetPeriod}</span> : null}
-                  <Badge variant="outline">{goal.status}</Badge>
-                </div>
-              ))
+      <div className="flex-1 min-h-0 overflow-y-auto px-1 space-y-4 pb-4">
+        {messages.map((message) => (
+          <div
+            key={message.id}
+            className={cn(
+              "flex",
+              message.role === "user" ? "justify-end" : "justify-start",
             )}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4" />
-            Business reports
-          </CardTitle>
-          <CardDescription>
-            Upload Amazon advertising or business/sales CSV/XLSX. Low-confidence classification asks you to confirm the type.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".csv,.xlsx,.xls,.pdf"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (file) uploadMutation.mutate(file);
-            }}
-          />
-          <Button
-            variant="outline"
-            onClick={() => fileRef.current?.click()}
-            disabled={uploadMutation.isPending}
           >
-            {uploadMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Upload className="w-4 h-4 mr-2" />}
-            Upload report
-          </Button>
+            <div
+              className={cn(
+                "max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap",
+                message.role === "user"
+                  ? "bg-orange-500 text-white"
+                  : "bg-slate-100 text-slate-800",
+              )}
+            >
+              {message.content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+                if (part.startsWith("**") && part.endsWith("**")) {
+                  return <strong key={i}>{part.slice(2, -2)}</strong>;
+                }
+                if (part.startsWith("`") && part.endsWith("`")) {
+                  return (
+                    <code key={i} className="text-xs bg-black/10 rounded px-1">
+                      {part.slice(1, -1)}
+                    </code>
+                  );
+                }
+                return <span key={i}>{part}</span>;
+              })}
+              {message.needsConfirm && message.documentId ? (
+                <div className="flex flex-wrap gap-2 mt-3">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-8"
+                    disabled={confirmMutation.isPending}
+                    onClick={() =>
+                      confirmMutation.mutate({
+                        documentId: message.documentId!,
+                        reportType: "amazon_advertising",
+                      })
+                    }
+                  >
+                    Advertising report
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-8"
+                    disabled={confirmMutation.isPending}
+                    onClick={() =>
+                      confirmMutation.mutate({
+                        documentId: message.documentId!,
+                        reportType: "amazon_business_sales",
+                      })
+                    }
+                  >
+                    Business / sales report
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ))}
 
-          <div className="space-y-3">
-            {(documentsQuery.data ?? []).length === 0 ? (
-              <p className="text-sm text-muted-foreground">No reports uploaded yet.</p>
-            ) : (
-              (documentsQuery.data ?? []).map((doc) => (
-                <div key={doc.id} className="rounded-md border p-3 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="font-medium">{doc.fileName}</span>
-                    <Badge variant={statusBadgeVariant(doc.status)}>{doc.status}</Badge>
-                    <span className="text-muted-foreground">{doc.reportType}</span>
-                    {doc.classificationConfidence != null ? (
-                      <span className="text-muted-foreground">
-                        {(doc.classificationConfidence * 100).toFixed(0)}% conf.
-                      </span>
-                    ) : null}
-                  </div>
-                  {doc.errorMessage ? (
-                    <p className="text-xs text-muted-foreground">{doc.errorMessage}</p>
-                  ) : null}
-                  {doc.status === "needs_confirmation" ? (
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={confirmMutation.isPending}
-                        onClick={() =>
-                          confirmMutation.mutate({
-                            documentId: doc.id,
-                            reportType: "amazon_advertising",
-                          })
-                        }
-                      >
-                        Confirm as Advertising
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={confirmMutation.isPending}
-                        onClick={() =>
-                          confirmMutation.mutate({
-                            documentId: doc.id,
-                            reportType: "amazon_business_sales",
-                          })
-                        }
-                      >
-                        Confirm as Business/Sales
-                      </Button>
+        {busy ? (
+          <div className="flex items-center gap-2 text-sm text-slate-500">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Working…
+          </div>
+        ) : null}
+
+        {recentFacts.length > 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+            <div className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+              Recent metric facts
+            </div>
+            <div className="space-y-1">
+              {recentFacts.map((fact) => (
+                <div key={fact.id} className="flex flex-wrap gap-2 text-xs text-slate-700">
+                  <Badge variant="secondary" className="font-normal">{fact.metricName}</Badge>
+                  <span>{fact.metricValue}</span>
+                  {fact.asin ? <span className="text-slate-400">{fact.asin}</span> : null}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div ref={messagesEndRef} />
+      </div>
+
+      <div className="shrink-0 border-t border-slate-200 bg-white pt-3 pb-1">
+        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-3">
+          {pendingFiles.length > 0 ? (
+            <div className="flex flex-wrap gap-2 mb-2">
+              {pendingFiles.map((pending) => (
+                <div
+                  key={pending.id}
+                  className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 pr-8 text-xs"
+                >
+                  {pending.previewUrl ? (
+                    <img
+                      src={pending.previewUrl}
+                      alt=""
+                      className="w-8 h-8 rounded object-cover"
+                    />
+                  ) : isImageFile(pending.file) ? (
+                    <ImageIcon className="w-4 h-4 text-slate-500" />
+                  ) : (
+                    <FileSpreadsheet className="w-4 h-4 text-slate-500" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="truncate max-w-[10rem] font-medium text-slate-700">
+                      {pending.file.name}
                     </div>
-                  ) : null}
+                    <div className="text-slate-400">{formatBytes(pending.file.size)}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="absolute top-1 right-1 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                    aria-label="Remove file"
+                    onClick={() => removePending(pending.id)}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-              ))
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Normalized metrics preview</CardTitle>
-          <CardDescription>
-            {metricsQuery.data
-              ? `${metricsQuery.data.summary.factCount} facts extracted (showing up to 50).`
-              : "Facts appear after a report completes processing."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {metricsQuery.isLoading ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Loading metrics…
-            </div>
-          ) : metricPreview.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No metric facts yet.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-muted-foreground">
-                    <th className="py-2 pr-3 font-medium">Metric</th>
-                    <th className="py-2 pr-3 font-medium">Value</th>
-                    <th className="py-2 pr-3 font-medium">ASIN</th>
-                    <th className="py-2 pr-3 font-medium">Date</th>
-                    <th className="py-2 font-medium">Row</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {metricPreview.map((fact) => (
-                    <tr key={fact.id} className="border-b border-border/60">
-                      <td className="py-2 pr-3">{fact.metricName}</td>
-                      <td className="py-2 pr-3">{fact.metricValue}</td>
-                      <td className="py-2 pr-3">{fact.asin || "—"}</td>
-                      <td className="py-2 pr-3">
-                        {fact.metricDate ? new Date(fact.metricDate).toLocaleDateString() : "—"}
-                      </td>
-                      <td className="py-2">{fact.sourceRow ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {(metricsQuery.data?.qualityIssues.length ?? 0) > 0 ? (
-            <div className="mt-4 space-y-1">
-              <p className="text-sm font-medium">Data quality issues</p>
-              {metricsQuery.data!.qualityIssues.slice(0, 10).map((issue) => (
-                <p key={issue.id} className="text-xs text-muted-foreground">
-                  [{issue.issueType}] {issue.details}
-                  {issue.rowNumber != null ? ` (row ${issue.rowNumber})` : ""}
-                </p>
               ))}
             </div>
           ) : null}
-        </CardContent>
-      </Card>
+
+          <Textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Ask about performance, or attach Excel / CSV / images…"
+            className="min-h-[72px] resize-none border-0 shadow-none focus-visible:ring-0 text-sm"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleSend();
+              }
+            }}
+            onPaste={(e) => {
+              const items = e.clipboardData?.files;
+              if (items && items.length > 0) {
+                e.preventDefault();
+                addFiles(items);
+              }
+            }}
+          />
+
+          <div className="flex items-center justify-between pt-2">
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                accept={FILE_ACCEPT}
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="Attach files"
+                    className={cn(
+                      "w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-slate-50",
+                      "disabled:opacity-40 disabled:pointer-events-none",
+                    )}
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  side="top"
+                  align="start"
+                  sideOffset={8}
+                  className="z-[60] w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                >
+                  <DropdownMenuItem
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      window.setTimeout(() => fileRef.current?.click(), 80);
+                    }}
+                  >
+                    <Paperclip className="w-4 h-4 mr-2" />
+                    Excel, CSV, or images
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <span className="text-[11px] text-slate-400 hidden sm:inline">
+                .xlsx · .csv · images
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="icon"
+              className="rounded-full bg-orange-500 hover:bg-orange-600"
+              disabled={busy || (!draft.trim() && pendingFiles.length === 0)}
+              onClick={() => void handleSend()}
+            >
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            </Button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

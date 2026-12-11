@@ -11,7 +11,25 @@ const API_ROOT = path.resolve(
 export const BUSINESS_DOCUMENTS_DIR = path.join(API_ROOT, "private", "business-documents");
 export const BUSINESS_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
 
-export const BUSINESS_DOCUMENT_EXTENSIONS = [".csv", ".xlsx", ".xls", ".pdf"] as const;
+export const BUSINESS_DOCUMENT_EXTENSIONS = [
+  ".csv",
+  ".xlsx",
+  ".xls",
+  ".pdf",
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".gif",
+  ".webp",
+  ".bmp",
+] as const;
+
+export const BUSINESS_DOCUMENT_ACCEPT_LABEL =
+  "CSV, XLSX, XLS, PDF, JPG, PNG, GIF, WEBP, and BMP";
+
+export function isBusinessImageExtension(ext: string): boolean {
+  return [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"].includes(ext);
+}
 
 export function businessDocumentExtension(filename: string): string {
   const dot = filename.lastIndexOf(".");
@@ -73,5 +91,10 @@ export function mimeForBusinessDocument(filename: string): string {
   if (ext === ".xlsx") return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   if (ext === ".xls") return "application/vnd.ms-excel";
   if (ext === ".pdf") return "application/pdf";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".png") return "image/png";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".bmp") return "image/bmp";
   return "application/octet-stream";
 }

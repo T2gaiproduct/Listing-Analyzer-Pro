@@ -13,7 +13,11 @@ import {
   classifyBusinessReportSheets,
 } from "./business-report-classify.js";
 import { extractBusinessReportFacts } from "./business-report-extract.js";
-import { readBusinessDocumentFile } from "./business-document-storage.js";
+import {
+  businessDocumentExtension,
+  isBusinessImageExtension,
+  readBusinessDocumentFile,
+} from "./business-document-storage.js";
 import { loadTabularSheets } from "./business-report-tabular.js";
 
 const runningJobs = new Set<number>();
@@ -59,6 +63,41 @@ export async function processBusinessDocument(
 
     try {
       const buffer = readBusinessDocumentFile(doc.storageKey);
+      const ext = businessDocumentExtension(doc.fileName);
+      if (isBusinessImageExtension(ext)) {
+        await db
+          .delete(businessDataQualityIssuesTable)
+          .where(eq(businessDataQualityIssuesTable.documentId, doc.id));
+        await db.insert(businessDataQualityIssuesTable).values({
+          documentId: doc.id,
+          workspaceId: doc.workspaceId,
+          issueType: "image_context_only",
+          details: "Image stored for Business Advisor context. KPI extraction supports CSV/XLSX reports.",
+        });
+        await db
+          .update(businessDocumentsTable)
+          .set({
+            reportType: "unknown",
+            classificationConfidence: 1,
+            status: "completed",
+            errorCode: null,
+            errorMessage: "Image attached for context (no KPI extract in P0).",
+            updatedAt: new Date(),
+          })
+          .where(eq(businessDocumentsTable.id, doc.id));
+        if (job) {
+          await db
+            .update(businessProcessingJobsTable)
+            .set({
+              status: "completed",
+              completedAt: new Date(),
+              updatedAt: new Date(),
+            })
+            .where(eq(businessProcessingJobsTable.id, job.id));
+        }
+        return;
+      }
+
       const { sheets, error } = await loadTabularSheets(buffer, doc.fileName);
       if (error) {
         await failDocument(doc.id, job?.id, "PARSE_ERROR", error);
