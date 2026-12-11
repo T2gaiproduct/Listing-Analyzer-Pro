@@ -15,11 +15,7 @@ import {
   PinOff,
   Plus,
   Send,
-  Sparkles,
-  Target,
   Trash2,
-  TrendingUp,
-  Upload,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -88,44 +84,6 @@ type PendingFile = {
   file: File;
   previewUrl?: string;
 };
-
-const STARTER_TOPICS = [
-  {
-    id: "ads",
-    icon: TrendingUp,
-    title: "Advertising performance",
-    description: "ACOS, wasted spend, and campaign efficiency",
-    prompt: "Help me review advertising performance and cut wasted spend.",
-  },
-  {
-    id: "sales",
-    icon: BarChart3,
-    title: "Sales & conversion",
-    description: "Sessions, units, and conversion trends",
-    prompt: "Analyze sales and conversion trends for this workspace.",
-  },
-  {
-    id: "goals",
-    icon: Target,
-    title: "Goals & priorities",
-    description: "Set targets for revenue, profit, or returns",
-    prompt: "Help me set clear business goals for this quarter.",
-  },
-  {
-    id: "upload",
-    icon: Upload,
-    title: "Upload a report",
-    description: "Excel or CSV Amazon ads / sales exports",
-    prompt: "I want to upload an Amazon advertising or business report.",
-  },
-  {
-    id: "memory",
-    icon: Sparkles,
-    title: "Workspace memory",
-    description: "Ask about notes saved in this workspace only",
-    prompt: "What have we discussed so far in this workspace?",
-  },
-] as const;
 
 function isImageFile(file: File): boolean {
   return file.type.startsWith("image/") || /\.(jpe?g|png|gif|webp|bmp)$/i.test(file.name);
@@ -755,6 +713,170 @@ export default function BusinessAdvisorPage() {
   );
   const showEmptyHome = activeChatId == null || (messages.length === 0 && !historyQuery.isLoading);
 
+  const composerBlock = (
+    <>
+      {pendingFiles.length > 0 ? (
+        <div className="flex flex-wrap gap-2 mb-2 px-1">
+          {pendingFiles.map((pending) => (
+            <div
+              key={pending.id}
+              className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 pr-8 text-xs shadow-sm"
+            >
+              {pending.previewUrl ? (
+                <img
+                  src={pending.previewUrl}
+                  alt=""
+                  className="w-8 h-8 rounded object-cover"
+                />
+              ) : isImageFile(pending.file) ? (
+                <ImageIcon className="w-4 h-4 text-slate-500" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4 text-slate-500" />
+              )}
+              <div className="min-w-0">
+                <div className="truncate max-w-[10rem] font-medium text-slate-700">
+                  {pending.file.name}
+                </div>
+                <div className="text-slate-400">{formatBytes(pending.file.size)}</div>
+              </div>
+              <button
+                type="button"
+                className="absolute top-1 right-1 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                aria-label="Remove file"
+                onClick={() => removePending(pending.id)}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white pl-2 pr-2 py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept={FILE_ACCEPT}
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              disabled={busy}
+              aria-label="Add files"
+              className={cn(
+                "shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100",
+                "disabled:opacity-40 disabled:pointer-events-none",
+              )}
+            >
+              <Plus className="w-[18px] h-[18px]" strokeWidth={1.75} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            side="top"
+            align="start"
+            sideOffset={8}
+            className="z-[60] w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+          >
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault();
+                window.setTimeout(() => fileRef.current?.click(), 80);
+              }}
+            >
+              <Paperclip className="w-4 h-4 mr-2" />
+              Excel, CSV, or images
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={listening ? "Listening…" : "Ask Business Advisor"}
+          className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-slate-900 placeholder:text-slate-400 py-2"
+          disabled={busy}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void handleSend();
+            }
+          }}
+          onPaste={(e) => {
+            const items = e.clipboardData?.files;
+            if (items && items.length > 0) {
+              e.preventDefault();
+              addFiles(items);
+            }
+          }}
+        />
+
+        <button
+          type="button"
+          aria-pressed={thinkEnabled}
+          aria-label="Think"
+          onClick={() => setThinkEnabled((v) => !v)}
+          className={cn(
+            "hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 h-9 text-sm",
+            thinkEnabled
+              ? "bg-slate-100 text-slate-900"
+              : "text-slate-500 hover:bg-slate-100 hover:text-slate-700",
+          )}
+        >
+          <Brain className="w-4 h-4" strokeWidth={1.75} />
+          Think
+        </button>
+
+        <button
+          type="button"
+          aria-label={listening ? "Stop listening" : "Dictate with microphone"}
+          onClick={() => startVoiceInput()}
+          className={cn(
+            "shrink-0 w-9 h-9 rounded-full flex items-center justify-center",
+            listening
+              ? "bg-red-50 text-red-600"
+              : "text-slate-600 hover:bg-slate-100",
+          )}
+        >
+          <Mic className="w-[18px] h-[18px]" strokeWidth={1.75} />
+        </button>
+
+        {draft.trim() || pendingFiles.length > 0 ? (
+          <Button
+            type="button"
+            size="icon"
+            className="shrink-0 w-9 h-9 rounded-full bg-[#0d6efd] hover:bg-[#0b5ed7] text-white shadow-none"
+            disabled={busy}
+            onClick={() => void handleSend()}
+            aria-label="Send message"
+          >
+            {busy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Send className="w-4 h-4" />
+            )}
+          </Button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Voice mode"
+            onClick={() => startVoiceInput()}
+            className="shrink-0 w-9 h-9 rounded-full bg-[#0d6efd] hover:bg-[#0b5ed7] text-white flex items-center justify-center"
+          >
+            <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
+          </button>
+        )}
+      </div>
+    </>
+  );
+
   if (workspacesLoading || !workspaceId) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground p-6">
@@ -897,317 +1019,137 @@ export default function BusinessAdvisorPage() {
 
       {/* Main pane */}
       <div className="flex-1 min-w-0 flex flex-col bg-[#f7f7f8]">
-        <div className="shrink-0 px-5 py-3 bg-[#f7f7f8]">
-          <h1 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-orange-500" />
-            Business Advisor
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Workspace-private chats
-            {factCount > 0 ? ` · ${factCount} metric facts` : ""}
-          </p>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 bg-[#f7f7f8]">
-          {showEmptyHome ? (
-            <div className="max-w-xl mx-auto pt-4 space-y-1">
-              <p className="text-sm text-slate-500 mb-4 px-1">
-                Ask about ads, sales, or goals — or pick a topic to start.
-              </p>
-              {STARTER_TOPICS.map((topic) => {
-                const Icon = topic.icon;
-                return (
-                  <button
-                    key={topic.id}
-                    type="button"
-                    className="w-full flex items-center gap-3 px-2 py-3.5 text-left border-b border-slate-100 hover:bg-slate-50/80 transition-colors rounded-sm"
-                    onClick={() => {
-                      if (topic.id === "upload") {
-                        void ensureActiveChat().then(() => fileRef.current?.click()).catch(() => undefined);
-                        return;
-                      }
-                      void handleSend(topic.prompt);
-                    }}
-                  >
-                    <Icon className="w-5 h-5 text-slate-500 shrink-0" strokeWidth={1.5} />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-slate-900">{topic.title}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">{topic.description}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="max-w-2xl mx-auto space-y-4 pb-4">
-              {historyQuery.isLoading && hydratedChatId !== activeChatId ? (
-                <div className="flex items-center gap-2 text-sm text-slate-500">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Loading chat…
-                </div>
-              ) : null}
-
-              {messages.map((message) => (
-                <div
-                  key={message.id}
-                  className={cn(
-                    "flex",
-                    message.role === "user" ? "justify-end" : "justify-start",
-                  )}
-                >
-                  <div
-                    className={cn(
-                      "max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap",
-                      message.role === "user"
-                        ? "bg-orange-500 text-white"
-                        : "bg-slate-100 text-slate-800",
-                    )}
-                  >
-                    {message.content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
-                      if (part.startsWith("**") && part.endsWith("**")) {
-                        return <strong key={i}>{part.slice(2, -2)}</strong>;
-                      }
-                      if (part.startsWith("`") && part.endsWith("`")) {
-                        return (
-                          <code key={i} className="text-xs bg-black/10 rounded px-1">
-                            {part.slice(1, -1)}
-                          </code>
-                        );
-                      }
-                      return <span key={i}>{part}</span>;
-                    })}
-                    {message.needsConfirm && message.documentId ? (
-                      <div className="flex flex-wrap gap-2 mt-3">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="h-8"
-                          disabled={confirmMutation.isPending}
-                          onClick={() =>
-                            confirmMutation.mutate({
-                              documentId: message.documentId!,
-                              reportType: "amazon_advertising",
-                            })
-                          }
-                        >
-                          Advertising report
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="h-8"
-                          disabled={confirmMutation.isPending}
-                          onClick={() =>
-                            confirmMutation.mutate({
-                              documentId: message.documentId!,
-                              reportType: "amazon_business_sales",
-                            })
-                          }
-                        >
-                          Business / sales report
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-
-              {busy ? (
-                <div className="flex items-center gap-2 text-sm text-slate-500">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Working…
-                </div>
-              ) : null}
-
-              {recentFacts.length > 0 && messages.length > 0 ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-                  <div className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                    Recent metric facts (this workspace)
-                  </div>
-                  <div className="space-y-1">
-                    {recentFacts.map((fact) => (
-                      <div key={fact.id} className="flex flex-wrap gap-2 text-xs text-slate-700">
-                        <Badge variant="secondary" className="font-normal">{fact.metricName}</Badge>
-                        <span>{fact.metricValue}</span>
-                        {fact.asin ? <span className="text-slate-400">{fact.asin}</span> : null}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              <div ref={messagesEndRef} />
-            </div>
-          )}
-        </div>
-
-        <div className="shrink-0 bg-[#f7f7f8] px-4 pt-2 pb-4">
-          <div className="max-w-2xl mx-auto">
-            {pendingFiles.length > 0 ? (
-              <div className="flex flex-wrap gap-2 mb-2 px-1">
-                {pendingFiles.map((pending) => (
-                  <div
-                    key={pending.id}
-                    className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 pr-8 text-xs shadow-sm"
-                  >
-                    {pending.previewUrl ? (
-                      <img
-                        src={pending.previewUrl}
-                        alt=""
-                        className="w-8 h-8 rounded object-cover"
-                      />
-                    ) : isImageFile(pending.file) ? (
-                      <ImageIcon className="w-4 h-4 text-slate-500" />
-                    ) : (
-                      <FileSpreadsheet className="w-4 h-4 text-slate-500" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="truncate max-w-[10rem] font-medium text-slate-700">
-                        {pending.file.name}
-                      </div>
-                      <div className="text-slate-400">{formatBytes(pending.file.size)}</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="absolute top-1 right-1 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-                      aria-label="Remove file"
-                      onClick={() => removePending(pending.id)}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {/* ChatGPT-style pill composer */}
-            <div className="flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white pl-2 pr-2 py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                accept={FILE_ACCEPT}
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files?.length) addFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-label="Add files"
-                    className={cn(
-                      "shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100",
-                      "disabled:opacity-40 disabled:pointer-events-none",
-                    )}
-                  >
-                    <Plus className="w-[18px] h-[18px]" strokeWidth={1.75} />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  side="top"
-                  align="start"
-                  sideOffset={8}
-                  className="z-[60] w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
-                >
-                  <DropdownMenuItem
-                    onSelect={(event) => {
-                      event.preventDefault();
-                      window.setTimeout(() => fileRef.current?.click(), 80);
-                    }}
-                  >
-                    <Paperclip className="w-4 h-4 mr-2" />
-                    Excel, CSV, or images
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <input
-                type="text"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={listening ? "Listening…" : "Ask Business Advisor"}
-                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-slate-900 placeholder:text-slate-400 py-2"
-                disabled={busy}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
-                  }
-                }}
-                onPaste={(e) => {
-                  const items = e.clipboardData?.files;
-                  if (items && items.length > 0) {
-                    e.preventDefault();
-                    addFiles(items);
-                  }
-                }}
-              />
-
-              <button
-                type="button"
-                aria-pressed={thinkEnabled}
-                aria-label="Think"
-                onClick={() => setThinkEnabled((v) => !v)}
-                className={cn(
-                  "hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 h-9 text-sm",
-                  thinkEnabled
-                    ? "bg-slate-100 text-slate-900"
-                    : "text-slate-500 hover:bg-slate-100 hover:text-slate-700",
-                )}
-              >
-                <Brain className="w-4 h-4" strokeWidth={1.75} />
-                Think
-              </button>
-
-              <button
-                type="button"
-                aria-label={listening ? "Stop listening" : "Dictate with microphone"}
-                onClick={() => startVoiceInput()}
-                className={cn(
-                  "shrink-0 w-9 h-9 rounded-full flex items-center justify-center",
-                  listening
-                    ? "bg-red-50 text-red-600"
-                    : "text-slate-600 hover:bg-slate-100",
-                )}
-              >
-                <Mic className="w-[18px] h-[18px]" strokeWidth={1.75} />
-              </button>
-
-              {draft.trim() || pendingFiles.length > 0 ? (
-                <Button
-                  type="button"
-                  size="icon"
-                  className="shrink-0 w-9 h-9 rounded-full bg-[#0d6efd] hover:bg-[#0b5ed7] text-white shadow-none"
-                  disabled={busy}
-                  onClick={() => void handleSend()}
-                  aria-label="Send message"
-                >
-                  {busy ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4" />
-                  )}
-                </Button>
-              ) : (
-                <button
-                  type="button"
-                  aria-label="Voice mode"
-                  onClick={() => startVoiceInput()}
-                  className="shrink-0 w-9 h-9 rounded-full bg-[#0d6efd] hover:bg-[#0b5ed7] text-white flex items-center justify-center"
-                >
-                  <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
-                </button>
-              )}
-            </div>
-            <p className="text-center text-[11px] text-slate-400 mt-2">
-              Private to this workspace · Excel, CSV, and images via +
+        {!showEmptyHome ? (
+          <div className="shrink-0 px-5 py-3 bg-[#f7f7f8]">
+            <h1 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-orange-500" />
+              Business Advisor
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Workspace-private chats
+              {factCount > 0 ? ` · ${factCount} metric facts` : ""}
             </p>
           </div>
-        </div>
+        ) : null}
+
+        {showEmptyHome ? (
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-4 pb-8">
+            <h2 className="text-[1.65rem] sm:text-[1.85rem] font-medium text-slate-800 text-center tracking-tight mb-8">
+              What’s on your mind today?
+            </h2>
+            <div className="w-full max-w-[720px]">
+              {composerBlock}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 bg-[#f7f7f8]">
+              <div className="max-w-2xl mx-auto space-y-4 pb-4">
+                {historyQuery.isLoading && hydratedChatId !== activeChatId ? (
+                  <div className="flex items-center gap-2 text-sm text-slate-500">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Loading chat…
+                  </div>
+                ) : null}
+
+                {messages.map((message) => (
+                  <div
+                    key={message.id}
+                    className={cn(
+                      "flex",
+                      message.role === "user" ? "justify-end" : "justify-start",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap",
+                        message.role === "user"
+                          ? "bg-orange-500 text-white"
+                          : "bg-slate-100 text-slate-800",
+                      )}
+                    >
+                      {message.content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+                        if (part.startsWith("**") && part.endsWith("**")) {
+                          return <strong key={i}>{part.slice(2, -2)}</strong>;
+                        }
+                        if (part.startsWith("`") && part.endsWith("`")) {
+                          return (
+                            <code key={i} className="text-xs bg-black/10 rounded px-1">
+                              {part.slice(1, -1)}
+                            </code>
+                          );
+                        }
+                        return <span key={i}>{part}</span>;
+                      })}
+                      {message.needsConfirm && message.documentId ? (
+                        <div className="flex flex-wrap gap-2 mt-3">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="h-8"
+                            disabled={confirmMutation.isPending}
+                            onClick={() =>
+                              confirmMutation.mutate({
+                                documentId: message.documentId!,
+                                reportType: "amazon_advertising",
+                              })
+                            }
+                          >
+                            Advertising report
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="h-8"
+                            disabled={confirmMutation.isPending}
+                            onClick={() =>
+                              confirmMutation.mutate({
+                                documentId: message.documentId!,
+                                reportType: "amazon_business_sales",
+                              })
+                            }
+                          >
+                            Business / sales report
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+
+                {busy ? (
+                  <div className="flex items-center gap-2 text-sm text-slate-500">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Working…
+                  </div>
+                ) : null}
+
+                {recentFacts.length > 0 && messages.length > 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                    <div className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                      Recent metric facts (this workspace)
+                    </div>
+                    <div className="space-y-1">
+                      {recentFacts.map((fact) => (
+                        <div key={fact.id} className="flex flex-wrap gap-2 text-xs text-slate-700">
+                          <Badge variant="secondary" className="font-normal">{fact.metricName}</Badge>
+                          <span>{fact.metricValue}</span>
+                          {fact.asin ? <span className="text-slate-400">{fact.asin}</span> : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div ref={messagesEndRef} />
+              </div>
+            </div>
+
+            <div className="shrink-0 bg-[#f7f7f8] px-4 pt-2 pb-4">
+              <div className="max-w-2xl mx-auto">{composerBlock}</div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
