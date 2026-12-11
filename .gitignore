@@ -49,3 +49,6 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Business Advisor private report originals (never serve publicly)
+artifacts/api-server/private/

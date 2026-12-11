@@ -16,6 +16,7 @@ export const WORKSPACE_FEATURES = [
   "ads",
   "amazon",
   "sellermate_ai",
+  "business_advisor",
   "workspaces",
   "credits",
 ] as const;
@@ -101,6 +102,13 @@ export const WORKSPACE_FEATURE_META: WorkspaceFeatureMeta[] = [
 
   // ── Advanced / integrations ──────────────────────────────────────────────
   { id: "sellermate_ai", label: "SellerLens AI", group: "Advanced", actions: ["viewGlobal", "viewOwn", "create", "edit", "delete"] },
+  {
+    id: "business_advisor",
+    label: "Business Advisor",
+    group: "Advanced",
+    actions: ["viewGlobal", "viewOwn", "create", "edit", "delete"],
+    workInProgress: true,
+  },
   { id: "amazon", label: "Marketplaces", group: "Advanced", actions: ["viewGlobal", "viewOwn", "edit"] },
 ];
 
@@ -257,6 +265,9 @@ export function normalizeRolePermissions(
   const out: WorkspaceRolePermissions = { ...permissions };
   if (!out.sellermate_ai && out.ads) {
     out.sellermate_ai = { ...out.ads };
+  }
+  if (!out.business_advisor && out.settings) {
+    out.business_advisor = { ...out.settings, viewGlobal: true, create: true, delete: true };
   }
   if (out.workspaces) {
     out.workspaces = sanitizeWorkspacesRoleRow(out.workspaces);
