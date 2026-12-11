@@ -37,6 +37,7 @@ import adminAiSkillTypesRouter from "./admin-ai-skill-types";
 import supportTicketsRouter from "./support-tickets";
 import nativeAuthRouter from "./native-auth";
 import urlGeneratorRouter from "./url-generator";
+import businessAdvisorRouter from "./business-advisor";
 
 const router: IRouter = Router();
 
@@ -75,6 +76,7 @@ router.use(stripeRouter);
 router.use(paymentRouter);
 router.use(graphicsRouter);
 router.use(urlGeneratorRouter);
+router.use(businessAdvisorRouter);
 router.use(archiveRouter);
 router.use(recentsRouter);
 router.use(dashboardRouter);
