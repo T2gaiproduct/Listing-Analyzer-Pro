@@ -9,6 +9,8 @@ import {
   Loader2,
   Mic,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Paperclip,
   Pencil,
   Pin,
@@ -247,7 +249,23 @@ export default function BusinessAdvisorPage() {
   const [renameDraft, setRenameDraft] = useState("");
   const [thinkEnabled, setThinkEnabled] = useState(false);
   const [listening, setListening] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      return localStorage.getItem("ba-chat-sidebar-open") !== "0";
+    } catch {
+      return true;
+    }
+  });
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  function setSidebarOpenPersist(open: boolean) {
+    setSidebarOpen(open);
+    try {
+      localStorage.setItem("ba-chat-sidebar-open", open ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }
 
   const chatsQuery = useQuery({
     queryKey: ["business-advisor-chats", workspaceId],
@@ -891,134 +909,170 @@ export default function BusinessAdvisorPage() {
       className="flex h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-6xl mx-auto border border-slate-200 rounded-xl overflow-hidden bg-[#f7f7f8]"
       key={workspaceId}
     >
-      {/* Chat history sidebar — Pinned / Recents */}
-      <aside className="w-[240px] shrink-0 border-r border-slate-200 bg-slate-50/80 flex flex-col">
-        <div className="p-3 border-b border-slate-200">
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full justify-start gap-2 h-9 text-sm"
-            onClick={() => void handleNewChat()}
-          >
-            <Plus className="w-4 h-4" />
-            New chat
-          </Button>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto px-2 py-3 space-y-4">
-          {chatsQuery.isLoading ? (
-            <div className="flex items-center gap-2 px-2 text-xs text-slate-500">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Loading chats…
+      {/* Chat history sidebar — hidden when minimized */}
+      {sidebarOpen ? (
+        <aside className="w-[240px] shrink-0 border-r border-slate-200 bg-slate-50/80 flex flex-col">
+          <div className="p-3 border-b border-slate-200 space-y-2">
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                className="flex-1 justify-start gap-2 h-9 text-sm"
+                onClick={() => void handleNewChat()}
+              >
+                <Plus className="w-4 h-4" />
+                New chat
+              </Button>
+              <button
+                type="button"
+                aria-label="Minimize chat sidebar"
+                title="Minimize"
+                onClick={() => setSidebarOpenPersist(false)}
+                className="shrink-0 w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 flex items-center justify-center"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
             </div>
-          ) : chats.length === 0 ? (
-            <p className="px-2 text-xs text-slate-400 leading-relaxed">
-              No chats yet. Start a conversation — it stays private to this workspace.
-            </p>
-          ) : (
-            <>
-              {pinnedChats.length > 0 ? (
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto px-2 py-3 space-y-4">
+            {chatsQuery.isLoading ? (
+              <div className="flex items-center gap-2 px-2 text-xs text-slate-500">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Loading chats…
+              </div>
+            ) : chats.length === 0 ? (
+              <p className="px-2 text-xs text-slate-400 leading-relaxed">
+                No chats yet. Start a conversation — it stays private to this workspace.
+              </p>
+            ) : (
+              <>
+                {pinnedChats.length > 0 ? (
+                  <div>
+                    <div className="px-2 mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      Pinned
+                    </div>
+                    <div className="space-y-0.5">
+                      {pinnedChats.map((chat) =>
+                        renamingId === chat.id ? (
+                          <form
+                            key={chat.id}
+                            className="px-1"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleRenameSubmit(chat.id);
+                            }}
+                          >
+                            <input
+                              autoFocus
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => void handleRenameSubmit(chat.id)}
+                              className="w-full text-sm rounded-md border border-slate-300 px-2 py-1.5 outline-none focus:ring-1 focus:ring-orange-400"
+                            />
+                          </form>
+                        ) : (
+                          <ChatSidebarItem
+                            key={chat.id}
+                            chat={chat}
+                            active={activeChatId === chat.id}
+                            onSelect={() => {
+                              setActiveChatId(chat.id);
+                              setHydratedChatId(null);
+                              setMessages([]);
+                            }}
+                            onPin={() => void handlePin(chat)}
+                            onRename={() => {
+                              setRenamingId(chat.id);
+                              setRenameDraft(chat.title);
+                            }}
+                            onDelete={() => void handleDelete(chat)}
+                          />
+                        ),
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+
                 <div>
                   <div className="px-2 mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                    Pinned
+                    Recents
                   </div>
-                  <div className="space-y-0.5">
-                    {pinnedChats.map((chat) =>
-                      renamingId === chat.id ? (
-                        <form
-                          key={chat.id}
-                          className="px-1"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void handleRenameSubmit(chat.id);
-                          }}
-                        >
-                          <input
-                            autoFocus
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => void handleRenameSubmit(chat.id)}
-                            className="w-full text-sm rounded-md border border-slate-300 px-2 py-1.5 outline-none focus:ring-1 focus:ring-orange-400"
+                  {recentChats.length === 0 ? (
+                    <p className="px-2 text-xs text-slate-400">Pinned chats only — start a new one anytime.</p>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {recentChats.map((chat) =>
+                        renamingId === chat.id ? (
+                          <form
+                            key={chat.id}
+                            className="px-1"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleRenameSubmit(chat.id);
+                            }}
+                          >
+                            <input
+                              autoFocus
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => void handleRenameSubmit(chat.id)}
+                              className="w-full text-sm rounded-md border border-slate-300 px-2 py-1.5 outline-none focus:ring-1 focus:ring-orange-400"
+                            />
+                          </form>
+                        ) : (
+                          <ChatSidebarItem
+                            key={chat.id}
+                            chat={chat}
+                            active={activeChatId === chat.id}
+                            onSelect={() => {
+                              setActiveChatId(chat.id);
+                              setHydratedChatId(null);
+                              setMessages([]);
+                            }}
+                            onPin={() => void handlePin(chat)}
+                            onRename={() => {
+                              setRenamingId(chat.id);
+                              setRenameDraft(chat.title);
+                            }}
+                            onDelete={() => void handleDelete(chat)}
                           />
-                        </form>
-                      ) : (
-                        <ChatSidebarItem
-                          key={chat.id}
-                          chat={chat}
-                          active={activeChatId === chat.id}
-                          onSelect={() => {
-                            setActiveChatId(chat.id);
-                            setHydratedChatId(null);
-                            setMessages([]);
-                          }}
-                          onPin={() => void handlePin(chat)}
-                          onRename={() => {
-                            setRenamingId(chat.id);
-                            setRenameDraft(chat.title);
-                          }}
-                          onDelete={() => void handleDelete(chat)}
-                        />
-                      ),
-                    )}
-                  </div>
+                        ),
+                      )}
+                    </div>
+                  )}
                 </div>
-              ) : null}
-
-              <div>
-                <div className="px-2 mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                  Recents
-                </div>
-                {recentChats.length === 0 ? (
-                  <p className="px-2 text-xs text-slate-400">Pinned chats only — start a new one anytime.</p>
-                ) : (
-                  <div className="space-y-0.5">
-                    {recentChats.map((chat) =>
-                      renamingId === chat.id ? (
-                        <form
-                          key={chat.id}
-                          className="px-1"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void handleRenameSubmit(chat.id);
-                          }}
-                        >
-                          <input
-                            autoFocus
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => void handleRenameSubmit(chat.id)}
-                            className="w-full text-sm rounded-md border border-slate-300 px-2 py-1.5 outline-none focus:ring-1 focus:ring-orange-400"
-                          />
-                        </form>
-                      ) : (
-                        <ChatSidebarItem
-                          key={chat.id}
-                          chat={chat}
-                          active={activeChatId === chat.id}
-                          onSelect={() => {
-                            setActiveChatId(chat.id);
-                            setHydratedChatId(null);
-                            setMessages([]);
-                          }}
-                          onPin={() => void handlePin(chat)}
-                          onRename={() => {
-                            setRenamingId(chat.id);
-                            setRenameDraft(chat.title);
-                          }}
-                          onDelete={() => void handleDelete(chat)}
-                        />
-                      ),
-                    )}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </aside>
+              </>
+            )}
+          </div>
+        </aside>
+      ) : null}
 
       {/* Main pane */}
-      <div className="flex-1 min-w-0 flex flex-col bg-[#f7f7f8]">
+      <div className="flex-1 min-w-0 flex flex-col bg-[#f7f7f8] relative">
+        {!sidebarOpen ? (
+          <div className="absolute top-3 left-3 z-10 flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Maximize chat sidebar"
+              title="Show chats"
+              onClick={() => setSidebarOpenPersist(true)}
+              className="w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50 flex items-center justify-center"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="New chat"
+              title="New chat"
+              onClick={() => void handleNewChat()}
+              className="w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50 flex items-center justify-center"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+        ) : null}
+
         {!showEmptyHome ? (
           <div className="shrink-0 px-5 py-3 bg-[#f7f7f8]">
             <h1 className="text-base font-semibold text-slate-900 flex items-center gap-2">
