@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AudioLines,
@@ -53,39 +53,11 @@ import {
   type BusinessDocument,
 } from "@/lib/business-advisor-api";
 
-const FILE_ACCEPT = [
-  ".csv",
-  ".tsv",
-  ".xlsx",
-  ".xls",
-  ".pdf",
-  ".docx",
-  ".txt",
-  ".md",
-  ".markdown",
-  ".json",
-  ".html",
-  ".htm",
-  ".rtf",
-  ".log",
-  ".jpg",
-  ".jpeg",
-  ".jfif",
-  ".png",
-  ".gif",
-  ".webp",
-  ".bmp",
-  ".heic",
-  ".heif",
-  "image/*",
-  "text/*",
-  "application/pdf",
-  "application/json",
-  "application/rtf",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-].join(",");
+/** Keep accept extension-focused — long mixed MIME lists break some Chromium pickers. */
+const FILE_ACCEPT =
+  ".csv,.tsv,.xlsx,.xls,.pdf,.docx,.txt,.md,.markdown,.json,.html,.htm,.rtf,.log,.jpg,.jpeg,.jfif,.png,.gif,.webp,.bmp,.heic,.heif";
+
+const BA_FILE_INPUT_ID = "business-advisor-file-input";
 
 type SpeechRecognitionEventLike = {
   resultIndex: number;
@@ -810,10 +782,41 @@ export default function BusinessAdvisorPage() {
 
   function addFiles(fileList: FileList | File[]) {
     const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    // Show cards immediately so a slow CSV preview parse cannot look like a failed attach.
+    const placeholders: PendingFile[] = files.map((file) => ({
+      id: crypto.randomUUID(),
+      file,
+      previewUrl: isImageFile(file) ? URL.createObjectURL(file) : undefined,
+    }));
+    setPendingFiles((current) => [...current, ...placeholders]);
+
     void (async () => {
-      const next = await Promise.all(files.map((file) => buildPendingFile(file)));
-      setPendingFiles((current) => [...current, ...next]);
+      const enriched = await Promise.all(
+        placeholders.map(async (pending) => {
+          if (pending.previewUrl || !/\.(csv|tsv)$/i.test(pending.file.name)) {
+            return pending;
+          }
+          try {
+            const built = await buildPendingFile(pending.file);
+            return { ...pending, sheetPreview: built.sheetPreview };
+          } catch {
+            return pending;
+          }
+        }),
+      );
+      setPendingFiles((current) =>
+        current.map((item) => enriched.find((e) => e.id === item.id) ?? item),
+      );
     })();
+  }
+
+  function onFileInputChange(e: ChangeEvent<HTMLInputElement>) {
+    const list = e.target.files;
+    if (list?.length) addFiles(list);
+    // Reset after reading so the same file can be chosen again.
+    e.target.value = "";
   }
 
   function removePending(id: string) {
@@ -1152,18 +1155,6 @@ export default function BusinessAdvisorPage() {
 
   const composerBlock = (
     <div className="rounded-[28px] border border-slate-200/90 bg-white px-2.5 pt-2.5 pb-2 shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
-      <input
-        ref={fileRef}
-        type="file"
-        multiple
-        accept={FILE_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          if (e.target.files?.length) addFiles(e.target.files);
-          e.target.value = "";
-        }}
-      />
-
       {pendingFiles.length > 0 ? (
         <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1">
           {pendingFiles.map((pending) => (
@@ -1177,18 +1168,17 @@ export default function BusinessAdvisorPage() {
       ) : null}
 
       <div className="flex items-end gap-1.5">
-        <button
-          type="button"
-          disabled={busy}
+        <label
+          htmlFor={BA_FILE_INPUT_ID}
           aria-label="Add files"
-          onClick={() => fileRef.current?.click()}
+          title="Attach a document"
           className={cn(
-            "mb-0.5 shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100",
-            "disabled:opacity-40 disabled:pointer-events-none",
+            "mb-0.5 shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer",
+            busy && "pointer-events-none opacity-40",
           )}
         >
           <Plus className="w-[18px] h-[18px]" strokeWidth={1.75} />
-        </button>
+        </label>
 
         <input
           type="text"
@@ -1285,6 +1275,18 @@ export default function BusinessAdvisorPage() {
       className="flex h-[calc(100dvh-7rem)] min-h-[28rem] w-full max-w-6xl mx-auto overflow-hidden bg-[#f7f7f8]"
       key={workspaceId}
     >
+      {/* Stable file input — keep mounted outside composer so dialog selection survives re-renders. */}
+      <input
+        id={BA_FILE_INPUT_ID}
+        ref={fileRef}
+        type="file"
+        multiple
+        accept={FILE_ACCEPT}
+        className="sr-only"
+        tabIndex={-1}
+        onChange={onFileInputChange}
+      />
+
       {/* Chat history sidebar — hidden when minimized */}
       {sidebarOpen ? (
         <aside className="w-[240px] shrink-0 border-r border-slate-200 bg-slate-50/80 flex flex-col">
