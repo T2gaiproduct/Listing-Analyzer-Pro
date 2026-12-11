@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AudioLines,
-  BarChart3,
   Brain,
   FileSpreadsheet,
   ImageIcon,
@@ -724,7 +723,6 @@ export default function BusinessAdvisorPage() {
     void queryClient.invalidateQueries({ queryKey: ["business-advisor-chats", workspaceId] });
   }
 
-  const factCount = metricsQuery.data?.summary.factCount ?? 0;
   const recentFacts = useMemo(
     () => (metricsQuery.data?.facts ?? []).slice(0, 8),
     [metricsQuery.data],
@@ -1061,19 +1059,6 @@ export default function BusinessAdvisorPage() {
             >
               <PanelLeftOpen className="w-4 h-4" />
             </button>
-          </div>
-        ) : null}
-
-        {!showEmptyHome ? (
-          <div className="shrink-0 px-5 py-3 bg-[#f7f7f8]">
-            <h1 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-orange-500" />
-              Business Advisor
-            </h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Workspace-private chats
-              {factCount > 0 ? ` · ${factCount} metric facts` : ""}
-            </p>
           </div>
         ) : null}
 
