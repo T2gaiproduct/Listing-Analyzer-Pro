@@ -46,6 +46,53 @@ export function enqueueBusinessDocumentProcessing(documentId: number): void {
   });
 }
 
+/**
+ * After API restart, in-memory jobs are gone but DB rows may still say processing/running.
+ * Re-queue those so uploads are not left stuck forever.
+ */
+export async function recoverOrphanedBusinessDocumentJobs(): Promise<number> {
+  const stuckDocs = await db
+    .select({ id: businessDocumentsTable.id })
+    .from(businessDocumentsTable)
+    .where(eq(businessDocumentsTable.status, "processing"));
+
+  const stuckJobs = await db
+    .select({ id: businessProcessingJobsTable.id, documentId: businessProcessingJobsTable.documentId })
+    .from(businessProcessingJobsTable)
+    .where(eq(businessProcessingJobsTable.status, "running"));
+
+  for (const job of stuckJobs) {
+    await db
+      .update(businessProcessingJobsTable)
+      .set({
+        status: "failed",
+        errorCode: "ORPHANED",
+        errorMessage: "Interrupted by server restart; will re-queue",
+        completedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(businessProcessingJobsTable.id, job.id));
+  }
+
+  const ids = new Set<number>([
+    ...stuckDocs.map((d) => d.id),
+    ...stuckJobs.map((j) => j.documentId),
+  ]);
+  for (const id of ids) {
+    await db
+      .update(businessDocumentsTable)
+      .set({
+        status: "pending",
+        errorCode: null,
+        errorMessage: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(businessDocumentsTable.id, id));
+    enqueueBusinessDocumentProcessing(id);
+  }
+  return ids.size;
+}
+
 export async function processBusinessDocument(
   documentId: number,
   opts?: { forcedReportType?: BusinessReportType },

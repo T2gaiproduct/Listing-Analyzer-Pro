@@ -165,4 +165,10 @@ httpServer.on("upgrade", (req, socket, head) => {
 
 serverRef.current = httpServer.listen(port, () => {
   logger.info({ port }, "Server listening");
+  void import("./lib/business-document-processor.js")
+    .then(({ recoverOrphanedBusinessDocumentJobs }) => recoverOrphanedBusinessDocumentJobs())
+    .then((n) => {
+      if (n > 0) logger.info({ count: n }, "Re-queued orphaned Business Advisor document jobs");
+    })
+    .catch((err) => logger.warn({ err }, "Business Advisor orphan recovery skipped"));
 });
