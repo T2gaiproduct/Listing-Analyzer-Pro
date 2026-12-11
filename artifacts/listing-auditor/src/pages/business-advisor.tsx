@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AudioLines,
   Brain,
+  ChevronDown,
+  ChevronRight,
   File,
   FileCode2,
   FileSpreadsheet,
@@ -103,6 +105,14 @@ type SpeechRecognitionLike = {
 
 type ChatRole = "user" | "assistant";
 
+type ChatAttachmentKind = "spreadsheet" | "pdf" | "image" | "document" | "code" | "file";
+
+type ChatAttachment = {
+  fileName: string;
+  label: string;
+  kind: ChatAttachmentKind;
+};
+
 type ChatMessage = {
   id: string;
   role: ChatRole;
@@ -111,6 +121,12 @@ type ChatMessage = {
   needsConfirm?: boolean;
   createdAt: number;
   persistedId?: number;
+  attachments?: ChatAttachment[];
+  /** ChatGPT-style in-progress analysis row (assistant). */
+  analyzing?: boolean;
+  analysisTitle?: string;
+  analysisDetail?: string;
+  analysisOpen?: boolean;
 };
 
 type SheetPreview = {
@@ -160,6 +176,147 @@ function truncateFileName(name: string, max = 14): string {
   const ext = dot > 0 ? name.slice(dot) : "";
   if (base.length <= max) return name;
   return `${base.slice(0, max)}…${ext}`;
+}
+
+function truncateMidFileName(name: string, max = 28): string {
+  if (name.length <= max) return name;
+  return `${name.slice(0, max - 1)}…`;
+}
+
+function attachmentMetaForFile(file: File): ChatAttachment {
+  if (isSpreadsheetFile(file)) {
+    return { fileName: file.name, label: "Spreadsheet", kind: "spreadsheet" };
+  }
+  if (isPdfFile(file)) {
+    return { fileName: file.name, label: "PDF", kind: "pdf" };
+  }
+  if (isDocFile(file)) {
+    return { fileName: file.name, label: "Document", kind: "document" };
+  }
+  if (isImageFile(file)) {
+    return { fileName: file.name, label: "Image", kind: "image" };
+  }
+  if (isCodeLikeFile(file)) {
+    return { fileName: file.name, label: "File", kind: "code" };
+  }
+  return { fileName: file.name, label: "File", kind: "file" };
+}
+
+function attachmentMetaFromName(fileName: string): ChatAttachment {
+  const fake = { name: fileName, type: "" } as File;
+  // Use name-based helpers via a lightweight shim
+  if (/\.(csv|tsv|xlsx|xls)$/i.test(fileName)) {
+    return { fileName, label: "Spreadsheet", kind: "spreadsheet" };
+  }
+  if (/\.pdf$/i.test(fileName)) return { fileName, label: "PDF", kind: "pdf" };
+  if (/\.(docx?|rtf)$/i.test(fileName)) return { fileName, label: "Document", kind: "document" };
+  if (/\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif)$/i.test(fileName)) {
+    return { fileName, label: "Image", kind: "image" };
+  }
+  if (/\.(json|html?|md|markdown|log|txt)$/i.test(fileName)) {
+    return { fileName, label: "File", kind: "code" };
+  }
+  void fake;
+  return { fileName, label: "File", kind: "file" };
+}
+
+function analysisTitleForAttachment(att: ChatAttachment): string {
+  switch (att.kind) {
+    case "spreadsheet":
+      return "Inspecting Excel workbook sheets";
+    case "pdf":
+      return "Inspecting PDF document";
+    case "image":
+      return "Inspecting image with OCR";
+    case "document":
+      return "Inspecting document";
+    default:
+      return "Inspecting uploaded file";
+  }
+}
+
+function MessageAttachmentCard({ attachment }: { attachment: ChatAttachment }) {
+  const icon =
+    attachment.kind === "spreadsheet" ? (
+      <FileSpreadsheet className="w-5 h-5 text-emerald-600" strokeWidth={2} />
+    ) : attachment.kind === "pdf" ? (
+      <FileText className="w-5 h-5 text-rose-600" strokeWidth={2} />
+    ) : attachment.kind === "image" ? (
+      <ImageIcon className="w-5 h-5 text-slate-600" strokeWidth={2} />
+    ) : attachment.kind === "document" ? (
+      <FileText className="w-5 h-5 text-sky-600" strokeWidth={2} />
+    ) : attachment.kind === "code" ? (
+      <FileCode2 className="w-5 h-5 text-violet-600" strokeWidth={2} />
+    ) : (
+      <File className="w-5 h-5 text-slate-500" strokeWidth={2} />
+    );
+
+  const iconWrap =
+    attachment.kind === "spreadsheet"
+      ? "bg-emerald-50"
+      : attachment.kind === "pdf"
+        ? "bg-rose-50"
+        : attachment.kind === "document"
+          ? "bg-sky-50"
+          : attachment.kind === "image"
+            ? "bg-slate-100"
+            : "bg-slate-100";
+
+  return (
+    <div className="inline-flex max-w-[min(100%,18rem)] items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
+      <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", iconWrap)}>
+        {icon}
+      </div>
+      <div className="min-w-0 text-left">
+        <div className="truncate text-[13px] font-medium text-slate-800" title={attachment.fileName}>
+          {truncateMidFileName(attachment.fileName)}
+        </div>
+        <div className="text-[12px] text-slate-500">{attachment.label}</div>
+      </div>
+    </div>
+  );
+}
+
+function AnalyzingStatus({
+  title,
+  detail,
+  open,
+  onToggle,
+}: {
+  title: string;
+  detail?: string;
+  open?: boolean;
+  onToggle?: () => void;
+}) {
+  return (
+    <div className="max-w-[92%] space-y-1 text-[14px] text-slate-500">
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 text-left hover:text-slate-700"
+        onClick={onToggle}
+      >
+        <span>{title}</span>
+        {open ? (
+          <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+        ) : (
+          <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+        )}
+      </button>
+      {open && detail ? (
+        <div className="rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-[12px] text-slate-600 whitespace-pre-wrap">
+          {detail}
+        </div>
+      ) : null}
+      <div className="flex items-center gap-1.5">
+        <span>Analyzing</span>
+        <span className="inline-flex gap-0.5">
+          <span className="h-1 w-1 animate-pulse rounded-full bg-slate-400" />
+          <span className="h-1 w-1 animate-pulse rounded-full bg-slate-400 [animation-delay:120ms]" />
+          <span className="h-1 w-1 animate-pulse rounded-full bg-slate-400 [animation-delay:240ms]" />
+        </span>
+      </div>
+    </div>
+  );
 }
 
 function parseDelimitedPreview(text: string, delim: string): SheetPreview {
@@ -324,6 +481,19 @@ function AttachmentPreviewCard({
 
 function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
   const meta = row.metadata ?? {};
+  const rawAttachments = Array.isArray(meta.attachments) ? meta.attachments : [];
+  const attachments: ChatAttachment[] = rawAttachments
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      const rec = item as Record<string, unknown>;
+      const fileName = String(rec.fileName ?? "").trim();
+      if (!fileName) return null;
+      const kind = String(rec.kind ?? "file") as ChatAttachmentKind;
+      const label = String(rec.label ?? attachmentMetaFromName(fileName).label);
+      return { fileName, label, kind };
+    })
+    .filter((a): a is ChatAttachment => Boolean(a));
+
   return {
     id: `db-${row.id}`,
     persistedId: row.id,
@@ -332,6 +502,7 @@ function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
     documentId: row.documentId ?? undefined,
     needsConfirm: Boolean(meta.needsConfirm),
     createdAt: new Date(row.createdAt).getTime(),
+    attachments: attachments.length ? attachments : undefined,
   };
 }
 
@@ -863,49 +1034,78 @@ export default function BusinessAdvisorPage() {
       return;
     }
 
-    if (text) {
-      setMessages((prev) => [
-        ...prev,
-        { id: crypto.randomUUID(), role: "user", content: text, createdAt: Date.now() },
-      ]);
-      try {
-        await postBusinessAdvisorMessage(workspaceId, {
-          chatId,
-          content: text,
-          role: "user",
-          autoReply: false,
-        });
-      } catch {
-        /* upload path still continues */
-      }
+    const attachments = files.map((f) => attachmentMetaForFile(f.file));
+    const userContent = text || (files.length === 1 ? `Analyze ${files[0]!.file.name}` : "Analyze these files");
+    const userLocalId = crypto.randomUUID();
+    const analyzingId = crypto.randomUUID();
+    const primaryAtt = attachments[0]!;
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: userLocalId,
+        role: "user",
+        content: userContent,
+        attachments,
+        createdAt: Date.now(),
+      },
+      {
+        id: analyzingId,
+        role: "assistant",
+        content: "",
+        analyzing: true,
+        analysisTitle: analysisTitleForAttachment(primaryAtt),
+        analysisDetail: `Preparing ${primaryAtt.fileName}…`,
+        analysisOpen: false,
+        createdAt: Date.now(),
+      },
+    ]);
+
+    try {
+      await postBusinessAdvisorMessage(workspaceId, {
+        chatId,
+        content: userContent,
+        role: "user",
+        autoReply: false,
+        metadata: { attachments },
+      });
+    } catch {
+      /* upload path still continues */
     }
 
-    if (files.length) {
-      const names = files.map((f) => f.file.name).join(", ");
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "user",
-          content: `Uploaded ${files.length === 1 ? files[0]!.file.name : names}`,
-          createdAt: Date.now(),
-        },
-      ]);
-      try {
-        await postBusinessAdvisorMessage(workspaceId, {
-          chatId,
-          content: `Uploaded: ${names}`,
-          role: "user",
-          autoReply: false,
-        });
-      } catch {
-        /* continue */
-      }
-    }
+    const insertBeforeAnalyzing = (msg: ChatMessage) => {
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === analyzingId);
+        if (idx < 0) return [...prev, msg];
+        return [...prev.slice(0, idx), msg, ...prev.slice(idx)];
+      });
+    };
 
     for (const pending of files) {
+      const att = attachmentMetaForFile(pending.file);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === analyzingId
+            ? {
+                ...m,
+                analysisTitle: analysisTitleForAttachment(att),
+                analysisDetail: `Reading ${att.fileName} (${att.label})…`,
+              }
+            : m,
+        ),
+      );
       try {
         const result = await uploadMutation.mutateAsync(pending.file);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === analyzingId
+              ? {
+                  ...m,
+                  analysisDetail: `Analyzing ${att.fileName} — extracting content and metrics…`,
+                }
+              : m,
+          ),
+        );
         await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
         const reply = assistantReplyForDocument(result.document, result.deduplicated);
         const saved = await postBusinessAdvisorMessage(workspaceId, {
@@ -916,30 +1116,26 @@ export default function BusinessAdvisorPage() {
           autoReply: false,
           metadata: { needsConfirm: reply.needsConfirm },
         });
-        setMessages((prev) => [
-          ...prev,
-          {
-            ...fromPersisted(saved.message),
-            needsConfirm: reply.needsConfirm,
-            documentId: result.document.id,
-          },
-        ]);
+        insertBeforeAnalyzing({
+          ...fromPersisted(saved.message),
+          needsConfirm: reply.needsConfirm,
+          documentId: result.document.id,
+        });
       } catch (err) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content:
-              `Failed to upload **${pending.file.name}**: `
-              + (err instanceof ApiFetchError ? err.message : "Try again"),
-            createdAt: Date.now(),
-          },
-        ]);
+        insertBeforeAnalyzing({
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content:
+            `Failed to upload **${pending.file.name}**: `
+            + (err instanceof ApiFetchError ? err.message : "Try again"),
+          createdAt: Date.now(),
+        });
       } finally {
         if (pending.previewUrl) URL.revokeObjectURL(pending.previewUrl);
       }
     }
+
+    setMessages((prev) => prev.filter((m) => m.id !== analyzingId));
     void queryClient.invalidateQueries({
       queryKey: ["business-advisor-messages", workspaceId, chatId],
     });
@@ -1272,69 +1468,90 @@ export default function BusinessAdvisorPage() {
                       message.role === "user" ? "justify-end" : "justify-start",
                     )}
                   >
-                    <div
-                      className={cn(
-                        "max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap",
-                        message.role === "user"
-                          ? "bg-orange-500 text-white"
-                          : "bg-slate-100 text-slate-800",
-                      )}
-                    >
-                      {message.content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
-                        if (part.startsWith("**") && part.endsWith("**")) {
-                          return <strong key={i}>{part.slice(2, -2)}</strong>;
+                    {message.analyzing ? (
+                      <AnalyzingStatus
+                        title={message.analysisTitle || "Inspecting document"}
+                        detail={message.analysisDetail}
+                        open={message.analysisOpen}
+                        onToggle={() =>
+                          setMessages((prev) =>
+                            prev.map((m) =>
+                              m.id === message.id
+                                ? { ...m, analysisOpen: !m.analysisOpen }
+                                : m,
+                            ),
+                          )
                         }
-                        if (part.startsWith("`") && part.endsWith("`")) {
-                          return (
-                            <code key={i} className="text-xs bg-black/10 rounded px-1">
-                              {part.slice(1, -1)}
-                            </code>
-                          );
-                        }
-                        return <span key={i}>{part}</span>;
-                      })}
-                      {message.needsConfirm && message.documentId ? (
-                        <div className="flex flex-wrap gap-2 mt-3">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="h-8"
-                            disabled={confirmMutation.isPending}
-                            onClick={() =>
-                              confirmMutation.mutate({
-                                documentId: message.documentId!,
-                                reportType: "amazon_advertising",
-                              })
-                            }
-                          >
-                            Advertising report
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="h-8"
-                            disabled={confirmMutation.isPending}
-                            onClick={() =>
-                              confirmMutation.mutate({
-                                documentId: message.documentId!,
-                                reportType: "amazon_business_sales",
-                              })
-                            }
-                          >
-                            Business / sales report
-                          </Button>
-                        </div>
-                      ) : null}
-                    </div>
+                      />
+                    ) : message.role === "user" ? (
+                      <div className="flex max-w-[92%] flex-col items-end gap-2">
+                        {message.attachments?.length ? (
+                          <div className="flex flex-wrap justify-end gap-2">
+                            {message.attachments.map((att) => (
+                              <MessageAttachmentCard
+                                key={`${message.id}-${att.fileName}`}
+                                attachment={att}
+                              />
+                            ))}
+                          </div>
+                        ) : null}
+                        {message.content.trim() ? (
+                          <div className="rounded-full bg-[#e8eaf6] px-4 py-2.5 text-[15px] text-slate-800 whitespace-pre-wrap">
+                            {message.content}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="max-w-[92%] rounded-2xl bg-transparent px-0.5 py-0.5 text-[15px] text-slate-800 whitespace-pre-wrap">
+                        {message.content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+                          if (part.startsWith("**") && part.endsWith("**")) {
+                            return <strong key={i}>{part.slice(2, -2)}</strong>;
+                          }
+                          if (part.startsWith("`") && part.endsWith("`")) {
+                            return (
+                              <code key={i} className="text-xs bg-black/5 rounded px-1">
+                                {part.slice(1, -1)}
+                              </code>
+                            );
+                          }
+                          return <span key={i}>{part}</span>;
+                        })}
+                        {message.needsConfirm && message.documentId ? (
+                          <div className="flex flex-wrap gap-2 mt-3">
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-8"
+                              disabled={confirmMutation.isPending}
+                              onClick={() =>
+                                confirmMutation.mutate({
+                                  documentId: message.documentId!,
+                                  reportType: "amazon_advertising",
+                                })
+                              }
+                            >
+                              Advertising report
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-8"
+                              disabled={confirmMutation.isPending}
+                              onClick={() =>
+                                confirmMutation.mutate({
+                                  documentId: message.documentId!,
+                                  reportType: "amazon_business_sales",
+                                })
+                              }
+                            >
+                              Business / sales report
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 ))}
-
-                {busy ? (
-                  <div className="flex items-center gap-2 text-sm text-slate-500">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Working…
-                  </div>
-                ) : null}
 
                 {recentFacts.length > 0 && messages.length > 0 ? (
                   <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
@@ -1357,8 +1574,11 @@ export default function BusinessAdvisorPage() {
               </div>
             </div>
 
-            <div className="shrink-0 bg-[#f7f7f8] px-4 pt-2 pb-4">
+            <div className="shrink-0 bg-[#f7f7f8] px-4 pt-2 pb-3">
               <div className="max-w-2xl mx-auto">{composerBlock}</div>
+              <p className="mt-2 text-center text-[11px] text-slate-400">
+                Business Advisor can make mistakes. Check important info.
+              </p>
             </div>
           </>
         )}
