@@ -1447,6 +1447,9 @@ export default function BusinessAdvisorPage() {
             </h2>
             <div className="w-full max-w-[720px]">
               {composerBlock}
+              <p className="mt-3 text-center text-[11px] text-slate-400">
+                Business Advisor can make mistakes. Check important info.
+              </p>
             </div>
           </div>
         ) : (
