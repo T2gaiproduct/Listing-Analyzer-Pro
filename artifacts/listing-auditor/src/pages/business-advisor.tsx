@@ -378,7 +378,7 @@ function AttachmentPreviewCard({
     <div className="group relative w-[7.25rem] shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <button
         type="button"
-        className="absolute right-1 top-1 z-10 rounded-full bg-white/95 p-0.5 text-slate-500 opacity-0 shadow-sm ring-1 ring-slate-200/80 transition-opacity hover:text-slate-800 group-hover:opacity-100 focus:opacity-100"
+        className="absolute right-1 top-1 z-10 rounded-full bg-white/95 p-0.5 text-slate-500 shadow-sm ring-1 ring-slate-200/80 hover:text-slate-800"
         aria-label={`Remove ${pending.file.name}`}
         onClick={onRemove}
       >
@@ -1168,17 +1168,22 @@ export default function BusinessAdvisorPage() {
       ) : null}
 
       <div className="flex items-end gap-1.5">
-        <label
-          htmlFor={BA_FILE_INPUT_ID}
+        <button
+          type="button"
           aria-label="Add files"
           title="Attach a document"
+          disabled={busy}
+          onClick={() => {
+            const input = fileRef.current ?? document.getElementById(BA_FILE_INPUT_ID);
+            if (input instanceof HTMLInputElement) input.click();
+          }}
           className={cn(
-            "mb-0.5 shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer",
-            busy && "pointer-events-none opacity-40",
+            "mb-0.5 shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-100",
+            "disabled:opacity-40 disabled:pointer-events-none",
           )}
         >
           <Plus className="w-[18px] h-[18px]" strokeWidth={1.75} />
-        </label>
+        </button>
 
         <input
           type="text"
