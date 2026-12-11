@@ -11,6 +11,62 @@ import {
 import { getOpenAIClient } from "./openai-client.js";
 
 const EMBEDDING_MODEL = "text-embedding-3-small";
+const MAX_CHARS_PER_CHUNK = 1800;
+const CHUNK_OVERLAP = 200;
+const MAX_CHUNKS_PER_SOURCE = 40;
+/** Cosine distance threshold (pgvector <=>); lower = stricter. */
+const MAX_RETRIEVE_DISTANCE = 0.48;
+
+function normalizeWhitespace(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Split long text into overlapping chunks for better retrieval recall.
+ * Prefers paragraph / sentence boundaries over mid-word cuts.
+ */
+export function splitIntoChunks(
+  text: string,
+  maxChars = MAX_CHARS_PER_CHUNK,
+  overlap = CHUNK_OVERLAP,
+): string[] {
+  const cleaned = normalizeWhitespace(text);
+  if (!cleaned) return [];
+  if (cleaned.length <= maxChars) return [cleaned];
+
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < cleaned.length && chunks.length < MAX_CHUNKS_PER_SOURCE) {
+    let end = Math.min(start + maxChars, cleaned.length);
+    if (end < cleaned.length) {
+      const window = cleaned.slice(start, end);
+      const breakAt = Math.max(
+        window.lastIndexOf("\n\n"),
+        window.lastIndexOf("\n"),
+        window.lastIndexOf(". "),
+        window.lastIndexOf("; "),
+      );
+      if (breakAt > maxChars * 0.4) {
+        end = start + breakAt + 1;
+      }
+    }
+    const piece = cleaned.slice(start, end).trim();
+    if (piece) chunks.push(piece);
+    if (end >= cleaned.length) break;
+    start = Math.max(0, end - overlap);
+  }
+  return chunks;
+}
+
+export type ChunkSourceType =
+  | "message"
+  | "document_ocr"
+  | "document_metrics"
+  | "document_summary";
 
 export async function embedText(text: string): Promise<number[] | null> {
   const trimmed = text.trim();
@@ -268,21 +324,154 @@ export async function saveBusinessAdvisorMessage(input: {
   return message;
 }
 
-async function indexMessageEmbedding(message: BusinessAdvisorMessage): Promise<void> {
-  const embedding = await embedText(message.content);
-  if (!embedding) return;
+async function insertChunkRows(params: {
+  workspaceId: number;
+  messageId: number | null;
+  documentId: number | null;
+  sourceType: ChunkSourceType;
+  texts: string[];
+}): Promise<number> {
+  const { workspaceId, messageId, documentId, sourceType, texts } = params;
+  let inserted = 0;
+  for (const text of texts) {
+    const embedding = await embedText(text);
+    if (!embedding) continue;
+    await db.insert(businessAdvisorChunksTable).values({
+      workspaceId,
+      messageId,
+      documentId,
+      sourceType,
+      chunkText: text,
+      embedding,
+    });
+    inserted += 1;
+  }
+  return inserted;
+}
 
-  await db.insert(businessAdvisorChunksTable).values({
+async function indexMessageEmbedding(message: BusinessAdvisorMessage): Promise<void> {
+  const texts = splitIntoChunks(message.content);
+  if (texts.length === 0) return;
+
+  await db
+    .delete(businessAdvisorChunksTable)
+    .where(and(
+      eq(businessAdvisorChunksTable.workspaceId, message.workspaceId),
+      eq(businessAdvisorChunksTable.messageId, message.id),
+    ));
+
+  await insertChunkRows({
     workspaceId: message.workspaceId,
     messageId: message.id,
-    chunkText: message.content.slice(0, 4000),
-    embedding,
+    documentId: message.documentId ?? null,
+    sourceType: "message",
+    texts,
   });
+}
+
+/**
+ * Replace all vector chunks for a document (OCR text, metric summary, narrative).
+ */
+export async function indexDocumentChunks(params: {
+  workspaceId: number;
+  documentId: number;
+  ocrText?: string | null;
+  metricsSummary?: string | null;
+  documentSummary?: string | null;
+}): Promise<{ ocr: number; metrics: number; summary: number }> {
+  const { workspaceId, documentId, ocrText, metricsSummary, documentSummary } = params;
+  const counts = { ocr: 0, metrics: 0, summary: 0 };
+
+  await db
+    .delete(businessAdvisorChunksTable)
+    .where(and(
+      eq(businessAdvisorChunksTable.workspaceId, workspaceId),
+      eq(businessAdvisorChunksTable.documentId, documentId),
+    ));
+
+  if (ocrText?.trim()) {
+    counts.ocr = await insertChunkRows({
+      workspaceId,
+      messageId: null,
+      documentId,
+      sourceType: "document_ocr",
+      texts: splitIntoChunks(ocrText),
+    });
+  }
+  if (metricsSummary?.trim()) {
+    counts.metrics = await insertChunkRows({
+      workspaceId,
+      messageId: null,
+      documentId,
+      sourceType: "document_metrics",
+      texts: splitIntoChunks(metricsSummary, 1200, 100),
+    });
+  }
+  if (documentSummary?.trim()) {
+    counts.summary = await insertChunkRows({
+      workspaceId,
+      messageId: null,
+      documentId,
+      sourceType: "document_summary",
+      texts: splitIntoChunks(documentSummary, 1200, 100),
+    });
+  }
+
+  return counts;
+}
+
+/**
+ * Build a compact, retrieval-friendly summary of metric facts for a document.
+ */
+export function buildMetricsSummaryText(params: {
+  filename: string;
+  reportType: string;
+  periodStart: Date | string | null;
+  periodEnd: Date | string | null;
+  facts: Array<{
+    metricName: string;
+    metricValue: number;
+    currency?: string | null;
+    asin?: string | null;
+    sku?: string | null;
+    metricDate?: Date | string | null;
+  }>;
+}): string {
+  const { filename, reportType, periodStart, periodEnd, facts } = params;
+  if (facts.length === 0) return "";
+
+  const fmt = (d: Date | string | null) => {
+    if (!d) return null;
+    const iso = d instanceof Date ? d.toISOString() : String(d);
+    return iso.slice(0, 10);
+  };
+
+  const header = [
+    `Document metrics from ${filename}`,
+    `report=${reportType}`,
+    periodStart || periodEnd ? `range=${fmt(periodStart) || "?"} to ${fmt(periodEnd) || "?"}` : null,
+    `${facts.length} facts`,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
+  const lines = facts.slice(0, 80).map((f) => {
+    const money = f.currency ? ` ${f.currency}` : "";
+    const product = [f.asin && `ASIN ${f.asin}`, f.sku && `SKU ${f.sku}`]
+      .filter(Boolean)
+      .join(" ");
+    const when = f.metricDate ? ` @ ${fmt(f.metricDate)}` : "";
+    return `- ${f.metricName}: ${f.metricValue}${money}${when}${product ? ` (${product})` : ""}`;
+  });
+
+  return [header, ...lines].join("\n");
 }
 
 export type SimilarChunk = {
   id: number;
-  messageId: number;
+  messageId: number | null;
+  documentId: number | null;
+  sourceType: string;
   chunkText: string;
   distance: number;
 };
@@ -291,35 +480,70 @@ export type SimilarChunk = {
 export async function retrieveSimilarWorkspaceChunks(
   workspaceId: number,
   query: string,
-  limit = 5,
+  limit = 8,
 ): Promise<SimilarChunk[]> {
   const embedding = await embedText(query);
   if (!embedding) return [];
 
+  const fetchLimit = Math.min(Math.max(limit * 3, 12), 40);
   // Embedding values are floats from the API — safe to inline as a vector literal.
   const vectorSql = sql.raw(`'[${embedding.map((n) => Number(n)).join(",")}]'::vector`);
   const result = await db.execute(sql`
     SELECT
       id,
       message_id,
+      document_id,
+      source_type,
       chunk_text,
       (embedding <=> ${vectorSql}) AS distance
     FROM business_advisor_chunks
     WHERE workspace_id = ${workspaceId}
       AND embedding IS NOT NULL
     ORDER BY embedding <=> ${vectorSql}
-    LIMIT ${limit}
+    LIMIT ${fetchLimit}
   `);
 
   const list = (result as { rows?: Array<Record<string, unknown>> }).rows
     ?? (Array.isArray(result) ? result as Array<Record<string, unknown>> : []);
 
-  return list.map((r) => ({
-    id: Number(r.id),
-    messageId: Number(r.message_id),
-    chunkText: String(r.chunk_text ?? ""),
-    distance: Number(r.distance),
-  }));
+  const seen = new Set<string>();
+  const out: SimilarChunk[] = [];
+  for (const r of list) {
+    const distance = Number(r.distance);
+    if (!Number.isFinite(distance) || distance > MAX_RETRIEVE_DISTANCE) continue;
+    const chunkText = String(r.chunk_text ?? "");
+    const dedupeKey = normalizeWhitespace(chunkText).slice(0, 240).toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push({
+      id: Number(r.id),
+      messageId: r.message_id == null ? null : Number(r.message_id),
+      documentId: r.document_id == null ? null : Number(r.document_id),
+      sourceType: String(r.source_type ?? "message"),
+      chunkText,
+      distance,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Format retrieved chunks for prompts / debugging. */
+export function formatChunksForPrompt(chunks: SimilarChunk[]): string {
+  if (chunks.length === 0) return "";
+  return chunks
+    .map((c, i) => {
+      const origin =
+        c.sourceType === "document_metrics"
+          ? "metrics"
+          : c.sourceType === "document_ocr"
+            ? "document OCR"
+            : c.sourceType === "document_summary"
+              ? "document summary"
+              : "chat";
+      return `[Memory ${i + 1} · ${origin} · dist ${c.distance.toFixed(3)}]\n${c.chunkText}`;
+    })
+    .join("\n\n");
 }
 
 export async function deleteWorkspaceAdvisorChat(workspaceId: number): Promise<void> {
@@ -339,19 +563,29 @@ export async function buildAdvisorAckWithMemory(
   workspaceId: number,
   userText: string,
 ): Promise<{ reply: string; similar: SimilarChunk[] }> {
-  const similar = await retrieveSimilarWorkspaceChunks(workspaceId, userText, 3);
-  const relevant = similar.filter((s) => Number.isFinite(s.distance) && s.distance < 0.45);
+  const similar = await retrieveSimilarWorkspaceChunks(workspaceId, userText, 6);
+  const relevant = similar.filter((s) => Number.isFinite(s.distance) && s.distance < MAX_RETRIEVE_DISTANCE);
 
   if (relevant.length === 0) {
     return {
       similar,
       reply:
-        "Got it. I saved this in your workspace chat memory. Attach an Excel/CSV Amazon ads or sales report when you want KPI facts extracted.",
+        "Got it. I saved this in your workspace chat memory. Attach Excel/CSV Amazon ads or sales reports — or PDF/image screenshots for OCR — when you want KPI facts extracted.",
     };
   }
 
   const snippets = relevant
-    .map((s) => `• ${s.chunkText.slice(0, 160)}${s.chunkText.length > 160 ? "…" : ""}`)
+    .map((s) => {
+      const tag =
+        s.sourceType === "document_metrics"
+          ? "metrics"
+          : s.sourceType === "document_ocr"
+            ? "OCR"
+            : s.sourceType === "document_summary"
+              ? "doc"
+              : "chat";
+      return `• [${tag}] ${s.chunkText.slice(0, 160)}${s.chunkText.length > 160 ? "…" : ""}`;
+    })
     .join("\n");
 
   return {
@@ -359,7 +593,7 @@ export async function buildAdvisorAckWithMemory(
     reply:
       "Saved to this workspace’s memory. Related notes from earlier in this workspace only:\n"
       + `${snippets}\n\n`
-      + "Attach Excel/CSV reports anytime to extract metrics.",
+      + "Attach Excel/CSV/PDF/image reports anytime to extract metrics.",
   };
 }
 

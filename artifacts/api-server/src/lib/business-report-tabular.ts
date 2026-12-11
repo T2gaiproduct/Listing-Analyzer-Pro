@@ -107,6 +107,15 @@ async function parseWorkbook(buffer: Buffer): Promise<TabularSheet[]> {
   return sheets;
 }
 
+/** Parse OCR/PDF-extracted pipe/tab/CSV text into tabular sheets. */
+export function loadTabularSheetsFromText(
+  text: string,
+  sheetName = "OCR",
+): TabularSheet {
+  const sheet = parseCsv(text);
+  return { ...sheet, name: sheetName };
+}
+
 export async function loadTabularSheets(
   buffer: Buffer,
   filename: string,
@@ -115,7 +124,7 @@ export async function loadTabularSheets(
   if (lower.endsWith(".pdf")) {
     return {
       sheets: [],
-      error: "PDF business reports are not supported in P0. Upload CSV or XLSX.",
+      error: "PDF binary parse is handled via text extraction / OCR upstream.",
     };
   }
   if (lower.endsWith(".csv") || lower.endsWith(".txt")) {

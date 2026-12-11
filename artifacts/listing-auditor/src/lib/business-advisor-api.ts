@@ -286,7 +286,14 @@ export async function postBusinessAdvisorMessage(
   return fetchJson<{
     message: BusinessAdvisorChatMessage;
     assistantMessage: BusinessAdvisorChatMessage | null;
-    similar: Array<{ id: number; messageId: number; chunkText: string; distance: number }>;
+    similar: Array<{
+      id: number;
+      messageId: number | null;
+      documentId?: number | null;
+      sourceType?: string;
+      chunkText: string;
+      distance: number;
+    }>;
     chat: BusinessAdvisorChat | null;
     workspaceId: number;
   }>(`${basePath}/api/workspaces/${workspaceId}/business-advisor/messages`, {

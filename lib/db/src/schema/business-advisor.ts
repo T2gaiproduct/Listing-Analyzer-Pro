@@ -266,15 +266,21 @@ export const businessAdvisorMessagesTable = pgTable(
 );
 
 /**
- * Workspace-scoped semantic memory for chat messages (pgvector).
+ * Workspace-scoped semantic memory (pgvector).
  * Never query without workspace_id — tenant boundary for RAG.
+ * Chunks may come from chat messages or processed documents (OCR / metrics).
  */
 export const businessAdvisorChunksTable = pgTable(
   "business_advisor_chunks",
   {
     id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id").notNull(),
-    messageId: integer("message_id").notNull(),
+    /** Null for document-sourced chunks. */
+    messageId: integer("message_id"),
+    /** Null for chat-message chunks. */
+    documentId: integer("document_id"),
+    /** message | document_ocr | document_metrics | document_summary */
+    sourceType: text("source_type").notNull().default("message"),
     chunkText: text("chunk_text").notNull(),
     embedding: vector("embedding", { dimensions: BUSINESS_ADVISOR_EMBEDDING_DIMENSIONS }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -282,6 +288,8 @@ export const businessAdvisorChunksTable = pgTable(
   (t) => ({
     workspaceIdx: index("business_advisor_chunks_workspace_idx").on(t.workspaceId),
     messageIdx: index("business_advisor_chunks_message_idx").on(t.messageId),
+    documentIdx: index("business_advisor_chunks_document_idx").on(t.documentId),
+    sourceIdx: index("business_advisor_chunks_source_idx").on(t.workspaceId, t.sourceType),
   }),
 );
 
