@@ -375,7 +375,95 @@ function pushAmazonImageUrl(urls: string[], seen: Set<string>, raw: string | und
   urls.push(src);
 }
 
-function isAmazonVideoThumbnailElement($: cheerio.CheerioAPI, el: cheerio.Element): boolean {
+/** Amazon PDP widgets that show other products' images — never treat these as this listing's gallery. */
+const AMAZON_NON_GALLERY_ANCESTOR_SELECTORS = [
+  "#sims-consolidated",
+  "#purchase-sims-feature",
+  "#similarities",
+  "#sp_detail",
+  "#sp_phoneapp",
+  "#HLCXComparisonWidget",
+  "#va-related-videos",
+  "#sponsoredProducts2",
+  "#sponsoredProducts",
+  "[data-cel-widget*='sponsored']",
+  "[data-cel-widget*='desktop-sims']",
+  "[data-cel-widget*='detail-sims']",
+  ".sp_offerVertical",
+  "#comparison_table",
+  "#cm_cr_dp_d_rating_histogram",
+].join(", ");
+
+const AMAZON_GALLERY_CONTAINER_SELECTORS = [
+  "#imageBlock",
+  "#imageBlock_feature_div",
+  "#imageBlockNew",
+  "#altImages",
+  "#main-image-container",
+  "#ivImagesTab",
+  "#imgTagWrapperId",
+  "#main-image",
+].join(", ");
+
+const AMAZON_GALLERY_JSON_MARKERS = [
+  '"colorImages"',
+  "'colorImages'",
+  '"imageGalleryData"',
+  '"ImageBlockATF"',
+  '"landingImageColor"',
+  '"mobileImageBlock"',
+] as const;
+
+function htmlSnippetsAroundAmazonGalleryJson(html: string, maxSlice = 100_000): string {
+  const parts: string[] = [];
+  for (const marker of AMAZON_GALLERY_JSON_MARKERS) {
+    let start = 0;
+    while (start < html.length) {
+      const pos = html.indexOf(marker, start);
+      if (pos === -1) break;
+      parts.push(html.slice(Math.max(0, pos - 400), pos + maxSlice));
+      start = pos + marker.length;
+    }
+  }
+  return parts.join("\n");
+}
+
+function serializedAmazonGalleryDom($: cheerio.CheerioAPI): string {
+  const chunks: string[] = [];
+  $(AMAZON_GALLERY_CONTAINER_SELECTORS).each((_, el) => {
+    const piece = $.html(el);
+    if (piece) chunks.push(piece);
+  });
+  return chunks.join("\n");
+}
+
+function amazonRecommendationsRegionStart(html: string): number {
+  const match = html.search(
+    /sims-consolidated|purchase-sims-feature|sp_detail|"sp_phone_detail"|similarities_feature_div|sponsoredProducts2/i,
+  );
+  return match < 0 ? html.length : match;
+}
+
+function amazonUrlAppearsBeforeRecommendations(html: string, url: string): boolean {
+  const recStart = amazonRecommendationsRegionStart(html);
+  const needle = url.replace(/^https?:/i, "");
+  const pos = html.indexOf(needle);
+  if (pos < 0) {
+    const enc = needle.replace(/\//g, "\\/");
+    const escPos = html.indexOf(enc);
+    if (escPos < 0) return false;
+    return escPos < recStart;
+  }
+  return pos < recStart;
+}
+
+function isAmazonNonGalleryImage($: cheerio.CheerioAPI, el: any): boolean {
+  const node = $(el);
+  if (node.closest(AMAZON_GALLERY_CONTAINER_SELECTORS).length > 0) return false;
+  return node.closest(AMAZON_NON_GALLERY_ANCESTOR_SELECTORS).length > 0;
+}
+
+function isAmazonVideoThumbnailElement($: cheerio.CheerioAPI, el: any): boolean {
   const node = $(el);
   const selfClass = `${node.attr("class") || ""} ${node.attr("id") || ""}`;
   if (/video/i.test(selfClass)) return true;
@@ -404,62 +492,73 @@ function isAmazonVideoThumbnailElement($: cheerio.CheerioAPI, el: cheerio.Elemen
  * or data-a-dynamic-image. Prefer higher-res URLs when ranking.
  * Product still images only — never video files or video thumbnails.
  */
-function extractAmazonImageUrls(html: string, $: cheerio.CheerioAPI): string[] {
-  const imageUrls: string[] = [];
-  const seenUrls = new Set<string>();
-
+function collectAmazonUrlsFromScriptBlob(
+  blob: string,
+  imageUrls: string[],
+  seenUrls: Set<string>,
+  maxUrls = 20,
+): void {
   const collectQuotedUrl = (key: string) => {
-    // Match https or protocol-relative //m.media-amazon.com…
     const re = new RegExp(
       `"${key}"\\s*:\\s*"(https?:\\\\?/\\\\?/[^"]+|\\\\?/\\\\?/m\\.media-amazon\\.com[^"]+)"`,
       "gi",
     );
     let match: RegExpExecArray | null;
-    while ((match = re.exec(html)) !== null) {
+    while ((match = re.exec(blob)) !== null) {
       pushAmazonImageUrl(imageUrls, seenUrls, match[1]);
-      if (imageUrls.length >= 16) break;
+      if (imageUrls.length >= maxUrls) break;
     }
   };
 
-  // Prefer hiRes / large / mainUrl from colorImages — do NOT collect generic "url"
-  // (video block objects also expose "url" pointing at mp4/m3u8).
-  for (const key of ["hiRes", "large", "mainUrl", "thumb", "physicalId", "lowRes"]) {
+  for (const key of ["hiRes", "large", "mainUrl", "thumb", "lowRes"]) {
     collectQuotedUrl(key);
+    if (imageUrls.length >= maxUrls) return;
   }
 
-  // colorImages / imageGalleryData / ImageBlockATF style objects sometimes escape slashes.
-  // Limit to /images/I/ product assets (not /images/S/vse- video posters).
-  const escapedHttps = html.match(
+  const escapedHttps = blob.match(
     /https?:\\\/\\\/(?:m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|images-eu\.ssl-images-amazon\.com)\\\/images\\\/I\\\/[^"\\]+/g,
   ) || [];
-  for (const raw of escapedHttps.slice(0, 20)) {
+  for (const raw of escapedHttps.slice(0, maxUrls)) {
     pushAmazonImageUrl(imageUrls, seenUrls, raw.replace(/\\\//g, "/"));
   }
 
-  // Unescaped media-amazon product image paths embedded in scripts.
-  const plainMedia = html.match(
+  const plainMedia = blob.match(
     /https?:\/\/m\.media-amazon\.com\/images\/I\/[A-Za-z0-9._%-]+\.(?:jpg|jpeg|png|webp)/gi,
   ) || [];
-  for (const raw of plainMedia.slice(0, 20)) {
+  for (const raw of plainMedia.slice(0, maxUrls)) {
     pushAmazonImageUrl(imageUrls, seenUrls, raw);
   }
+}
 
-  $(
-    [
-      "img[data-old-hires]",
-      "img[data-a-dynamic-image]",
-      "#landingImage",
-      "#imgBlkFront",
-      "#main-image",
-      "#altImages img",
-      "#imageBlock img",
-      "#imageBlockNew img",
-      "#ivLargeImage img",
-      "#imgTagWrapperId img",
-      "img[data-a-hires]",
-    ].join(", "),
-  ).each((_, el) => {
+function extractAmazonImageUrls(html: string, $: cheerio.CheerioAPI): string[] {
+  const imageUrls: string[] = [];
+  const seenUrls = new Set<string>();
+
+  // Only read gallery JSON / scripts from the main image block — not sponsored carousels.
+  const galleryScriptBlob = [
+    htmlSnippetsAroundAmazonGalleryJson(html),
+    serializedAmazonGalleryDom($),
+  ].join("\n");
+  collectAmazonUrlsFromScriptBlob(galleryScriptBlob, imageUrls, seenUrls, 20);
+
+  const galleryImgSelector = [
+    "#landingImage",
+    "#imgBlkFront",
+    "#main-image",
+    "#altImages img",
+    "#imageBlock img",
+    "#imageBlockNew img",
+    "#ivLargeImage img",
+    "#imgTagWrapperId img",
+    "#ivImagesTab img",
+    `${AMAZON_GALLERY_CONTAINER_SELECTORS} img[data-old-hires]`,
+    `${AMAZON_GALLERY_CONTAINER_SELECTORS} img[data-a-dynamic-image]`,
+    `${AMAZON_GALLERY_CONTAINER_SELECTORS} img[data-a-hires]`,
+  ].join(", ");
+
+  $(galleryImgSelector).each((_, el) => {
     if (isAmazonVideoThumbnailElement($, el)) return;
+    if (isAmazonNonGalleryImage($, el)) return;
     pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-old-hires"));
     pushAmazonImageUrl(imageUrls, seenUrls, $(el).attr("data-a-hires"));
     const dynamic = $(el).attr("data-a-dynamic-image");
@@ -480,6 +579,18 @@ function extractAmazonImageUrls(html: string, $: cheerio.CheerioAPI): string[] {
   // og:image is a reliable main-shot fallback when the gallery JSON is stripped.
   pushAmazonImageUrl(imageUrls, seenUrls, $('meta[property="og:image"]').attr("content"));
   pushAmazonImageUrl(imageUrls, seenUrls, $('meta[name="twitter:image"]').attr("content"));
+
+  // Last resort: page-wide URLs only if they appear before Amazon "similar items" widgets.
+  if (imageUrls.length < 2) {
+    const fallbackUrls: string[] = [];
+    const fallbackSeen = new Set<string>();
+    collectAmazonUrlsFromScriptBlob(html, fallbackUrls, fallbackSeen, 40);
+    for (const url of fallbackUrls) {
+      if (!amazonUrlAppearsBeforeRecommendations(html, url)) continue;
+      pushAmazonImageUrl(imageUrls, seenUrls, url);
+      if (imageUrls.length >= 15) break;
+    }
+  }
 
   // Prefer fuller-size media URLs (_SL1500_ etc.) over tiny thumbs (_SY300_).
   // Bare _AC_.jpg tiles often sit next to video — keep them only as last-resort.
@@ -507,6 +618,11 @@ function extractAmazonImageUrls(html: string, $: cheerio.CheerioAPI): string[] {
   const gallery = ordered.filter((url) => score(url) >= 2);
   // Prefer real gallery sizes; only fall back to weaker thumbs if nothing better exists.
   return (gallery.length > 0 ? gallery : ordered).slice(0, 15);
+}
+
+/** Unit tests: extract gallery image URLs from Amazon PDP HTML without network fetch. */
+export function extractAmazonProductImageUrlsFromHtml(html: string): string[] {
+  return extractAmazonImageUrls(html, cheerio.load(html));
 }
 
 function parseAmazonHtml(html: string, asin: string): FetchedListing {

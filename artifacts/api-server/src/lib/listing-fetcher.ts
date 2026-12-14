@@ -530,6 +530,101 @@ function uniqueUrls(urls: string[]): string[] {
   return out;
 }
 
+const LISTING_NON_PRODUCT_ANCESTOR_SELECTORS = [
+  "header",
+  "footer",
+  "nav",
+  "[class*='recommend']",
+  "[class*='related']",
+  "[class*='similar']",
+  "[class*='sponsored']",
+  "[class*='cross-sell']",
+  "[class*='upsell']",
+  "[data-testid*='recommend']",
+  "[data-testid*='sponsored']",
+  ".products-related",
+  ".related-products",
+].join(", ");
+
+function isInsideNonProductWidget($: cheerio.CheerioAPI, el: any): boolean {
+  return $(el).closest(LISTING_NON_PRODUCT_ANCESTOR_SELECTORS).length > 0;
+}
+
+function collectGalleryImagesFromSelectors(
+  $: cheerio.CheerioAPI,
+  pageUrl: string,
+  selectors: string[],
+  max = 12,
+): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const selector of selectors) {
+    $(selector).each((_, el) => {
+      if (isInsideNonProductWidget($, el)) return;
+      const src = $(el).attr("data-src")
+        || $(el).attr("data-zoom-image")
+        || $(el).attr("data-image")
+        || $(el).attr("data-carousel-image")
+        || $(el).attr("data-srcset")?.split(/\s+/)[0]
+        || $(el).attr("src")
+        || "";
+      const normalized = normalizeImageUrl(src, pageUrl);
+      if (!normalized || seen.has(normalized)) return;
+      if (/sprite|icon|logo|badge|placeholder|1x1|pixel/i.test(normalized)) return;
+      seen.add(normalized);
+      urls.push(normalized);
+    });
+    if (urls.length >= max) break;
+  }
+  return urls.slice(0, max);
+}
+
+function jsonLdProductScore(product: JsonLdNode, pageUrl: string): number {
+  let score = 0;
+  const urlField = asString(product.url) ?? asString(product["@id"]);
+  if (urlField) {
+    try {
+      const parsed = new URL(urlField, pageUrl);
+      const page = new URL(pageUrl);
+      if (parsed.pathname === page.pathname) score += 4;
+      else if (page.pathname.includes(parsed.pathname.replace(/^\//, "")) || parsed.pathname.includes(page.pathname)) {
+        score += 2;
+      }
+    } catch {
+      if (pageUrl.includes(urlField)) score += 1;
+    }
+  }
+  const sku = asString(product.sku);
+  if (sku && pageUrl.toLowerCase().includes(sku.toLowerCase())) score += 2;
+  const images = asStringArray(product.image);
+  if (images.length > 0) score += 1;
+  const name = asString(product.name);
+  if (name && name.length > 3) score += 1;
+  return score;
+}
+
+function pickPrimaryJsonLdProduct(products: JsonLdNode[], pageUrl: string): JsonLdNode | null {
+  if (products.length === 0) return null;
+  let best = products[0];
+  let bestScore = jsonLdProductScore(best, pageUrl);
+  for (const product of products.slice(1)) {
+    const s = jsonLdProductScore(product, pageUrl);
+    if (s > bestScore) {
+      best = product;
+      bestScore = s;
+    }
+  }
+  return best;
+}
+
+function pickListingImageUrls(partials: Array<Partial<FetchedListing>>): string[] {
+  for (const partial of [...partials].reverse()) {
+    const urls = partial.imageUrls?.filter(Boolean) ?? [];
+    if (urls.length > 0) return uniqueUrls(urls).slice(0, 9);
+  }
+  return [];
+}
+
 function attributesFromJsonLd(product: JsonLdNode): FetchedListingAttribute[] {
   const rows: FetchedListingAttribute[] = [];
   const push = (attribute: string, value: string) => {
@@ -629,6 +724,14 @@ function parsePlatformSpecific(
       const text = $(el).text().trim();
       if (text.length > 10) partial.bulletPoints = [...(partial.bulletPoints ?? []), text];
     });
+    const walmartImages = collectGalleryImagesFromSelectors($, pageUrl, [
+      '[data-testid="hero-image"] img',
+      '[data-testid="media-thumbnail"] img',
+      ".prod-hero-image img",
+      "[data-testid='vertical-hero-carousel'] img",
+      ".hover-zoom-hero-image img",
+    ]);
+    if (walmartImages.length > 0) partial.imageUrls = walmartImages;
   }
 
   if (platform === "ebay") {
@@ -654,6 +757,14 @@ function parsePlatformSpecific(
       }
     });
     partial.attributes = ebayAttrs.slice(0, 40);
+    const ebayImages = collectGalleryImagesFromSelectors($, pageUrl, [
+      ".ux-image-carousel-item img",
+      "[data-testid='ux-image-carousel'] img",
+      ".ux-image-filmstrip img",
+      ".ux-image-grid img",
+      "#PicturePanel img",
+    ]);
+    if (ebayImages.length > 0) partial.imageUrls = ebayImages;
   }
 
   if (platform === "etsy") {
@@ -665,6 +776,13 @@ function parsePlatformSpecific(
       const text = $(el).text().trim();
       if (text.length > 8) partial.bulletPoints = [...(partial.bulletPoints ?? []), text];
     });
+    const etsyImages = collectGalleryImagesFromSelectors($, pageUrl, [
+      "[data-carousel-image]",
+      "[data-image-index] img",
+      ".image-carousel-image img",
+      "#listing-page-image-carousel img",
+    ]);
+    if (etsyImages.length > 0) partial.imageUrls = etsyImages;
   }
 
   if (platform === "shopify" || platform === "woocommerce" || platform === "generic") {
@@ -689,23 +807,27 @@ function parsePlatformSpecific(
         partial.attributes = [...(partial.attributes ?? []), { attribute: "SKU", value: sku }];
       }
     }
+    const storeImages = collectGalleryImagesFromSelectors($, pageUrl, [
+      ".product__media img",
+      ".product-gallery img",
+      ".product-single__photo img",
+      ".woocommerce-product-gallery img",
+      "[data-product-image] img",
+      ".product-images img",
+      ".product-main-image img",
+    ]);
+    if (storeImages.length > 0) partial.imageUrls = storeImages;
   }
 
   if ((partial.imageUrls?.length ?? 0) === 0) {
     const ogImages = parseOpenGraph($, pageUrl).imageUrls ?? [];
-    const galleryImages: string[] = [];
-    $("img[src], img[data-src]").each((_, el) => {
-      const src = $(el).attr("data-src") || $(el).attr("src") || "";
-      const normalized = normalizeImageUrl(src, pageUrl);
-      if (
-        normalized
-        && !normalized.includes("sprite")
-        && !normalized.includes("icon")
-        && (normalized.includes("product") || normalized.includes("listing") || normalized.includes("image"))
-      ) {
-        galleryImages.push(normalized);
-      }
-    });
+    const galleryImages = collectGalleryImagesFromSelectors($, pageUrl, [
+      "[itemprop='image']",
+      "main img[src]",
+      ".product img[src]",
+      ".product-gallery img",
+      "#product-images img",
+    ], 9);
     partial.imageUrls = uniqueUrls([...ogImages, ...galleryImages]).slice(0, 9);
   }
 
@@ -749,7 +871,9 @@ function mergeListing(
     if (partial.category && !merged.category) merged.category = partial.category;
     if (partial.price && !merged.price) merged.price = partial.price;
     if (partial.rating && !merged.rating) merged.rating = partial.rating;
-    merged.imageUrls = uniqueUrls([...(merged.imageUrls ?? []), ...(partial.imageUrls ?? [])]).slice(0, 9);
+    if ((partial.imageUrls?.length ?? 0) > 0) {
+      merged.imageUrls = partial.imageUrls;
+    }
     merged.bulletPoints = [...(merged.bulletPoints ?? []), ...(partial.bulletPoints ?? [])]
       .filter((item, index, arr) => arr.indexOf(item) === index)
       .slice(0, 7);
@@ -773,6 +897,7 @@ function mergeListing(
   }
 
   const productName = title.split(/[|\-–—,]/)[0]?.trim() || title.slice(0, 60);
+  const imageUrls = pickListingImageUrls(partials);
 
   return {
     productName,
@@ -780,7 +905,7 @@ function mergeListing(
     category: merged.category ?? null,
     title,
     bulletPoints,
-    imageUrls: merged.imageUrls ?? [],
+    imageUrls,
     targetKeywords: extractKeywordsFromListing(title, bulletPoints),
     description: merged.description ?? null,
     price: merged.price ?? null,
@@ -873,8 +998,9 @@ async function fetchNonAmazonListing(
     const $ = cheerio.load(html);
 
     const jsonLdProducts = readJsonLdProducts(html);
-    const jsonLdPartial = jsonLdProducts.length > 0
-      ? parseFromJsonLd(jsonLdProducts[0], finalUrl)
+    const primaryProduct = pickPrimaryJsonLdProduct(jsonLdProducts, finalUrl);
+    const jsonLdPartial = primaryProduct
+      ? parseFromJsonLd(primaryProduct, finalUrl)
       : {};
 
     const ogPartial = parseOpenGraph($, finalUrl);
