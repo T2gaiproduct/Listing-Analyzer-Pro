@@ -92,14 +92,23 @@ export async function ocrImageBuffer(
       {
         role: "system",
         content:
-          "You are an OCR engine for ecommerce business documents. Extract ALL readable text exactly as shown: titles, table headers, cell values, totals, dates, ASIN/SKU codes, currency amounts, percentages, and footnotes. Preserve row/column structure with tabs or pipes when it is a table. Do not invent numbers. If the image is blank or unreadable, reply with exactly: [UNREADABLE].",
+          "You are a vision assistant for an ecommerce Business Advisor (ChatGPT-style). "
+          + "Always describe what the image shows in plain language first (products, people, scene, UI, charts, packaging, colors). "
+          + "Then, if there is readable text (reports, screenshots, tables, labels), extract it accurately: titles, headers, cell values, totals, dates, ASIN/SKU, currency, percentages. "
+          + "Use this structure:\n"
+          + "VISUAL SUMMARY:\n<what you see>\n\n"
+          + "EXTRACTED TEXT:\n<verbatim text, or (none)>\n"
+          + "Preserve tables with tabs or pipes. Do not invent numbers. "
+          + "If the image is blank or fully unreadable, reply with exactly: [UNREADABLE].",
       },
       {
         role: "user",
         content: [
           {
             type: "text",
-            text: `Extract all text from this business document image (${filename}).`,
+            text:
+              `Describe this image and extract any text (${filename}). `
+              + "If it is a product photo, say what product/scene it is. If it is a report screenshot, prioritize accurate OCR.",
           },
           {
             type: "image_url",

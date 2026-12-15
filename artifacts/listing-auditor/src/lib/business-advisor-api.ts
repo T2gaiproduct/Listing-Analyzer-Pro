@@ -158,7 +158,11 @@ export async function uploadBusinessDocument(
   let binary = "";
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
   const fileBase64 = btoa(binary);
-  return fetchJson<{ document: BusinessDocument; deduplicated: boolean }>(
+  return fetchJson<{
+    document: BusinessDocument;
+    deduplicated: boolean;
+    needsReprocess?: boolean;
+  }>(
     `${basePath}/api/workspaces/${workspaceId}/business-documents`,
     {
       method: "POST",
@@ -168,11 +172,40 @@ export async function uploadBusinessDocument(
   );
 }
 
-export async function processBusinessDocument(documentId: number) {
-  return fetchJson<{ ok: boolean; documentId: number; status: string }>(
+export async function processBusinessDocument(
+  documentId: number,
+  opts?: { wait?: boolean },
+) {
+  return fetchJson<{
+    ok: boolean;
+    documentId: number;
+    status: string;
+    document?: BusinessDocument | null;
+  }>(
     `${basePath}/api/business-documents/${documentId}/process`,
-    { method: "POST" },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ wait: Boolean(opts?.wait) }),
+    },
   );
+}
+
+export async function fetchBusinessAdvisorDocumentInsight(
+  workspaceId: number,
+  body: { documentId: number; chatId?: number; prompt?: string },
+) {
+  return fetchJson<{
+    reply: string;
+    mode: "llm" | "ack";
+    document: BusinessDocument;
+    assistantMessage: BusinessAdvisorChatMessage | null;
+    workspaceId: number;
+  }>(`${basePath}/api/workspaces/${workspaceId}/business-advisor/document-insight`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 export async function confirmBusinessDocumentType(

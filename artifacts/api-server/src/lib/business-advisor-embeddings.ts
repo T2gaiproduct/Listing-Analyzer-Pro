@@ -760,3 +760,141 @@ export async function assertMessageInWorkspace(
     .limit(1);
   return Boolean(row);
 }
+
+/** True when this document already has indexed OCR/summary/metrics chunks. */
+export async function documentHasIndexedAnalysis(
+  workspaceId: number,
+  documentId: number,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: businessAdvisorChunksTable.id })
+    .from(businessAdvisorChunksTable)
+    .where(and(
+      eq(businessAdvisorChunksTable.workspaceId, workspaceId),
+      eq(businessAdvisorChunksTable.documentId, documentId),
+      sql`${businessAdvisorChunksTable.sourceType} IN ('document_summary', 'document_ocr', 'document_metrics')`,
+    ))
+    .limit(1);
+  return Boolean(row);
+}
+
+async function loadDocumentAnalysisChunks(
+  workspaceId: number,
+  documentId: number,
+  limit = 8,
+): Promise<SimilarChunk[]> {
+  const rows = await db
+    .select({
+      id: businessAdvisorChunksTable.id,
+      messageId: businessAdvisorChunksTable.messageId,
+      documentId: businessAdvisorChunksTable.documentId,
+      sourceType: businessAdvisorChunksTable.sourceType,
+      chunkText: businessAdvisorChunksTable.chunkText,
+    })
+    .from(businessAdvisorChunksTable)
+    .where(and(
+      eq(businessAdvisorChunksTable.workspaceId, workspaceId),
+      eq(businessAdvisorChunksTable.documentId, documentId),
+      sql`${businessAdvisorChunksTable.sourceType} IN ('document_summary', 'document_ocr', 'document_metrics')`,
+    ))
+    .orderBy(desc(businessAdvisorChunksTable.id))
+    .limit(limit);
+
+  return rows.map((r) => ({
+    id: r.id,
+    messageId: r.messageId ?? null,
+    documentId: r.documentId ?? null,
+    sourceType: r.sourceType,
+    chunkText: r.chunkText,
+    distance: 0,
+  }));
+}
+
+/**
+ * ChatGPT-style insight for an uploaded document/image using indexed analysis chunks.
+ */
+export async function buildAdvisorDocumentInsightReply(params: {
+  workspaceId: number;
+  documentId: number;
+  fileName: string;
+  userPrompt?: string;
+  chatId?: number;
+}): Promise<{ reply: string; similar: SimilarChunk[]; mode: "llm" | "ack" }> {
+  const { workspaceId, documentId, fileName, userPrompt, chatId } = params;
+  const docChunks = await loadDocumentAnalysisChunks(workspaceId, documentId, 10);
+  const prompt =
+    (userPrompt?.trim() || `Analyze this uploaded file: ${fileName}`)
+    + `\n\n(Focus on document/image id ${documentId}: ${fileName})`;
+
+  const similarFromQuery = await retrieveSimilarWorkspaceChunks(workspaceId, prompt, 6);
+  const mergedMap = new Map<number, SimilarChunk>();
+  for (const c of [...docChunks, ...similarFromQuery]) {
+    if (!mergedMap.has(c.id)) mergedMap.set(c.id, c);
+  }
+  const similar = [...mergedMap.values()];
+  const memoryBlock = formatChunksForPrompt(
+    similar.filter((s) => s.documentId === documentId || s.sourceType.startsWith("document_")),
+  ) || formatChunksForPrompt(similar);
+
+  const goalsBlock = await loadWorkspaceGoalsSummary(workspaceId);
+  const recent = await loadRecentChatTurns(workspaceId, chatId, 6);
+
+  try {
+    const openai = await getOpenAIClient();
+    const system =
+      "You are Ecommerce Guru Business Advisor with vision-document understanding (ChatGPT-style). "
+      + "The user uploaded a file and wants to know what is in it and what to do next. "
+      + "Use the provided document analysis / OCR / visual summary. "
+      + "Clearly describe what the image or document contains, then give practical recommendations. "
+      + "Structure:\n1) What this file shows\n2) Key details / text found\n3) Recommendations (actionable)\n"
+      + "Do not invent facts not supported by the context. Do not mention checksums, deduplication, or internal processing.";
+
+    const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+      { role: "system", content: system },
+      {
+        role: "system",
+        content: [
+          goalsBlock ? `Workspace goals:\n${goalsBlock}` : "Workspace goals: (none set)",
+          memoryBlock
+            ? `Document / memory context:\n${memoryBlock}`
+            : `Document context: (not indexed yet for ${fileName})`,
+        ].join("\n\n"),
+      },
+    ];
+    for (const turn of recent) {
+      if (turn.role === "user" && turn.content.trim() === (userPrompt || "").trim()) continue;
+      messages.push({ role: turn.role, content: turn.content });
+    }
+    messages.push({ role: "user", content: prompt });
+
+    const response = await openai.chat.completions.create({
+      model: ADVISOR_CHAT_MODEL,
+      temperature: 0.3,
+      max_tokens: 1400,
+      messages,
+    });
+    const reply = response.choices[0]?.message?.content?.trim();
+    if (reply) return { reply, similar, mode: "llm" };
+  } catch (err) {
+    console.warn("[business-advisor] document insight LLM failed", err);
+  }
+
+  if (docChunks.length > 0) {
+    return {
+      similar: docChunks,
+      mode: "ack",
+      reply:
+        `Here’s what I already extracted from **${fileName}**:\n\n`
+        + docChunks.map((c) => c.chunkText.slice(0, 500)).join("\n\n")
+        + "\n\nAsk a follow-up if you want recommendations.",
+    };
+  }
+
+  return {
+    similar: [],
+    mode: "ack",
+    reply:
+      `I saved **${fileName}**, but I don’t have a visual/text analysis indexed yet. `
+      + "Please re-upload or ask me to analyze it again in a moment.",
+  };
+}

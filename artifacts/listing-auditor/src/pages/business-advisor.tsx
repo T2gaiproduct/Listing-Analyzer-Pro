@@ -41,6 +41,7 @@ import {
   createBusinessAdvisorChat,
   deleteBusinessAdvisorChat,
   fetchBusinessAdvisorChats,
+  fetchBusinessAdvisorDocumentInsight,
   fetchBusinessAdvisorMessages,
   fetchBusinessDocuments,
   fetchBusinessMetrics,
@@ -478,16 +479,10 @@ function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
   };
 }
 
-function assistantReplyForDocument(doc: BusinessDocument, deduplicated: boolean): {
+function assistantReplyForDocument(doc: BusinessDocument): {
   content: string;
   needsConfirm: boolean;
 } {
-  if (deduplicated) {
-    return {
-      content: `Reused an existing completed upload for **${doc.fileName}** (same checksum).`,
-      needsConfirm: false,
-    };
-  }
   if (doc.status === "needs_confirmation") {
     return {
       content:
@@ -502,24 +497,14 @@ function assistantReplyForDocument(doc: BusinessDocument, deduplicated: boolean)
       needsConfirm: false,
     };
   }
-  if (doc.status === "completed") {
-    const analyzed =
-      doc.errorMessage?.trim()
-      || (doc.reportType && doc.reportType !== "unknown"
-        ? `Processed as \`${doc.reportType}\`.`
-        : "Analyzed and indexed for chat retrieval.");
+  if (doc.status === "pending" || doc.status === "processing") {
     return {
-      content:
-        `Finished **${doc.fileName}**. ${analyzed}`
-        + (doc.classificationConfidence != null && doc.reportType !== "unknown"
-          ? ` Confidence ${(doc.classificationConfidence * 100).toFixed(0)}%.`
-          : "")
-        + " Ask me anything about this document.",
+      content: `Received **${doc.fileName}** — analyzing now…`,
       needsConfirm: false,
     };
   }
   return {
-    content: `Received **${doc.fileName}** — processing now…`,
+    content: `Finished analyzing **${doc.fileName}**. Ask me what it shows or what to improve.`,
     needsConfirm: false,
   };
 }
@@ -703,9 +688,11 @@ export default function BusinessAdvisorPage() {
       let changed = false;
       const next = prev.map((msg) => {
         if (!msg.documentId || msg.role !== "assistant") return msg;
+        // Do not overwrite LLM insight replies with processing status templates.
+        if (!msg.needsConfirm) return msg;
         const doc = docs.find((d) => d.id === msg.documentId);
         if (!doc || doc.status === "pending" || doc.status === "processing") return msg;
-        const refreshed = assistantReplyForDocument(doc, false);
+        const refreshed = assistantReplyForDocument(doc);
         if (refreshed.content === msg.content && refreshed.needsConfirm === msg.needsConfirm) return msg;
         changed = true;
         return { ...msg, content: refreshed.content, needsConfirm: refreshed.needsConfirm };
@@ -720,12 +707,13 @@ export default function BusinessAdvisorPage() {
   const uploadMutation = useMutation({
     mutationFn: async (file: File) => {
       const uploaded = await uploadBusinessDocument(workspaceId, file);
-      if (!uploaded.deduplicated) {
-        await processBusinessDocument(uploaded.document.id);
-        await new Promise((r) => setTimeout(r, 800));
-        const docs = (await fetchBusinessDocuments(workspaceId)).documents;
-        const latest = docs.find((d) => d.id === uploaded.document.id) ?? uploaded.document;
-        return { document: latest, deduplicated: false };
+      const shouldProcess = !uploaded.deduplicated || Boolean(uploaded.needsReprocess);
+      if (shouldProcess) {
+        const processed = await processBusinessDocument(uploaded.document.id, { wait: true });
+        const latest = processed.document
+          ?? (await fetchBusinessDocuments(workspaceId)).documents.find((d) => d.id === uploaded.document.id)
+          ?? uploaded.document;
+        return { document: latest, deduplicated: uploaded.deduplicated };
       }
       return uploaded;
     },
@@ -753,7 +741,7 @@ export default function BusinessAdvisorPage() {
       await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
       await queryClient.invalidateQueries({ queryKey: ["business-metrics", workspaceId] });
       if (result.document && activeChatId != null) {
-        const reply = assistantReplyForDocument(result.document, false);
+        const reply = assistantReplyForDocument(result.document);
         const saved = await postBusinessAdvisorMessage(workspaceId, {
           chatId: activeChatId,
           content: reply.content.replace(/\*\*/g, "").replace(/`/g, ""),
@@ -1104,26 +1092,48 @@ export default function BusinessAdvisorPage() {
             m.id === analyzingId
               ? {
                   ...m,
-                  analysisDetail: `Analyzing ${att.fileName} — extracting content and metrics…`,
+                  analysisDetail: `Analyzing ${att.fileName} — describing content and drafting recommendations…`,
                 }
               : m,
           ),
         );
         await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
-        const reply = assistantReplyForDocument(result.document, result.deduplicated);
-        const saved = await postBusinessAdvisorMessage(workspaceId, {
-          chatId,
-          content: reply.content.replace(/\*\*/g, "").replace(/`/g, ""),
-          role: "assistant",
-          documentId: result.document.id,
-          autoReply: false,
-          metadata: { needsConfirm: reply.needsConfirm },
-        });
-        insertBeforeAnalyzing({
-          ...fromPersisted(saved.message),
-          needsConfirm: reply.needsConfirm,
-          documentId: result.document.id,
-        });
+
+        if (result.document.status === "needs_confirmation" || result.document.status === "failed") {
+          const reply = assistantReplyForDocument(result.document);
+          const saved = await postBusinessAdvisorMessage(workspaceId, {
+            chatId,
+            content: reply.content.replace(/\*\*/g, "").replace(/`/g, ""),
+            role: "assistant",
+            documentId: result.document.id,
+            autoReply: false,
+            metadata: { needsConfirm: reply.needsConfirm },
+          });
+          insertBeforeAnalyzing({
+            ...fromPersisted(saved.message),
+            needsConfirm: reply.needsConfirm,
+            documentId: result.document.id,
+          });
+        } else {
+          const insight = await fetchBusinessAdvisorDocumentInsight(workspaceId, {
+            chatId,
+            documentId: result.document.id,
+            prompt: userContent,
+          });
+          if (insight.assistantMessage) {
+            insertBeforeAnalyzing(fromPersisted(insight.assistantMessage));
+          } else {
+            const saved = await postBusinessAdvisorMessage(workspaceId, {
+              chatId,
+              content: insight.reply,
+              role: "assistant",
+              documentId: result.document.id,
+              autoReply: false,
+              metadata: { insight: true, replyMode: insight.mode },
+            });
+            insertBeforeAnalyzing(fromPersisted(saved.message));
+          }
+        }
       } catch (err) {
         insertBeforeAnalyzing({
           id: crypto.randomUUID(),

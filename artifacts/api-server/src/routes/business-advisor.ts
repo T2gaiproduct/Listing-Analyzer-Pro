@@ -31,11 +31,14 @@ import {
 import {
   confirmBusinessDocumentReportType,
   enqueueBusinessDocumentProcessing,
+  processBusinessDocument as runBusinessDocumentProcessing,
 } from "../lib/business-document-processor.js";
 import {
+  buildAdvisorDocumentInsightReply,
   buildAdvisorRecommendationReply,
   createBusinessAdvisorChat,
   deleteBusinessAdvisorChat,
+  documentHasIndexedAnalysis,
   ensureLegacyMessagesHaveChat,
   getBusinessAdvisorChatInWorkspace,
   listBusinessAdvisorChats,
@@ -340,9 +343,11 @@ router.post(
       ))
       .limit(1);
     if (duplicate) {
+      const hasAnalysis = await documentHasIndexedAnalysis(workspaceId, duplicate.id);
       res.status(200).json({
         document: sanitizeDocument(duplicate),
         deduplicated: true,
+        needsReprocess: !hasAnalysis,
       });
       return;
     }
@@ -414,6 +419,24 @@ router.post(
       .update(businessDocumentsTable)
       .set({ status: "pending", updatedAt: new Date(), errorCode: null, errorMessage: null })
       .where(eq(businessDocumentsTable.id, documentId));
+
+    const wait = req.body?.wait === true || req.query.wait === "1" || req.query.wait === "true";
+    if (wait) {
+      await runBusinessDocumentProcessing(documentId);
+      const [fresh] = await db
+        .select()
+        .from(businessDocumentsTable)
+        .where(eq(businessDocumentsTable.id, documentId))
+        .limit(1);
+      res.json({
+        ok: true,
+        documentId,
+        status: fresh?.status ?? "completed",
+        document: fresh ? sanitizeDocument(fresh) : null,
+      });
+      return;
+    }
+
     enqueueBusinessDocumentProcessing(documentId);
     res.json({ ok: true, documentId, status: "queued" });
   },
@@ -651,6 +674,91 @@ router.get(
     const limit = req.query.limit ? Number(req.query.limit) : 100;
     const messages = await listBusinessAdvisorMessages(workspaceId, chatId, limit);
     res.json({ messages, chat, workspaceId });
+  },
+);
+
+router.post(
+  "/workspaces/:workspaceId/business-advisor/document-insight",
+  requireAuth,
+  requireWorkspaceParamAccess,
+  requireWorkspaceAction("business_advisor", "create"),
+  async (req, res): Promise<void> => {
+    const workspaceId = getWorkspaceCtx(req).workspaceId;
+    const userId = (req as AuthedRequest).userId;
+    const documentId = Number(req.body?.documentId);
+    const chatId = req.body?.chatId != null ? Number(req.body.chatId) : undefined;
+    const prompt = req.body?.prompt != null ? String(req.body.prompt) : undefined;
+    if (!documentId || Number.isNaN(documentId)) {
+      res.status(400).json({ error: "documentId is required" });
+      return;
+    }
+
+    const [doc] = await db
+      .select()
+      .from(businessDocumentsTable)
+      .where(and(
+        eq(businessDocumentsTable.id, documentId),
+        eq(businessDocumentsTable.workspaceId, workspaceId),
+      ))
+      .limit(1);
+    if (!doc) {
+      res.status(404).json({ error: "Document not found in this workspace" });
+      return;
+    }
+
+    let hasAnalysis = await documentHasIndexedAnalysis(workspaceId, documentId);
+    if (!hasAnalysis || doc.status !== "completed") {
+      await db
+        .update(businessDocumentsTable)
+        .set({ status: "pending", updatedAt: new Date(), errorCode: null, errorMessage: null })
+        .where(eq(businessDocumentsTable.id, documentId));
+      await runBusinessDocumentProcessing(documentId);
+      hasAnalysis = await documentHasIndexedAnalysis(workspaceId, documentId);
+    }
+
+    const [fresh] = await db
+      .select()
+      .from(businessDocumentsTable)
+      .where(eq(businessDocumentsTable.id, documentId))
+      .limit(1);
+
+    const built = await buildAdvisorDocumentInsightReply({
+      workspaceId,
+      documentId,
+      fileName: fresh?.fileName ?? doc.fileName,
+      userPrompt: prompt,
+      chatId: chatId && !Number.isNaN(chatId) ? chatId : undefined,
+    });
+
+    let assistantMessage = null;
+    if (chatId && !Number.isNaN(chatId)) {
+      const chat = await getBusinessAdvisorChatInWorkspace(chatId, workspaceId);
+      if (chat) {
+        assistantMessage = await saveBusinessAdvisorMessage({
+          workspaceId,
+          chatId,
+          userId,
+          role: "assistant",
+          content: built.reply,
+          documentId,
+          metadata: {
+            replyMode: built.mode,
+            similarChunkIds: built.similar.map((s) => s.id),
+            insight: true,
+          },
+          embed: true,
+        });
+      }
+    }
+
+    res.json({
+      reply: built.reply,
+      mode: built.mode,
+      similar: built.similar,
+      document: fresh ? sanitizeDocument(fresh) : sanitizeDocument(doc),
+      assistantMessage,
+      workspaceId,
+    });
   },
 );
 
