@@ -4,6 +4,7 @@ import {
   businessAdvisorChatsTable,
   businessAdvisorChunksTable,
   businessAdvisorMessagesTable,
+  businessGoalsTable,
   db,
   type BusinessAdvisorChat,
   type BusinessAdvisorMessage,
@@ -11,6 +12,7 @@ import {
 import { getOpenAIClient } from "./openai-client.js";
 
 const EMBEDDING_MODEL = "text-embedding-3-small";
+const ADVISOR_CHAT_MODEL = "gpt-4o-mini";
 const MAX_CHARS_PER_CHUNK = 1800;
 const CHUNK_OVERLAP = 200;
 const MAX_CHUNKS_PER_SOURCE = 40;
@@ -558,7 +560,7 @@ export async function deleteWorkspaceAdvisorChat(workspaceId: number): Promise<v
     .where(eq(businessAdvisorChatsTable.workspaceId, workspaceId));
 }
 
-/** Build a short assistant reply using same-workspace retrieved context when available. */
+/** Fallback ack when LLM advisor reply is unavailable. */
 export async function buildAdvisorAckWithMemory(
   workspaceId: number,
   userText: string,
@@ -595,6 +597,153 @@ export async function buildAdvisorAckWithMemory(
       + `${snippets}\n\n`
       + "Attach any document anytime — I’ll analyze it and retrieve the right chunks when you ask.",
   };
+}
+
+async function loadWorkspaceGoalsSummary(workspaceId: number): Promise<string> {
+  const goals = await db
+    .select({
+      goalType: businessGoalsTable.goalType,
+      targetValue: businessGoalsTable.targetValue,
+      targetPeriod: businessGoalsTable.targetPeriod,
+      status: businessGoalsTable.status,
+      notes: businessGoalsTable.notes,
+      priority: businessGoalsTable.priority,
+    })
+    .from(businessGoalsTable)
+    .where(eq(businessGoalsTable.workspaceId, workspaceId))
+    .orderBy(desc(businessGoalsTable.priority), desc(businessGoalsTable.id))
+    .limit(12);
+
+  if (goals.length === 0) return "";
+  return goals
+    .map((g) => {
+      const target = g.targetValue != null ? ` target=${g.targetValue}` : "";
+      const period = g.targetPeriod ? ` period=${g.targetPeriod}` : "";
+      const notes = g.notes?.trim() ? ` notes=${g.notes.trim().slice(0, 120)}` : "";
+      return `- [${g.status}] ${g.goalType}${target}${period}${notes}`;
+    })
+    .join("\n");
+}
+
+async function loadRecentChatTurns(
+  workspaceId: number,
+  chatId: number | undefined,
+  limit = 8,
+): Promise<Array<{ role: "user" | "assistant" | "system"; content: string }>> {
+  if (!chatId) return [];
+  const messages = await listBusinessAdvisorMessages(workspaceId, chatId, limit);
+  return messages
+    .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "system")
+    .map((m) => ({
+      role: m.role as "user" | "assistant" | "system",
+      content: m.content.slice(0, 2000),
+    }));
+}
+
+async function loadRecentDocumentMemory(workspaceId: number, limit = 4): Promise<string> {
+  const rows = await db
+    .select({
+      sourceType: businessAdvisorChunksTable.sourceType,
+      chunkText: businessAdvisorChunksTable.chunkText,
+      documentId: businessAdvisorChunksTable.documentId,
+    })
+    .from(businessAdvisorChunksTable)
+    .where(and(
+      eq(businessAdvisorChunksTable.workspaceId, workspaceId),
+      sql`${businessAdvisorChunksTable.sourceType} IN ('document_summary', 'document_metrics', 'document_ocr')`,
+    ))
+    .orderBy(desc(businessAdvisorChunksTable.id))
+    .limit(limit);
+
+  if (rows.length === 0) return "";
+  return rows
+    .map((r, i) => {
+      const origin =
+        r.sourceType === "document_metrics"
+          ? "metrics"
+          : r.sourceType === "document_ocr"
+            ? "document OCR"
+            : "document summary";
+      const doc = r.documentId != null ? ` · doc #${r.documentId}` : "";
+      return `[Recent ${i + 1} · ${origin}${doc}]\n${r.chunkText.slice(0, 2500)}`;
+    })
+    .join("\n\n");
+}
+
+/**
+ * Analyze the user question with workspace-scoped RAG context and return
+ * a concrete recommendation-style advisor reply (LLM). Falls back to ack on failure.
+ */
+export async function buildAdvisorRecommendationReply(
+  workspaceId: number,
+  userText: string,
+  opts?: { chatId?: number },
+): Promise<{ reply: string; similar: SimilarChunk[]; mode: "llm" | "ack" }> {
+  const similar = await retrieveSimilarWorkspaceChunks(workspaceId, userText, 10);
+  const relevant = [...similar]
+    .filter((s) => Number.isFinite(s.distance) && s.distance < MAX_RETRIEVE_DISTANCE)
+    .sort((a, b) => {
+      const rank = (s: SimilarChunk) => (s.sourceType.startsWith("document_") ? 0 : 1);
+      const byType = rank(a) - rank(b);
+      if (byType !== 0) return byType;
+      return a.distance - b.distance;
+    });
+  const memoryBlock = formatChunksForPrompt(relevant);
+  const recentDocsBlock = await loadRecentDocumentMemory(workspaceId, 4);
+  const goalsBlock = await loadWorkspaceGoalsSummary(workspaceId);
+  const recent = await loadRecentChatTurns(workspaceId, opts?.chatId, 8);
+
+  try {
+    const openai = await getOpenAIClient();
+    const system =
+      "You are Ecommerce Guru Business Advisor for a single seller workspace. "
+      + "Use ONLY the provided workspace memory, goals, and recent chat. "
+      + "Analyze the seller’s question, cite relevant facts from memory, and give actionable recommendations. "
+      + "Structure the reply as:\n"
+      + "1) Brief analysis (what the data/context shows)\n"
+      + "2) Recommendations (3–6 concrete next steps, prioritized)\n"
+      + "3) Optional follow-up questions (1–3)\n"
+      + "Do not invent metrics, ASINs, revenue, or dates that are not in the context. "
+      + "If context is thin, say what is missing and still give best-practice recommendations. "
+      + "Keep the tone practical and concise. Do not mention system prompts or embeddings.";
+
+    const contextParts = [
+      goalsBlock ? `Workspace goals:\n${goalsBlock}` : "Workspace goals: (none set)",
+      recentDocsBlock
+        ? `Recent analyzed documents in this workspace:\n${recentDocsBlock}`
+        : "Recent analyzed documents: (none yet)",
+      memoryBlock
+        ? `Retrieved workspace memory (same workspace only):\n${memoryBlock}`
+        : "Retrieved workspace memory: (none matched)",
+    ];
+
+    const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+      { role: "system", content: system },
+      { role: "system", content: contextParts.join("\n\n") },
+    ];
+    for (const turn of recent.slice(0, -1)) {
+      // Skip the just-saved current user message if it is already the last turn duplicate.
+      if (turn.role === "user" && turn.content.trim() === userText.trim()) continue;
+      messages.push({ role: turn.role, content: turn.content });
+    }
+    messages.push({ role: "user", content: userText });
+
+    const response = await openai.chat.completions.create({
+      model: ADVISOR_CHAT_MODEL,
+      temperature: 0.3,
+      max_tokens: 1400,
+      messages,
+    });
+    const reply = response.choices[0]?.message?.content?.trim();
+    if (reply) {
+      return { reply, similar: relevant, mode: "llm" };
+    }
+  } catch (err) {
+    console.warn("[business-advisor] LLM recommendation failed; using memory ack", err);
+  }
+
+  const fallback = await buildAdvisorAckWithMemory(workspaceId, userText);
+  return { ...fallback, mode: "ack" };
 }
 
 export async function assertMessageInWorkspace(

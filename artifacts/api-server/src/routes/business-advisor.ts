@@ -33,7 +33,7 @@ import {
   enqueueBusinessDocumentProcessing,
 } from "../lib/business-document-processor.js";
 import {
-  buildAdvisorAckWithMemory,
+  buildAdvisorRecommendationReply,
   createBusinessAdvisorChat,
   deleteBusinessAdvisorChat,
   ensureLegacyMessagesHaveChat,
@@ -700,7 +700,7 @@ router.post(
     let assistantMessage = null;
     let similar: Awaited<ReturnType<typeof retrieveSimilarWorkspaceChunks>> = [];
     if (role === "user" && req.body?.autoReply !== false) {
-      const built = await buildAdvisorAckWithMemory(workspaceId, content);
+      const built = await buildAdvisorRecommendationReply(workspaceId, content, { chatId });
       similar = built.similar;
       assistantMessage = await saveBusinessAdvisorMessage({
         workspaceId,
@@ -708,7 +708,10 @@ router.post(
         userId,
         role: "assistant",
         content: built.reply,
-        metadata: { similarChunkIds: similar.map((s) => s.id) },
+        metadata: {
+          similarChunkIds: similar.map((s) => s.id),
+          replyMode: built.mode,
+        },
         embed: true,
       });
     }
