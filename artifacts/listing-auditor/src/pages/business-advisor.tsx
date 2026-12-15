@@ -37,6 +37,7 @@ import { useWorkspace } from "@/hooks/use-workspace";
 import { ApiFetchError } from "@/lib/api-fetch";
 import { cn } from "@/lib/utils";
 import {
+  businessDocumentContentUrl,
   confirmBusinessDocumentType,
   createBusinessAdvisorChat,
   deleteBusinessAdvisorChat,
@@ -80,10 +81,19 @@ type ChatRole = "user" | "assistant";
 
 type ChatAttachmentKind = "spreadsheet" | "pdf" | "image" | "document" | "code" | "file";
 
+type SheetPreview = {
+  headers: string[];
+  rows: string[][];
+};
+
 type ChatAttachment = {
   fileName: string;
   label: string;
   kind: ChatAttachmentKind;
+  documentId?: number;
+  /** Local blob URL or authenticated content URL so the file is visible in chat. */
+  previewUrl?: string;
+  sheetPreview?: SheetPreview;
 };
 
 type ChatMessage = {
@@ -100,11 +110,6 @@ type ChatMessage = {
   analysisTitle?: string;
   analysisDetail?: string;
   analysisOpen?: boolean;
-};
-
-type SheetPreview = {
-  headers: string[];
-  rows: string[][];
 };
 
 type PendingFile = {
@@ -235,15 +240,90 @@ function MessageAttachmentCard({ attachment }: { attachment: ChatAttachment }) {
             ? "bg-slate-100"
             : "bg-slate-100";
 
+  // ChatGPT-style: show the actual image in the thread, not only a file chip.
+  if (attachment.kind === "image" && attachment.previewUrl) {
+    return (
+      <a
+        href={attachment.previewUrl}
+        target="_blank"
+        rel="noreferrer"
+        className="block max-w-[min(100%,18rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+        title={attachment.fileName}
+      >
+        <img
+          src={attachment.previewUrl}
+          alt={attachment.fileName}
+          className="max-h-64 w-full object-contain bg-slate-50"
+        />
+        <div className="truncate border-t border-slate-100 px-3 py-1.5 text-left text-[12px] text-slate-600">
+          {truncateMidFileName(attachment.fileName)}
+        </div>
+      </a>
+    );
+  }
+
+  if (attachment.kind === "spreadsheet" && attachment.sheetPreview?.headers.length) {
+    return (
+      <div className="max-w-[min(100%,18rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="max-h-28 overflow-hidden bg-slate-50 p-2">
+          <table className="w-full border-collapse text-[9px] leading-tight text-slate-600">
+            <thead>
+              <tr className="bg-emerald-50/80">
+                {attachment.sheetPreview.headers.map((h) => (
+                  <th
+                    key={h}
+                    className="truncate border border-slate-200/80 px-1 py-0.5 text-left font-semibold text-slate-700"
+                  >
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {attachment.sheetPreview.rows.map((row, i) => (
+                <tr key={i}>
+                  {row.map((cell, j) => (
+                    <td key={`${i}-${j}`} className="truncate border border-slate-200/70 px-1 py-0.5">
+                      {cell || " "}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="truncate border-t border-slate-100 px-3 py-1.5 text-[12px] text-slate-600">
+          {truncateMidFileName(attachment.fileName)}
+        </div>
+      </div>
+    );
+  }
+
+  const contentHref = attachment.documentId
+    ? businessDocumentContentUrl(attachment.documentId)
+    : attachment.previewUrl;
+
   return (
     <div className="inline-flex max-w-[min(100%,18rem)] items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
       <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", iconWrap)}>
         {icon}
       </div>
       <div className="min-w-0 text-left">
-        <div className="truncate text-[13px] font-medium text-slate-800" title={attachment.fileName}>
-          {truncateMidFileName(attachment.fileName)}
-        </div>
+        {contentHref ? (
+          <a
+            href={contentHref}
+            target="_blank"
+            rel="noreferrer"
+            className="block truncate text-[13px] font-medium text-slate-800 underline-offset-2 hover:underline"
+            title={attachment.fileName}
+          >
+            {truncateMidFileName(attachment.fileName)}
+          </a>
+        ) : (
+          <div className="truncate text-[13px] font-medium text-slate-800" title={attachment.fileName}>
+            {truncateMidFileName(attachment.fileName)}
+          </div>
+        )}
         <div className="text-[12px] text-slate-500">{attachment.label}</div>
       </div>
     </div>
@@ -452,6 +532,10 @@ function AttachmentPreviewCard({
   );
 }
 
+function isImageFileName(fileName: string): boolean {
+  return /\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif)$/i.test(fileName);
+}
+
 function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
   const meta = row.metadata ?? {};
   const rawAttachments = Array.isArray(meta.attachments) ? meta.attachments : [];
@@ -463,7 +547,22 @@ function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
       if (!fileName) return null;
       const kind = String(rec.kind ?? "file") as ChatAttachmentKind;
       const label = String(rec.label ?? attachmentMetaFromName(fileName).label);
-      return { fileName, label, kind };
+      const documentId = rec.documentId != null ? Number(rec.documentId) : undefined;
+      const previewUrl =
+        typeof rec.previewUrl === "string" && rec.previewUrl.startsWith("/")
+          ? rec.previewUrl
+          : documentId && (kind === "image" || isImageFileName(fileName))
+            ? businessDocumentContentUrl(documentId)
+            : row.documentId && (kind === "image" || isImageFileName(fileName))
+              ? businessDocumentContentUrl(row.documentId)
+              : undefined;
+      return {
+        fileName,
+        label,
+        kind,
+        documentId: documentId && !Number.isNaN(documentId) ? documentId : undefined,
+        previewUrl,
+      };
     })
     .filter((a): a is ChatAttachment => Boolean(a));
 
@@ -687,15 +786,43 @@ export default function BusinessAdvisorPage() {
     setMessages((prev) => {
       let changed = false;
       const next = prev.map((msg) => {
-        if (!msg.documentId || msg.role !== "assistant") return msg;
+        let nextMsg = msg;
+        if (msg.attachments?.length) {
+          const enriched = msg.attachments.map((att) => {
+            if (att.previewUrl && !att.previewUrl.startsWith("blob:")) return att;
+            const byId = att.documentId
+              ? docs.find((d) => d.id === att.documentId)
+              : undefined;
+            const byName = docs.find((d) => d.fileName === att.fileName);
+            const doc = byId ?? byName;
+            if (!doc) return att;
+            if (att.kind === "image" || isImageFileName(doc.fileName)) {
+              changed = true;
+              return {
+                ...att,
+                documentId: doc.id,
+                previewUrl: businessDocumentContentUrl(doc.id),
+              };
+            }
+            if (!att.documentId) {
+              changed = true;
+              return { ...att, documentId: doc.id };
+            }
+            return att;
+          });
+          nextMsg = { ...nextMsg, attachments: enriched };
+        }
+        if (!nextMsg.documentId || nextMsg.role !== "assistant") return nextMsg;
         // Do not overwrite LLM insight replies with processing status templates.
-        if (!msg.needsConfirm) return msg;
-        const doc = docs.find((d) => d.id === msg.documentId);
-        if (!doc || doc.status === "pending" || doc.status === "processing") return msg;
+        if (!nextMsg.needsConfirm) return nextMsg;
+        const doc = docs.find((d) => d.id === nextMsg.documentId);
+        if (!doc || doc.status === "pending" || doc.status === "processing") return nextMsg;
         const refreshed = assistantReplyForDocument(doc);
-        if (refreshed.content === msg.content && refreshed.needsConfirm === msg.needsConfirm) return msg;
+        if (refreshed.content === nextMsg.content && refreshed.needsConfirm === nextMsg.needsConfirm) {
+          return nextMsg;
+        }
         changed = true;
-        return { ...msg, content: refreshed.content, needsConfirm: refreshed.needsConfirm };
+        return { ...nextMsg, content: refreshed.content, needsConfirm: refreshed.needsConfirm };
       });
       return changed ? next : prev;
     });
@@ -1025,7 +1152,11 @@ export default function BusinessAdvisorPage() {
       return;
     }
 
-    const attachments = files.map((f) => attachmentMetaForFile(f.file));
+    const attachments: ChatAttachment[] = files.map((f) => ({
+      ...attachmentMetaForFile(f.file),
+      previewUrl: f.previewUrl,
+      sheetPreview: f.sheetPreview,
+    }));
     const userContent = text || (files.length === 1 ? `Analyze ${files[0]!.file.name}` : "Analyze these files");
     const userLocalId = crypto.randomUUID();
     const analyzingId = crypto.randomUUID();
@@ -1052,13 +1183,19 @@ export default function BusinessAdvisorPage() {
       },
     ]);
 
+    // Persist attachment metadata without ephemeral blob: URLs.
+    const persistedAttachments = attachments.map(({ fileName, label, kind }) => ({
+      fileName,
+      label,
+      kind,
+    }));
     try {
       await postBusinessAdvisorMessage(workspaceId, {
         chatId,
         content: userContent,
         role: "user",
         autoReply: false,
-        metadata: { attachments },
+        metadata: { attachments: persistedAttachments },
       });
     } catch {
       /* upload path still continues */
@@ -1087,15 +1224,31 @@ export default function BusinessAdvisorPage() {
       );
       try {
         const result = await uploadMutation.mutateAsync(pending.file);
+        const serverPreview = businessDocumentContentUrl(result.document.id);
         setMessages((prev) =>
-          prev.map((m) =>
-            m.id === analyzingId
-              ? {
-                  ...m,
-                  analysisDetail: `Analyzing ${att.fileName} — describing content and drafting recommendations…`,
-                }
-              : m,
-          ),
+          prev.map((m) => {
+            if (m.id === analyzingId) {
+              return {
+                ...m,
+                analysisDetail: `Analyzing ${att.fileName} — describing content and drafting recommendations…`,
+              };
+            }
+            if (m.id !== userLocalId || !m.attachments?.length) return m;
+            return {
+              ...m,
+              documentId: result.document.id,
+              attachments: m.attachments.map((a) =>
+                a.fileName === att.fileName
+                  ? {
+                      ...a,
+                      documentId: result.document.id,
+                      // Prefer durable server URL so blob revoke does not blank the chat preview.
+                      previewUrl: a.kind === "image" ? serverPreview : a.previewUrl,
+                    }
+                  : a,
+              ),
+            };
+          }),
         );
         await queryClient.invalidateQueries({ queryKey: ["business-documents", workspaceId] });
 

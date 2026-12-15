@@ -26,6 +26,7 @@ import {
   checksumBuffer,
   isAllowedBusinessDocumentFilename,
   mimeForBusinessDocument,
+  readBusinessDocumentFile,
   writeBusinessDocumentFile,
 } from "../lib/business-document-storage.js";
 import {
@@ -291,6 +292,60 @@ router.get(
       .where(eq(businessDocumentsTable.workspaceId, workspaceId))
       .orderBy(desc(businessDocumentsTable.id));
     res.json({ documents });
+  },
+);
+
+router.get(
+  "/business-documents/:documentId/content",
+  requireAuth,
+  async (req, res): Promise<void> => {
+    const userId = (req as AuthedRequest).userId;
+    const documentId = Number(req.params.documentId);
+    if (!documentId || Number.isNaN(documentId)) {
+      res.status(400).json({ error: "Invalid document id" });
+      return;
+    }
+    const [doc] = await db
+      .select()
+      .from(businessDocumentsTable)
+      .where(eq(businessDocumentsTable.id, documentId))
+      .limit(1);
+    if (!doc) {
+      res.status(404).json({ error: "Document not found" });
+      return;
+    }
+    const ctx = await resolveWorkspaceContext(userId, doc.workspaceId);
+    if (!ctx) {
+      res.status(403).json({ error: "Workspace not found or access denied" });
+      return;
+    }
+    const canView = ctx.isAccountOwner
+      || Boolean(ctx.permissions?.business_advisor?.viewGlobal)
+      || Boolean(ctx.permissions?.business_advisor?.viewOwn)
+      || Boolean(ctx.permissions?.business_advisor?.edit)
+      || Boolean(ctx.permissions?.business_advisor?.create);
+    if (!canView) {
+      res.status(403).json({ error: "Forbidden: insufficient workspace permission" });
+      return;
+    }
+    if (!doc.storageKey || doc.storageKey === "pending") {
+      res.status(404).json({ error: "File not available yet" });
+      return;
+    }
+    try {
+      const buffer = readBusinessDocumentFile(doc.storageKey);
+      const mime = doc.mimeType || mimeForBusinessDocument(doc.fileName) || "application/octet-stream";
+      res.setHeader("Content-Type", mime);
+      res.setHeader("Content-Length", String(buffer.length));
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${doc.fileName.replace(/"/g, "")}"`,
+      );
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.send(buffer);
+    } catch {
+      res.status(404).json({ error: "File missing on disk" });
+    }
   },
 );
 

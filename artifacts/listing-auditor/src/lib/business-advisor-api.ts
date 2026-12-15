@@ -149,6 +149,11 @@ export async function fetchBusinessDocuments(workspaceId: number) {
   );
 }
 
+/** Authenticated inline preview/download URL for an uploaded Business Advisor file. */
+export function businessDocumentContentUrl(documentId: number): string {
+  return `${basePath}/api/business-documents/${documentId}/content`;
+}
+
 export async function uploadBusinessDocument(
   workspaceId: number,
   file: File,
