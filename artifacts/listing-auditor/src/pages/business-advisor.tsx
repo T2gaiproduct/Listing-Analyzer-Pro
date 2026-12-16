@@ -539,7 +539,7 @@ function isImageFileName(fileName: string): boolean {
 function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
   const meta = row.metadata ?? {};
   const rawAttachments = Array.isArray(meta.attachments) ? meta.attachments : [];
-  const attachments: ChatAttachment[] = rawAttachments
+  const mappedAttachments: Array<ChatAttachment | null> = rawAttachments
     .map((item) => {
       if (!item || typeof item !== "object") return null;
       const rec = item as Record<string, unknown>;
@@ -563,8 +563,8 @@ function fromPersisted(row: BusinessAdvisorChatMessage): ChatMessage {
         documentId: documentId && !Number.isNaN(documentId) ? documentId : undefined,
         previewUrl,
       };
-    })
-    .filter((a): a is ChatAttachment => Boolean(a));
+    });
+  const attachments = mappedAttachments.filter((a): a is ChatAttachment => a != null);
 
   return {
     id: `db-${row.id}`,
