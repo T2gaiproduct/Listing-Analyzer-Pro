@@ -101,6 +101,16 @@ export default function AdminBusinessAdvisorData() {
     queryFn: () => fetchJson<Overview>(`${basePath}/api/admin/business-advisor/overview`),
   });
 
+  const finetunePreviewQuery = useQuery({
+    queryKey: ["admin-ba-finetune-preview"],
+    queryFn: () =>
+      fetchJson<{
+        eligibleChats: number;
+        exampleCount: number;
+        skippedCount: number;
+      }>(`${basePath}/api/admin/business-advisor/finetune-preview`),
+  });
+
   const accountsQuery = useQuery({
     queryKey: ["admin-ba-accounts", trainingOnly, search],
     queryFn: () => {
@@ -132,6 +142,7 @@ export default function AdminBusinessAdvisorData() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["admin-ba-accounts"] });
       void qc.invalidateQueries({ queryKey: ["admin-ba-overview"] });
+      void qc.invalidateQueries({ queryKey: ["admin-ba-finetune-preview"] });
       toast({ title: "Document training flag updated" });
     },
     onError: (err) =>
@@ -152,6 +163,7 @@ export default function AdminBusinessAdvisorData() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["admin-ba-accounts"] });
       void qc.invalidateQueries({ queryKey: ["admin-ba-overview"] });
+      void qc.invalidateQueries({ queryKey: ["admin-ba-finetune-preview"] });
       toast({ title: "Chat training flag updated" });
     },
     onError: (err) =>
@@ -177,6 +189,41 @@ export default function AdminBusinessAdvisorData() {
     const qs = new URLSearchParams({ kind });
     if (!trainingOnlyExport) qs.set("includeAll", "1");
     window.open(`${basePath}/api/admin/business-advisor/export?${qs}`, "_blank");
+  }
+
+  async function exportFineTuneJsonl() {
+    const ready = finetunePreviewQuery.data?.exampleCount ?? 0;
+    if (ready < 1) {
+      toast({
+        title: "No fine-tune examples yet",
+        description: "Mark chats as training-eligible first. Need usable user→assistant replies.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const res = await fetch(`${basePath}/api/admin/business-advisor/finetune-export`, {
+      credentials: "include",
+    });
+    if (!res.ok) {
+      toast({
+        title: "Fine-tune export failed",
+        description: "Try again after marking eligible chats.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const filename = match?.[1] || "business-advisor-finetune.jsonl";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function toggleAccount(id: string) {
@@ -207,7 +254,8 @@ export default function AdminBusinessAdvisorData() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Business Advisor Data</h1>
           <p className="text-slate-500 text-sm mt-1">
-            Account-wise view (customer → workspaces) for agency multi-workspace data, review, and AI training export.
+            Account-wise view (customer → workspaces) for review, training labels, and OpenAI fine-tune JSONL export.
+            Mark good chats as Eligible, then export fine-tune JSONL (cleaned user→assistant examples).
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -217,6 +265,7 @@ export default function AdminBusinessAdvisorData() {
             onClick={() => {
               void overviewQuery.refetch();
               void accountsQuery.refetch();
+              void finetunePreviewQuery.refetch();
             }}
           >
             <RefreshCw className="w-4 h-4 mr-1.5" />
@@ -228,6 +277,13 @@ export default function AdminBusinessAdvisorData() {
           </Button>
           <Button variant="secondary" size="sm" onClick={() => exportCorpus("all", false)}>
             Export all JSONL
+          </Button>
+          <Button size="sm" onClick={exportFineTuneJsonl}>
+            <Download className="w-4 h-4 mr-1.5" />
+            Export fine-tune JSONL
+            {finetunePreviewQuery.data
+              ? ` (${finetunePreviewQuery.data.exampleCount})`
+              : ""}
           </Button>
         </div>
       </div>

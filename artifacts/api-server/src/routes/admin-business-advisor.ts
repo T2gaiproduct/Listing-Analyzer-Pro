@@ -14,6 +14,12 @@ import {
 } from "@workspace/db";
 import { requireAdmin } from "../lib/admin-auth.js";
 import { absolutePathForStorageKey } from "../lib/business-document-storage.js";
+import {
+  chatToFineTuneExample,
+  examplesToJsonl,
+  type FineTuneExample,
+  validateFineTuneExample,
+} from "../lib/business-advisor-finetune.js";
 
 const router: IRouter = Router();
 
@@ -642,6 +648,78 @@ router.get("/admin/business-advisor/export", requireAdmin, async (req, res): Pro
     `attachment; filename="business-advisor-training-${kind}-${stamp}.jsonl"`,
   );
   res.send(lines.join("\n") + (lines.length ? "\n" : ""));
+});
+
+async function collectFineTuneExamples(): Promise<{
+  examples: FineTuneExample[];
+  eligibleChats: number;
+  skipped: Array<{ chatId: number; title: string; reason: string }>;
+}> {
+  const chats = await db
+    .select({
+      id: businessAdvisorChatsTable.id,
+      title: businessAdvisorChatsTable.title,
+    })
+    .from(businessAdvisorChatsTable)
+    .where(eq(businessAdvisorChatsTable.trainingEligible, true))
+    .orderBy(desc(businessAdvisorChatsTable.id))
+    .limit(2000);
+
+  const examples: FineTuneExample[] = [];
+  const skipped: Array<{ chatId: number; title: string; reason: string }> = [];
+
+  for (const chat of chats) {
+    const messages = await db
+      .select({
+        role: businessAdvisorMessagesTable.role,
+        content: businessAdvisorMessagesTable.content,
+      })
+      .from(businessAdvisorMessagesTable)
+      .where(eq(businessAdvisorMessagesTable.chatId, chat.id))
+      .orderBy(asc(businessAdvisorMessagesTable.createdAt))
+      .limit(500);
+
+    const example = chatToFineTuneExample(messages);
+    if (!example) {
+      skipped.push({
+        chatId: chat.id,
+        title: chat.title,
+        reason: "No usable user→assistant turns after cleaning",
+      });
+      continue;
+    }
+    const invalid = validateFineTuneExample(example);
+    if (invalid) {
+      skipped.push({ chatId: chat.id, title: chat.title, reason: invalid });
+      continue;
+    }
+    examples.push(example);
+  }
+
+  return { examples, eligibleChats: chats.length, skipped };
+}
+
+router.get("/admin/business-advisor/finetune-preview", requireAdmin, async (_req, res): Promise<void> => {
+  const built = await collectFineTuneExamples();
+  res.json({
+    eligibleChats: built.eligibleChats,
+    exampleCount: built.examples.length,
+    skippedCount: built.skipped.length,
+    skipped: built.skipped.slice(0, 50),
+    sample: built.examples[0] ?? null,
+  });
+});
+
+router.get("/admin/business-advisor/finetune-export", requireAdmin, async (_req, res): Promise<void> => {
+  const built = await collectFineTuneExamples();
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="business-advisor-finetune-${stamp}.jsonl"`,
+  );
+  res.setHeader("X-FineTune-Examples", String(built.examples.length));
+  res.send(examplesToJsonl(built.examples));
 });
 
 export default router;
