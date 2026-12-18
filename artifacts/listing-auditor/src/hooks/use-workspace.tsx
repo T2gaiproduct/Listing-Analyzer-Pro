@@ -118,7 +118,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [workspaceScopeCommitted, setWorkspaceScopeCommitted] = useState(false);
   const overviewVisitedThisSession = useRef(false);
   const workspaceApiScopeActive = isWorkspaceApiScopeActive(location);
-  const { workspacesEnabled: multiWorkspacePlanEnabled } = useWorkspacesPlan();
+  const {
+    workspacesEnabled: multiWorkspacePlanEnabled,
+    isLoading: workspacesPlanLoading,
+  } = useWorkspacesPlan();
 
   const { data: listData, isLoading: listLoading, isError: listError, refetch: refetchList } = useQuery({
     queryKey: ["workspaces"],
@@ -190,7 +193,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const isAccountWideListRoute = pathUsesAgencyAccountWideApiScope(location);
 
   // Plan without multi-workspace: skip agency overview / pick-a-workspace gates — use default workspace immediately.
+  // Wait until the plan query settles; treating "still loading" as disabled was clearing Account overview
+  // and flipping dashboard scope into a loading loop.
   useEffect(() => {
+    if (workspacesPlanLoading) return;
     if (multiWorkspacePlanEnabled) return;
     if (!isBillingAccountOwnerProfile || !workspaces.length) return;
     setAgencyOverviewState(false);
@@ -207,6 +213,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(STORAGE_KEY, String(fallback.id));
     }
   }, [
+    workspacesPlanLoading,
     multiWorkspacePlanEnabled,
     isBillingAccountOwnerProfile,
     workspaces,
@@ -318,11 +325,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [isTeamMemberAccount, workspaces.length, listLoading, refetchList]);
 
-  useEffect(() => {
-    if (listError && !listLoading) {
-      void refetchList();
-    }
-  }, [listError, listLoading, refetchList]);
+  // Do not auto-refetch forever on listError — React Query already retries. An unconditional
+  // refetch loop made isLoading / the permission gate flash skeletons repeatedly.
 
   const activeWorkspaceId = selectedId;
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) ?? null;
@@ -483,7 +487,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     isTeamMemberAccount,
     isLoading:
       !isLoaded
-      || (!apiAuthReady && !!user)
+      // If workspaces are already cached, a brief apiAuthReady gap must not blank the shell.
+      || (!apiAuthReady && !!user && workspaces.length === 0 && !listError)
       || listLoading
       || (!skipPermLoadingForNav && permLoading)
       || (profileLoading && workspaces.length === 0 && !listError),

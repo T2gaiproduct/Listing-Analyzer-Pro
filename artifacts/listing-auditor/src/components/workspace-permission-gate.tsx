@@ -68,22 +68,45 @@ export function WorkspacePermissionGate({ path, requireCreate, children }: Works
 
   // Billing owner in Account overview on account-wide routes (/dashboard, /products, …)
   // intentionally has no activeWorkspaceId — do not wait for one or block the page.
+  const accountOverviewActive = isAgencyAccountOverviewDashboard(
+    isBillingAccountOwner,
+    isAgencyAccountOverview,
+  );
   const accountWideAgencyRoute =
-    pathUsesAgencyAccountWideApiScope(path)
-    && isAgencyAccountOverviewDashboard(isBillingAccountOwner, isAgencyAccountOverview);
+    pathUsesAgencyAccountWideApiScope(path) && accountOverviewActive;
 
-  if (isLoading || (permissionsLoading && !accountWideAgencyRoute)) {
+  // If Account overview is active and workspaces already loaded, do not blank the page on
+  // transient auth/permission loading (that caused the peach skeleton loop).
+  const blockOnWorkspaceLoading =
+    isLoading && !(accountOverviewActive && workspaces.length > 0);
+  const blockOnPermissions =
+    permissionsLoading && !accountWideAgencyRoute && !accountOverviewActive;
+
+  if (blockOnWorkspaceLoading || blockOnPermissions) {
     return <GateLoadingSkeleton />;
   }
 
   const requiresCommittedWorkspace =
     pathRequiresCommittedWorkspace(path) && !accountWideAgencyRoute;
 
+  // Account overview leaves workspace id unset on purpose — never spin forever waiting for one.
+  if (accountOverviewActive && requiresCommittedWorkspace && activeWorkspaceId == null) {
+    return (
+      <GateMessage
+        title="Select a workspace"
+        description="This page needs a workspace. Pick one from the switcher, or go to Dashboard / Product Explorer for Account overview."
+        primaryHref="/dashboard"
+        primaryLabel="Back to dashboard"
+      />
+    );
+  }
+
   const resolvingWorkspace =
     needsWorkspaceSelection
     && requiresCommittedWorkspace
     && workspaces.length > 0
-    && activeWorkspaceId == null;
+    && activeWorkspaceId == null
+    && !accountOverviewActive;
 
   if (resolvingWorkspace) {
     return <GateLoadingSkeleton />;

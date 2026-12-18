@@ -75,8 +75,21 @@ export function useWorkspacesPlan() {
 
   const planName = data?.planName ?? null;
   const enabledFeatures = data?.enabledFeatures ?? null;
+  // While subscription is still resolving, prefer profile placeholder over hard `false`.
+  // Hard false cleared Account overview and flipped dashboard scope into a loading loop.
+  const profileSub = subscriptionFromProfileSummary(qc.getQueryData(["user-profile-summary"]));
   const workspacesEnabled = !subscriptionResolved
-    ? false
+    ? Boolean(
+      profileSub?.workspacesEnabled
+      ?? (
+        profileSub
+          ? planIncludesWorkspacesFromPlan({
+            planName: profileSub.planName,
+            enabledFeatures: profileSub.enabledFeatures ?? null,
+          })
+          : false
+      ),
+    )
     : (
       data?.workspacesEnabled
       ?? teamAccountPerms?.workspacesEnabled

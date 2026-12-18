@@ -378,11 +378,6 @@ export default function Dashboard() {
     (feature) => isAccountOwner || canView(feature),
   );
 
-  const defaultOwnedWorkspaceId =
-    workspaces.find((w) => w.isAccountOwner && w.isDefault)?.id
-    ?? workspaces.find((w) => w.isAccountOwner)?.id
-    ?? activeWorkspaceId;
-
   const showAgencyAccountOverview = workspacesEnabled
     && isAgencyAccountOverviewDashboard(
       isBillingAccountOwner,
@@ -431,11 +426,8 @@ export default function Dashboard() {
     && (isBillingAccountOwner || !!featureWorkspaceId || !!activeWorkspaceId)
     && (isBillingAccountOwner || isAccountOwner || canView("dashboard") || isMemberView);
   const { data: dashboard, isLoading, isFetching, isError, error, refetch } = useQuery<DashboardData>({
-    queryKey: [
-      "dashboard",
-      dashboardScope,
-      defaultOwnedWorkspaceId,
-    ],
+    // Scope alone is enough — including owned-workspace id caused cache misses / skeleton flashes.
+    queryKey: ["dashboard", dashboardScope],
     queryFn: () => loadDashboardData(),
     enabled: dashboardQueryEnabled,
     staleTime: 30_000,
