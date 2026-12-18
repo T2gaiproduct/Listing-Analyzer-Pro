@@ -54,10 +54,17 @@ export async function runListingAuditForAuditId(
       .set({ status: "pending", updatedAt: new Date() })
       .where(eq(auditsTable.id, auditId));
 
+    const { materializeAndPersistAuditListingImages } = await import("./audit-listing-images.js");
+    const materializedImages = await materializeAndPersistAuditListingImages(
+      auditId,
+      audit.imageUrls ?? [],
+    );
+    const imageUrls = materializedImages.length > 0 ? materializedImages : (audit.imageUrls ?? []);
+
     const result = await analyzeListingWithAI({
       title,
       bulletPoints: audit.bulletPoints ?? [],
-      imageUrls: audit.imageUrls ?? [],
+      imageUrls,
       targetKeywords: audit.targetKeywords ?? [],
       category: audit.category ?? undefined,
     });

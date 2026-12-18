@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import pLimit from "p-limit";
 import {
   resolveAuditImagePath,
   resolveGraphicsImagePath,
@@ -8,6 +9,9 @@ import {
 } from "./image-storage.js";
 import { eq } from "drizzle-orm";
 import { auditsTable, db } from "@workspace/db";
+
+/** Cap concurrent remote image downloads (gallery materialize / graphics sources). */
+const IMAGE_DOWNLOAD_CONCURRENCY = 4;
 
 const MIN_FILE_SIZE = 1024;
 
@@ -232,57 +236,56 @@ export async function persistProductReferenceImagesToDir(
   options?: { auditId?: number | null },
 ): Promise<string[]> {
   ensureDir(destinationDir);
-  const savedPaths: string[] = [];
   const limited = images.filter(Boolean).slice(0, 10);
+  const limit = pLimit(IMAGE_DOWNLOAD_CONCURRENCY);
 
-  for (let idx = 0; idx < limited.length; idx++) {
-    const raw = limited[idx].trim();
-    if (!raw) continue;
+  const results = await Promise.all(
+    limited.map((rawInput, idx) =>
+      limit(async (): Promise<string | null> => {
+        const raw = rawInput.trim();
+        if (!raw) return null;
 
-    const destName = `source_${idx}.jpg`;
+        const destName = `source_${idx}.jpg`;
 
-    if (raw.startsWith("data:image/")) {
-      const ext = raw.startsWith("data:image/png") ? "png" : "jpg";
-      const saved = saveBase64Image(raw, destinationDir, `source_${idx}.${ext}`);
-      if (saved) savedPaths.push(saved);
-      continue;
-    }
+        if (raw.startsWith("data:image/")) {
+          const ext = raw.startsWith("data:image/png") ? "png" : "jpg";
+          return saveBase64Image(raw, destinationDir, `source_${idx}.${ext}`);
+        }
 
-    const graphicsApi = parseGraphicsImageApiPath(raw);
-    if (graphicsApi) {
-      const resolved = resolveGraphicsImagePath(graphicsApi.projectId, raw);
-      if (resolved) {
-        const ext = path.extname(resolved) || ".jpg";
-        const copied = copyFileIfValid(resolved, path.join(destinationDir, `source_${idx}${ext}`));
-        if (copied) savedPaths.push(copied);
-      }
-      continue;
-    }
+        const graphicsApi = parseGraphicsImageApiPath(raw);
+        if (graphicsApi) {
+          const resolved = resolveGraphicsImagePath(graphicsApi.projectId, raw);
+          if (resolved) {
+            const ext = path.extname(resolved) || ".jpg";
+            return copyFileIfValid(resolved, path.join(destinationDir, `source_${idx}${ext}`));
+          }
+          return null;
+        }
 
-    const apiPath = parseAuditImageApiPath(raw);
-    if (apiPath) {
-      const auditId = options?.auditId ?? apiPath.auditId;
-      const resolved = resolveAuditImagePath(auditId, raw);
-      if (resolved) {
-        const ext = path.extname(resolved) || ".jpg";
-        const copied = copyFileIfValid(resolved, path.join(destinationDir, `source_${idx}${ext}`));
-        if (copied) savedPaths.push(copied);
-      }
-      continue;
-    }
+        const apiPath = parseAuditImageApiPath(raw);
+        if (apiPath) {
+          const auditId = options?.auditId ?? apiPath.auditId;
+          const resolved = resolveAuditImagePath(auditId, raw);
+          if (resolved) {
+            const ext = path.extname(resolved) || ".jpg";
+            return copyFileIfValid(resolved, path.join(destinationDir, `source_${idx}${ext}`));
+          }
+          return null;
+        }
 
-    if (raw.startsWith("http://") || raw.startsWith("https://")) {
-      const downloaded = await downloadImage(raw, path.join(destinationDir, destName));
-      if (downloaded) savedPaths.push(downloaded);
-      continue;
-    }
+        if (raw.startsWith("http://") || raw.startsWith("https://")) {
+          return downloadImage(raw, path.join(destinationDir, destName));
+        }
 
-    if (fs.existsSync(raw) && fs.statSync(raw).size >= MIN_FILE_SIZE) {
-      savedPaths.push(raw);
-    }
-  }
+        if (fs.existsSync(raw) && fs.statSync(raw).size >= MIN_FILE_SIZE) {
+          return raw;
+        }
+        return null;
+      }),
+    ),
+  );
 
-  return savedPaths;
+  return results.filter((p): p is string => Boolean(p));
 }
 
 export async function persistGraphicsProjectSourceImages(

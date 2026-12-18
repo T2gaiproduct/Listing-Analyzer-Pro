@@ -218,6 +218,7 @@ export async function applyListingFieldsToAudit(
   auditId: number,
   fields: ListingAuditUpsertFields,
   originPatch?: { projectOrigin: string | null; importMarketplace: string | null },
+  options?: { skipMaterialize?: boolean },
 ): Promise<(typeof auditsTable.$inferSelect) | null> {
   const stableAsin =
     coalesceListingAsin(fields.asin, null) ?? (fields.asin?.trim() || null);
@@ -245,7 +246,7 @@ export async function applyListingFieldsToAudit(
     .where(eq(auditsTable.id, auditId))
     .returning();
   if (!updated) return null;
-  if (fields.imageUrls?.length) {
+  if (!options?.skipMaterialize && fields.imageUrls?.length) {
     const { materializeAndPersistAuditListingImages } = await import("./audit-listing-images.js");
     const materialized = await materializeAndPersistAuditListingImages(auditId, fields.imageUrls);
     if (materialized.length > 0) {
