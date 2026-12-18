@@ -349,6 +349,27 @@ router.post("/audits", requireAuth, resolveTeamAndWorkspace, requireWorkspaceAct
     return;
   }
 
+  // Already scoring this listing — don't reset / spawn a second background job.
+  if (
+    existingAudit
+    && existingAudit.status === "pending"
+    && listingAuditContentUnchanged(existingAudit, listingFields)
+  ) {
+    if (existingAudit.asin?.trim() || importAttributes.length > 0 || sourceListingUrl) {
+      await persistAmazonImportExtras(existingAudit.id, {
+        importAttributes,
+        sourceUrl: sourceListingUrl || null,
+        marketplaceNotes: "amazon",
+      });
+    }
+    const competitors = await db
+      .select()
+      .from(competitorsTable)
+      .where(eq(competitorsTable.auditId, existingAudit.id));
+    res.status(200).json({ ...existingAudit, competitors, auditingInBackground: true });
+    return;
+  }
+
   let audit: typeof auditsTable.$inferSelect;
   if (existingAudit) {
     const updated = await applyListingFieldsToAudit(
