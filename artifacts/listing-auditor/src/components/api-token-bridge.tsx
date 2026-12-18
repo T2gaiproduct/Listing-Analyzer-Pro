@@ -62,7 +62,10 @@ export function ApiTokenBridge({ children }: { children?: ReactNode }) {
     setApiAuthReady(true);
     setAuthReady(true);
     return () => {
-      clearAuth();
+      // Keep authReady true across effect re-runs (Clerk refresh / Strict Mode).
+      // Flipping it false remounts the shell as loading whenever deps refresh.
+      setApiTokenGetter(null);
+      setOrvalAuthTokenGetter(null);
     };
   }, [isLoaded, isSignedIn]);
 
