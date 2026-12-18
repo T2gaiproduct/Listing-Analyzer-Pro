@@ -34,6 +34,10 @@ import {
   findReusableListingAudit,
   originFieldsPatchOnReuse,
 } from "../lib/audit-listing-dedupe.js";
+import {
+  auditHasReusableScore,
+  listingAuditContentUnchanged,
+} from "../lib/listing-audit-content.js";
 import { mapAiProviderError } from "../lib/ai-error-utils";
 import { generateListingContent } from "../lib/content-generator";
 import { formatReferenceResearchForContentPrompt } from "../lib/reference-research-prompt.js";
@@ -324,12 +328,34 @@ router.post("/audits", requireAuth, resolveTeamAndWorkspace, requireWorkspaceAct
     sourceListingUrl,
   });
 
+  // Same listing text + images: reuse last score and skip a new AI run / credit charge.
+  if (
+    existingAudit
+    && auditHasReusableScore(existingAudit)
+    && listingAuditContentUnchanged(existingAudit, listingFields)
+  ) {
+    if (existingAudit.asin?.trim() || importAttributes.length > 0 || sourceListingUrl) {
+      await persistAmazonImportExtras(existingAudit.id, {
+        importAttributes,
+        sourceUrl: sourceListingUrl || null,
+        marketplaceNotes: "amazon",
+      });
+    }
+    const competitors = await db
+      .select()
+      .from(competitorsTable)
+      .where(eq(competitorsTable.auditId, existingAudit.id));
+    res.status(200).json({ ...existingAudit, competitors, reusedPriorAudit: true });
+    return;
+  }
+
   let audit: typeof auditsTable.$inferSelect;
   if (existingAudit) {
     const updated = await applyListingFieldsToAudit(
       existingAudit.id,
       listingFields,
       originFieldsPatchOnReuse(existingAudit, originFields),
+      { skipMaterialize: true },
     );
     if (!updated) {
       res.status(500).json({ error: "Could not update existing listing audit" });
@@ -338,9 +364,14 @@ router.post("/audits", requireAuth, resolveTeamAndWorkspace, requireWorkspaceAct
     audit = updated;
     await db
       .update(auditsTable)
-      .set({ status: "pending", overallScore: 0, updatedAt: new Date() })
+      .set({
+        status: "pending",
+        overallScore: 0,
+        result: null,
+        updatedAt: new Date(),
+      })
       .where(eq(auditsTable.id, audit.id));
-    audit = { ...audit, status: "pending", overallScore: 0 };
+    audit = { ...audit, status: "pending", overallScore: 0, result: null };
   } else {
     [audit] = await db
       .insert(auditsTable)
@@ -357,77 +388,71 @@ router.post("/audits", requireAuth, resolveTeamAndWorkspace, requireWorkspaceAct
       .returning();
   }
 
-  try {
-    const materializedImages = await materializeAndPersistAuditListingImages(audit.id, imageUrls);
-    const urlsForAnalysis = materializedImages.length > 0 ? materializedImages : imageUrls;
-    if (materializedImages.length > 0) {
-      audit = { ...audit, imageUrls: materializedImages };
-    }
-
-    const result = await analyzeListingWithAI({
-      title,
-      bulletPoints,
-      imageUrls: urlsForAnalysis,
-      targetKeywords,
-      category: category ?? undefined,
-    });
-
-    const [updatedAudit] = await db
-      .update(auditsTable)
-      .set({
-        result,
-        overallScore: result.overallScore,
-        status: "complete",
-        updatedAt: new Date(),
-      })
-      .where(eq(auditsTable.id, audit.id))
-      .returning();
-
-    const auditDeduct = await deductCreditsTeamAware(creditCtx, cost.creditType, cost.creditsRequired, cost.activityName, "audit", { auditId: audit.id });
-
-    const competitors = await db
-      .select()
-      .from(competitorsTable)
-      .where(eq(competitorsTable.auditId, updatedAudit.id));
-
-    if (updatedAudit.asin?.trim() || importAttributes.length > 0 || sourceListingUrl) {
-      await persistAmazonImportExtras(updatedAudit.id, {
-        importAttributes,
-        sourceUrl: sourceListingUrl || null,
-        marketplaceNotes: "amazon",
-      });
-    }
-
-    const productLabel = updatedAudit.productName?.trim() || updatedAudit.title?.trim() || `Audit #${updatedAudit.id}`;
-    void createNotification({
-      userId: (req as AuthedRequest).userId,
-      type: "audit_completed",
-      title: "Audit completed",
-      message: `"${productLabel}" scored ${result.overallScore}/100.`,
-      link: `/audits/${updatedAudit.id}`,
-    });
-
-    res.status(201).json(withCreditUsage({ ...updatedAudit, competitors }, auditDeduct));
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    req.log.error({ err, auditId: audit.id }, "AI analysis failed");
-    const now = new Date();
-    await db
-      .update(auditsTable)
-      .set({
-        status: "failed",
-        isDeleted: 1,
-        deletedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(auditsTable.id, audit.id));
-
-    res.status(502).json({
-      error: "Audit analysis failed",
-      failureReason: errMsg,
-      auditId: audit.id,
+  if (audit.asin?.trim() || importAttributes.length > 0 || sourceListingUrl) {
+    await persistAmazonImportExtras(audit.id, {
+      importAttributes,
+      sourceUrl: sourceListingUrl || null,
+      marketplaceNotes: "amazon",
     });
   }
+
+  const competitors = await db
+    .select()
+    .from(competitorsTable)
+    .where(eq(competitorsTable.auditId, audit.id));
+
+  // Navigate-first: respond immediately; materialize images + AI score in the background.
+  const notifyUserId = (req as AuthedRequest).userId;
+  const auditId = audit.id;
+  void (async () => {
+    try {
+      const materializedImages = await materializeAndPersistAuditListingImages(auditId, imageUrls);
+      const urlsForAnalysis = materializedImages.length > 0 ? materializedImages : imageUrls;
+      const result = await analyzeListingWithAI({
+        title,
+        bulletPoints,
+        imageUrls: urlsForAnalysis,
+        targetKeywords,
+        category: category ?? undefined,
+      });
+
+      await db
+        .update(auditsTable)
+        .set({
+          result,
+          overallScore: result.overallScore,
+          status: "complete",
+          updatedAt: new Date(),
+        })
+        .where(eq(auditsTable.id, auditId));
+
+      await deductCreditsTeamAware(
+        creditCtx,
+        cost.creditType,
+        cost.creditsRequired,
+        cost.activityName,
+        "audit",
+        { auditId },
+      );
+
+      const productLabel = audit.productName?.trim() || audit.title?.trim() || `Audit #${auditId}`;
+      void createNotification({
+        userId: notifyUserId,
+        type: "audit_completed",
+        title: "Audit completed",
+        message: `"${productLabel}" scored ${result.overallScore}/100.`,
+        link: `/audits/${auditId}`,
+      });
+    } catch (err) {
+      req.log.error({ err, auditId }, "Background AI analysis failed");
+      await db
+        .update(auditsTable)
+        .set({ status: "failed", updatedAt: new Date() })
+        .where(eq(auditsTable.id, auditId));
+    }
+  })();
+
+  res.status(201).json({ ...audit, competitors, auditingInBackground: true });
 });
 
 router.post("/audits/draft", requireAuth, resolveTeamAndWorkspace, requireWorkspaceActionAny(["build_brand", "audits"], "create"), async (req, res): Promise<void> => {

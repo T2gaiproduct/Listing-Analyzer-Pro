@@ -245,34 +245,50 @@ export default function AuditDetail({ id }: { id: number }) {
     const record = audit as AuditDetailRecord | undefined;
     if (!record) return;
     if (record.projectOrigin !== PROJECT_ORIGIN_AUDIT_LISTING) return;
-    if (record.result != null && (record.overallScore ?? 0) > 0) return;
-    if (record.status === "failed") return;
-    if (analyzeAttemptedRef.current) return;
-    analyzeAttemptedRef.current = true;
+    if (record.result != null && (record.overallScore ?? 0) > 0) {
+      setAnalysisRunning(false);
+      return;
+    }
+    if (record.status === "failed") {
+      setAnalysisRunning(false);
+      return;
+    }
 
     let cancelled = false;
-    void (async () => {
-      setAnalysisRunning(true);
-      try {
-        await runListingAudit(record.id);
-        if (!cancelled) {
-          await queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(id) });
+    setAnalysisRunning(true);
+
+    // Create already kicked off background scoring when status is pending — poll only.
+    // For older drafts / stuck rows without a pending job, start analyze once.
+    const shouldKickAnalyze =
+      record.status !== "pending" && !analyzeAttemptedRef.current;
+    if (shouldKickAnalyze) {
+      analyzeAttemptedRef.current = true;
+      void (async () => {
+        try {
+          await runListingAudit(record.id);
+          if (!cancelled) {
+            await queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(id) });
+          }
+        } catch (err) {
+          if (!cancelled) {
+            toast({
+              title: "Audit failed",
+              description: err instanceof Error ? err.message : "Could not run the listing audit.",
+              variant: "destructive",
+            });
+            setAnalysisRunning(false);
+          }
         }
-      } catch (err) {
-        if (!cancelled) {
-          toast({
-            title: "Audit failed",
-            description: err instanceof Error ? err.message : "Could not run the listing audit.",
-            variant: "destructive",
-          });
-        }
-      } finally {
-        if (!cancelled) setAnalysisRunning(false);
-      }
-    })();
+      })();
+    }
+
+    const poll = window.setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(id) });
+    }, 2000);
 
     return () => {
       cancelled = true;
+      window.clearInterval(poll);
     };
   }, [audit, id, queryClient, toast]);
 
@@ -411,6 +427,17 @@ export default function AuditDetail({ id }: { id: number }) {
       )}
       {showOverview && (
         <div className="space-y-4">
+          {(analysisRunning || audit.status === "pending") && !hasAnalysis && (
+            <div className="flex items-start gap-3 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3">
+              <Loader2 className="w-5 h-5 text-orange-600 shrink-0 mt-0.5 animate-spin" />
+              <div>
+                <p className="text-sm font-semibold text-orange-900">Auditing…</p>
+                <p className="text-sm text-orange-800/80 mt-0.5">
+                  Your listing overview is ready. Scores will appear on the Audit result tab shortly.
+                </p>
+              </div>
+            </div>
+          )}
           <div>
             <h2 className="text-lg font-semibold tracking-tight text-foreground">{audit.productName}</h2>
             {audit.category?.trim() && (

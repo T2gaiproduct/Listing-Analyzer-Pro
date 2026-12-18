@@ -233,9 +233,12 @@ export default function AuditImportFromLinkPage() {
       void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(audit.id) });
 
       if (fromAuditListing) {
+        const reused = Boolean((audit as { reusedPriorAudit?: boolean }).reusedPriorAudit);
         toast({
-          title: "Audit complete",
-          description: "Review the overview and audit results on the listing details page.",
+          title: reused ? "Opened prior audit" : "Auditing…",
+          description: reused
+            ? "Listing text and images are unchanged — reused the last score."
+            : "Overview is ready. Scoring continues in the background.",
         });
         nav(auditListingDetailViewPath(audit.id, AUDIT_LISTING_HISTORY_FROM, "overview"));
       } else {
@@ -373,7 +376,7 @@ export default function AuditImportFromLinkPage() {
                 {saving || createAudit.isPending ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    {fromAuditListing ? "Running audit…" : "Saving…"}
+                    {fromAuditListing ? "Opening overview…" : "Saving…"}
                   </>
                 ) : fromAuditListing ? (
                   "Continue to audit"

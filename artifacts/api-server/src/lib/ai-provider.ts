@@ -5,6 +5,9 @@ import { db, settingsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { getOpenAIClient } from "./openai-client";
 import { getGeminiClient } from "./gemini-client";
+
+/** Faster/cheaper OpenAI chat model for listing audits (skill/custom routes still win). */
+const LISTING_AUDIT_FAST_OPENAI_MODEL = "gpt-4.1-mini";
 import { getClaudeClient, getClaudeChatModel } from "./claude-client";
 import { getReplitClient } from "./replit-client";
 import { resolveImageBuiltinProvider } from "./ai-image-provider-fallback.js";
@@ -246,9 +249,13 @@ export async function generateChatCompletion(
 
   // Replit path — uses Replit AI Integrations proxy (OpenAI-compatible)
   const client = provider === "replit" ? getReplitClient() : await getOpenAIClient();
+  // Listing audits are latency/cost sensitive — prefer a faster OpenAI chat model unless a
+  // skill route / custom provider already overrode the backend above.
+  const openaiChatModel =
+    options.useCase === "listing_audit" ? LISTING_AUDIT_FAST_OPENAI_MODEL : "gpt-5.4";
   try {
     const response = await client.chat.completions.create({
-      model: "gpt-5.4",
+      model: openaiChatModel,
       max_completion_tokens: options.maxTokens ?? 2048,
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
     });
