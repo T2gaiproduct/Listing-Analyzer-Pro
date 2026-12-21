@@ -1,10 +1,15 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link2, Upload, FolderOpen, FileArchive, Loader2, Download, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { buildStoreZip, filesToZipEntries, isImageFileName } from "@/lib/build-store-zip";
+import {
+  buildUrlGeneratorPreviewGroups,
+  revokePreviewGroups,
+  type UrlGeneratorPreviewGroup,
+} from "@/lib/url-generator-preview";
 import { apiFetch, ApiFetchError, readApiJson } from "@/lib/api-fetch";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -190,18 +195,72 @@ export default function UrlGeneratorPage() {
   const folderInputRef = useRef<HTMLInputElement>(null);
   const imagesInputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [previewGroups, setPreviewGroups] = useState<UrlGeneratorPreviewGroup[]>([]);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string>("");
   const [dragOver, setDragOver] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPreviewError(null);
+    if (!files.length) {
+      setPreviewGroups((prev) => {
+        revokePreviewGroups(prev);
+        return [];
+      });
+      setPreviewLoading(false);
+      return;
+    }
+
+    setPreviewLoading(true);
+    void buildUrlGeneratorPreviewGroups(files)
+      .then((groups) => {
+        if (cancelled) {
+          revokePreviewGroups(groups);
+          return;
+        }
+        setPreviewGroups((prev) => {
+          revokePreviewGroups(prev);
+          return groups;
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setPreviewGroups((prev) => {
+          revokePreviewGroups(prev);
+          return [];
+        });
+        setPreviewError(err instanceof Error ? err.message : "Could not preview selected images.");
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [files]);
+
+  useEffect(() => {
+    return () => {
+      setPreviewGroups((prev) => {
+        revokePreviewGroups(prev);
+        return [];
+      });
+    };
+  }, []);
 
   const { data: status, isLoading: statusLoading } = useQuery({
     queryKey: ["url-generator-status"],
     queryFn: fetchStatus,
   });
 
-  function onPick(list: FileList | null) {
+  function onPick(list: FileList | null, input?: HTMLInputElement | null) {
     if (!list?.length) return;
     setFiles(Array.from(list));
+    if (input) input.value = "";
   }
 
   async function onGenerate() {
@@ -343,7 +402,7 @@ export default function UrlGeneratorPage() {
             type="file"
             accept=".zip,application/zip"
             className="hidden"
-            onChange={(e) => onPick(e.target.files)}
+            onChange={(e) => onPick(e.target.files, e.target)}
           />
           <input
             ref={folderInputRef}
@@ -351,7 +410,7 @@ export default function UrlGeneratorPage() {
             className="hidden"
             multiple
             {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
-            onChange={(e) => onPick(e.target.files)}
+            onChange={(e) => onPick(e.target.files, e.target)}
           />
           <input
             ref={imagesInputRef}
@@ -359,7 +418,7 @@ export default function UrlGeneratorPage() {
             accept="image/*"
             multiple
             className="hidden"
-            onChange={(e) => onPick(e.target.files)}
+            onChange={(e) => onPick(e.target.files, e.target)}
           />
 
           <div
@@ -394,6 +453,41 @@ export default function UrlGeneratorPage() {
             </p>
             {files.length > 0 && (
               <p className="text-xs text-slate-500 mt-2">{summarizeSelection(files)}</p>
+            )}
+            {previewLoading && (
+              <p className="text-xs text-slate-500 mt-2">Loading image preview…</p>
+            )}
+            {previewError && (
+              <p className="text-xs text-rose-600 mt-2">{previewError}</p>
+            )}
+            {!previewLoading && previewGroups.length > 0 && (
+              <div className="mt-4 space-y-4 text-left">
+                {previewGroups.map((group) => (
+                  <div key={group.folder} className="space-y-2">
+                    <p className="text-xs font-semibold text-slate-600">
+                      {group.folder} · {group.items.length} image{group.items.length === 1 ? "" : "s"}
+                    </p>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+                      {group.items.map((item) => (
+                        <div
+                          key={`${group.folder}/${item.name}/${item.url}`}
+                          className="overflow-hidden rounded-md border border-slate-200 bg-white"
+                        >
+                          <img
+                            src={item.url}
+                            alt={item.name}
+                            loading="lazy"
+                            className="h-20 w-full object-cover bg-slate-100"
+                          />
+                          <p className="truncate px-1.5 py-1 text-[10px] text-slate-500" title={item.name}>
+                            {item.name}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
 
