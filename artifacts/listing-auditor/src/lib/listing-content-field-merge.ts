@@ -74,28 +74,33 @@ export type ListingPreviewLiveDraft = {
   keptKeywordIndexes?: number[];
 };
 
-function applyKeptIndexesToAi(
+export function defaultKeptIndexes(count: number): number[] {
+  return Array.from({ length: count }, (_, index) => index);
+}
+
+export function keptIndexListsEqual(a: number[] | undefined, b: number[] | undefined): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+/** Keep only AI bullets/keywords the user left checked (empty keep list = none). */
+export function applyKeptIndexesToAi(
   ai: GeneratedContent,
   keptBulletIndexes?: number[],
   keptKeywordIndexes?: number[],
 ): GeneratedContent {
-  const bulletCount = ai.bulletPoints?.length ?? 0;
-  const keywordCount = ai.keywords?.length ?? 0;
   let bulletPoints = ai.bulletPoints ?? [];
   let keywords = ai.keywords ?? [];
-  if (
-    keptBulletIndexes
-    && keptBulletIndexes.length > 0
-    && keptBulletIndexes.length < bulletCount
-  ) {
+  if (keptBulletIndexes !== undefined) {
     const keep = new Set(keptBulletIndexes);
     bulletPoints = bulletPoints.filter((_, index) => keep.has(index));
   }
-  if (
-    keptKeywordIndexes
-    && keptKeywordIndexes.length > 0
-    && keptKeywordIndexes.length < keywordCount
-  ) {
+  if (keptKeywordIndexes !== undefined) {
     const keep = new Set(keptKeywordIndexes);
     keywords = keywords.filter((_, index) => keep.has(index));
   }

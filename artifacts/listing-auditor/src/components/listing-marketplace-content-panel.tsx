@@ -19,7 +19,10 @@ import {
 } from "@/components/listing-content-card";
 import type { ListingContentFieldKey } from "@/lib/listing-content-field-merge";
 import {
+  applyKeptIndexesToAi,
   defaultFieldSourcesAi,
+  defaultKeptIndexes,
+  keptIndexListsEqual,
   LISTING_CONTENT_FIELD_KEYS,
   resolveAiSnapshot,
   type ContentVariantWithMeta,
@@ -138,8 +141,8 @@ export function ListingMarketplaceContentPanel({
   const [draftAiView, setDraftAiView] = useState<ListingContentView | null>(savedAiView);
   const [editingField, setEditingField] = useState<ListingContentFieldKey | null>(null);
   const [editingAttributeIndex, setEditingAttributeIndex] = useState<number | null>(null);
-  const [keptBulletIndexes, setKeptBulletIndexes] = useState<number[]>([]);
-  const [keptKeywordIndexes, setKeptKeywordIndexes] = useState<number[]>([]);
+  const [keptBulletIndexes, setKeptBulletIndexes] = useState<number[] | undefined>(undefined);
+  const [keptKeywordIndexes, setKeptKeywordIndexes] = useState<number[] | undefined>(undefined);
   const [regeneratingSection, setRegeneratingSection] = useState<
     "title" | "bulletPoints" | "keywords" | "htmlDescription" | null
   >(null);
@@ -152,25 +155,45 @@ export function ListingMarketplaceContentPanel({
     setDraftAiView(savedAiView ? cloneListingContentView(savedAiView) : null);
     setEditingField(null);
     setEditingAttributeIndex(null);
-    setKeptBulletIndexes((savedAiView?.bulletPoints ?? []).map((_, index) => index));
-    setKeptKeywordIndexes((savedAiView?.keywords ?? []).map((_, index) => index));
+    setKeptBulletIndexes(defaultKeptIndexes(savedAiView?.bulletPoints.length ?? 0));
+    setKeptKeywordIndexes(defaultKeptIndexes(savedAiView?.keywords.length ?? 0));
   }, [contentMarketplaceId, savedAiViewKey]);
+
+  const savedBulletKeeps = useMemo(
+    () => defaultKeptIndexes(savedAiView?.bulletPoints.length ?? 0),
+    [savedAiViewKey],
+  );
+  const savedKeywordKeeps = useMemo(
+    () => defaultKeptIndexes(savedAiView?.keywords.length ?? 0),
+    [savedAiViewKey],
+  );
 
   const aiEditsDirty = Boolean(
     savedAiView
     && draftAiView
     && JSON.stringify(savedAiView) !== JSON.stringify(draftAiView),
   );
+  const keepsDirty =
+    !keptIndexListsEqual(
+      keptBulletIndexes ?? savedBulletKeeps,
+      savedBulletKeeps,
+    )
+    || !keptIndexListsEqual(
+      keptKeywordIndexes ?? savedKeywordKeeps,
+      savedKeywordKeeps,
+    );
   const selectionsDirty =
-    !fieldSourcesEqual(draftFieldSources, savedFieldSources) || aiEditsDirty;
+    !fieldSourcesEqual(draftFieldSources, savedFieldSources) || aiEditsDirty || keepsDirty;
 
   const livePreviewDraft = useMemo((): ListingPreviewLiveDraft | null => {
     if (contentMarketplaceId == null || !draftAiView) return null;
+    const bulletCount = draftAiView.bulletPoints.length;
+    const keywordCount = draftAiView.keywords.length;
     return {
       fieldSources: draftFieldSources,
       aiSnapshot: listingViewToGenerated(draftAiView),
-      keptBulletIndexes,
-      keptKeywordIndexes,
+      keptBulletIndexes: keptBulletIndexes ?? defaultKeptIndexes(bulletCount),
+      keptKeywordIndexes: keptKeywordIndexes ?? defaultKeptIndexes(keywordCount),
     };
   }, [
     contentMarketplaceId,
@@ -360,10 +383,20 @@ export function ListingMarketplaceContentPanel({
                   : "bg-slate-400 hover:bg-slate-500 cursor-default",
               )}
               disabled={!selectionsDirty || saveFieldSelections.isPending || optimizeDisabled}
-              onClick={() => saveFieldSelections.mutate({
-                sources: draftFieldSources,
-                aiSnapshot: draftAiView ? listingViewToGenerated(draftAiView) : undefined,
-              })}
+              onClick={() => {
+                const rawAi = draftAiView ? listingViewToGenerated(draftAiView) : undefined;
+                const aiSnapshot = rawAi
+                  ? applyKeptIndexesToAi(
+                    rawAi,
+                    keptBulletIndexes ?? defaultKeptIndexes(rawAi.bulletPoints?.length ?? 0),
+                    keptKeywordIndexes ?? defaultKeptIndexes(rawAi.keywords?.length ?? 0),
+                  )
+                  : undefined;
+                saveFieldSelections.mutate({
+                  sources: draftFieldSources,
+                  aiSnapshot,
+                });
+              }}
             >
               {saveFieldSelections.isPending ? (
                 <>
@@ -462,8 +495,10 @@ export function ListingMarketplaceContentPanel({
                           body: JSON.stringify({
                             contentMarketplaceId,
                             section,
-                            keepBulletIndexes: keptBulletIndexes,
-                            keepKeywordIndexes: keptKeywordIndexes,
+                            keepBulletIndexes: keptBulletIndexes
+                              ?? defaultKeptIndexes(draftAiView?.bulletPoints.length ?? 0),
+                            keepKeywordIndexes: keptKeywordIndexes
+                              ?? defaultKeptIndexes(draftAiView?.keywords.length ?? 0),
                             aiSnapshot: draftAiView ? listingViewToGenerated(draftAiView) : undefined,
                           }),
                         },
@@ -500,8 +535,11 @@ export function ListingMarketplaceContentPanel({
               />
               {hasActiveContent && auditId && (
                 <p className="px-4 pb-3 text-[10px] text-slate-500 text-center">
-                  Green box = your choice (✓ AI or ✕ current). Listing Preview updates as you
-                  edit. Click <span className="font-semibold text-slate-700">Save</span> to persist.
+                  Green box = your choice (✓ AI or ✕ current). Only{" "}
+                  <span className="font-semibold text-slate-700">checked</span> bullets/keywords
+                  appear in Listing Preview. Click{" "}
+                  <span className="font-semibold text-slate-700">Save</span> to keep those choices
+                  after refresh.
                   {selectionsDirty && (
                     <span className="block mt-1 text-amber-800 font-medium">Unsaved changes on this tab.</span>
                   )}
