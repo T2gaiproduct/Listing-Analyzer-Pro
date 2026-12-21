@@ -1,7 +1,12 @@
 import { eq } from "drizzle-orm";
 import type { Audit, ImageRecord } from "@workspace/db";
 import { db, auditsTable } from "@workspace/db";
-import { collectAplusImages, collectGeneratedProductImages } from "./listing-export-shared.js";
+import {
+  collectAplusImages,
+  collectGeneratedProductImages,
+  collectListingPreviewAplusImages,
+  collectListingPreviewExportImages,
+} from "./listing-export-shared.js";
 import {
   ensureDropboxExportUrlForSource,
   isDropboxExcelExportEnabled,
@@ -260,6 +265,110 @@ export async function resolveAplusExportImageUrlsFromAudit(opts: {
   }
 
   return resolved;
+}
+
+async function resolveSourceImageExportUrl(opts: {
+  auditId: number;
+  sourceUrl: string;
+  graphicsProjectId?: number | null;
+  publicBaseUrl?: string;
+  index: number;
+  label: string;
+}): Promise<string | null> {
+  const source = prepareExportSourceUrl(opts.auditId, opts.sourceUrl, opts.index);
+  let url: string | null = null;
+  if (isDropboxExcelExportEnabled()) {
+    url = await ensureDropboxExportUrlForSource({
+      auditId: opts.auditId,
+      sourceUrl: source,
+      graphicsProjectId: opts.graphicsProjectId ?? null,
+      index: opts.index,
+    });
+    if (!url) {
+      throw new Error(
+        `Could not upload ${opts.label} to Dropbox. Check DROPBOX_REFRESH_TOKEN, DROPBOX_APP_KEY, DROPBOX_APP_SECRET, and scopes files.content.write and sharing.write.`,
+      );
+    }
+  } else {
+    url = resolvePublishImageCandidate({
+      auditId: opts.auditId,
+      sourceUrl: source,
+      publicBaseUrl: opts.publicBaseUrl,
+      graphicsProjectId: opts.graphicsProjectId,
+      index: opts.index,
+      exportListing: true,
+    });
+  }
+  return sanitizeMarketplacePublishImageUrl(url);
+}
+
+/**
+ * Image Order for the multi-marketplace workbook: only images Listing Preview shows
+ * (generated gallery, then A+ modules), in preview order.
+ */
+export async function resolveListingPreviewExportImageUrlsFromAudit(opts: {
+  audit: Audit;
+  graphicsImageRecords?: ImageRecord[];
+  graphicsProjectId?: number | null;
+  publicBaseUrl?: string;
+  maxImages?: number;
+}): Promise<{
+  productImages: { url: string; type: string }[];
+  aplusImages: { url: string; moduleId: string }[];
+  productUrls: string[];
+  aplusUrls: Array<{ url: string; moduleId: string }>;
+  allUrls: string[];
+}> {
+  const max = opts.maxImages ?? 6;
+  const previewProductImages = collectListingPreviewExportImages(opts.audit, opts.graphicsImageRecords);
+  const previewAplusImages = collectListingPreviewAplusImages(opts.audit);
+  const productImages: { url: string; type: string }[] = [];
+  const aplusImages: { url: string; moduleId: string }[] = [];
+  const productUrls: string[] = [];
+  const aplusUrls: Array<{ url: string; moduleId: string }> = [];
+  const seen = new Set<string>();
+
+  for (const [index, img] of previewProductImages.entries()) {
+    if (productUrls.length + aplusUrls.length >= max) break;
+    const url = await resolveSourceImageExportUrl({
+      auditId: opts.audit.id,
+      sourceUrl: img.url,
+      graphicsProjectId: opts.graphicsProjectId,
+      publicBaseUrl: opts.publicBaseUrl,
+      index,
+      label: `listing image ${index + 1}`,
+    });
+    if (url && !seen.has(url)) {
+      productUrls.push(url);
+      productImages.push(img);
+      seen.add(url);
+    }
+  }
+
+  for (const [index, img] of previewAplusImages.entries()) {
+    if (productUrls.length + aplusUrls.length >= max) break;
+    const url = await resolveSourceImageExportUrl({
+      auditId: opts.audit.id,
+      sourceUrl: img.url,
+      graphicsProjectId: opts.graphicsProjectId,
+      publicBaseUrl: opts.publicBaseUrl,
+      index: 200 + index,
+      label: `A+ image (${img.moduleId})`,
+    });
+    if (url && !seen.has(url)) {
+      aplusUrls.push({ url, moduleId: img.moduleId });
+      aplusImages.push(img);
+      seen.add(url);
+    }
+  }
+
+  return {
+    productImages,
+    aplusImages,
+    productUrls,
+    aplusUrls,
+    allUrls: [...productUrls, ...aplusUrls.map((a) => a.url)].slice(0, max),
+  };
 }
 
 /** Product graphics first, then A+ modules — for Image Order / flat-file image URL columns. */

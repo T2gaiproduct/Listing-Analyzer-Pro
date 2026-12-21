@@ -14,13 +14,16 @@ import {
   resolveAiSnapshot,
 } from "./listing-content-field-merge.js";
 import {
-  collectAplusImages,
-  collectGeneratedProductImages,
   htmlForListingExport,
   slugify,
   stripHtml,
 } from "./listing-export-shared.js";
-import { resolveListingAndAplusExportImageUrlsFromAudit } from "./materialize-audit-images-for-publish.js";
+import { resolveListingPreviewExportImageUrlsFromAudit } from "./materialize-audit-images-for-publish.js";
+import {
+  isSyntheticScratchGeneratedContent,
+  isSyntheticScratchListingBullet,
+  scratchListingIdentityFromAudit,
+} from "./scratch-listing-synthetic.js";
 
 const MARKETPLACE_SHEET_NAMES: Record<string, string> = {
   amazon: "amazon_3p",
@@ -65,6 +68,29 @@ function variantToExportContent(
   return mergeListingContentByFieldSources(sourceListing, ai, fieldSources);
 }
 
+/** Same copy Listing Preview shows: drop empty and scratch-placeholder bullets/keywords. */
+function listingPreviewExportContent(
+  content: GeneratedContent,
+  audit: Audit,
+): GeneratedContent | null {
+  const identity = scratchListingIdentityFromAudit(audit);
+  if (isSyntheticScratchGeneratedContent(content, identity)) return null;
+  const bulletPoints = (content.bulletPoints ?? [])
+    .map((bullet) => bullet?.trim() ?? "")
+    .filter((bullet) => bullet && !isSyntheticScratchListingBullet(bullet));
+  const keywords = (content.keywords ?? []).map((keyword) => keyword?.trim() ?? "").filter(Boolean);
+  const title = content.title?.trim() ?? "";
+  const htmlDescription = content.htmlDescription?.trim() ?? "";
+  if (!title && bulletPoints.length === 0 && !htmlDescription) return null;
+  return {
+    title,
+    bulletPoints,
+    keywords,
+    htmlDescription,
+    attributes: content.attributes,
+  };
+}
+
 function hasListingCopy(content: GeneratedContent): boolean {
   return Boolean(
     content.title?.trim()
@@ -73,6 +99,35 @@ function hasListingCopy(content: GeneratedContent): boolean {
     || content.htmlDescription?.trim()
     || (content.attributes?.length ?? 0) > 0,
   );
+}
+
+/** Strip research phrasing the same way Listing Preview does. */
+function sanitizeReferenceNotesForListingPreview(notes: string): string {
+  let text = notes.trim();
+  if (!text) return text;
+
+  const leadIns = [
+    /^(the\s+)?references?\s+suggest(s)?\s+(that\s+)?/i,
+    /^(the\s+)?references?\s+indicate(s)?\s+(that\s+)?/i,
+    /^(the\s+)?references?\s+point(s)?\s+to\s+(the\s+fact\s+that\s+)?/i,
+    /^(the\s+)?reference\s+suggest(s)?\s+(that\s+)?/i,
+    /^(the\s+)?reference\s+indicates?\s+(that\s+)?/i,
+    /^(the\s+)?reference\s+points?\s+to\s+/i,
+    /^references?\s+(commonly|often|typically)\s+/i,
+  ];
+
+  for (const pattern of leadIns) {
+    if (pattern.test(text)) {
+      text = text.replace(pattern, "");
+      break;
+    }
+  }
+
+  const cleaned = text.trim();
+  if (cleaned.length > 0) {
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
+  return notes.trim();
 }
 
 /** Keep first occurrence of each attribute name (case-insensitive). */
@@ -127,7 +182,8 @@ export function collectUniqueSpecificationAttributes(opts: {
     const key = attribute.toLowerCase();
     researchSeen.add(key);
     const seller = sellerByKey.get(key);
-    const value = (seller?.value ?? row.referencePatternNotes?.trim() ?? "").trim();
+    const raw = (seller?.value ?? row.referencePatternNotes?.trim() ?? "").trim();
+    const value = seller ? raw : sanitizeReferenceNotesForListingPreview(raw);
     if (!value) continue;
     fromResearch.push({ attribute: seller?.attribute ?? attribute, value });
   }
@@ -245,15 +301,16 @@ export async function buildMultiMarketplaceExcelBuffer(opts: {
   for (const row of variants) {
     const meta = marketplaceById.get(row.contentMarketplaceId);
     if (!meta) continue;
-    const content = variantToExportContent(row.generatedContent, sourceListing);
-    if (!hasListingCopy(content)) continue;
+    const merged = variantToExportContent(row.generatedContent, sourceListing);
+    const content = listingPreviewExportContent(merged, audit);
+    if (!content || !hasListingCopy(content)) continue;
     sheets.push({ slug: meta.slug, name: meta.name, content });
   }
 
   if (sheets.length === 0 && audit.generatedContent && audit.contentMarketplaceId != null) {
     const meta = marketplaceById.get(audit.contentMarketplaceId);
-    const legacy = audit.generatedContent as GeneratedContent;
-    if (meta && hasListingCopy(legacy)) {
+    const legacy = listingPreviewExportContent(audit.generatedContent as GeneratedContent, audit);
+    if (meta && legacy && hasListingCopy(legacy)) {
       sheets.push({ slug: meta.slug, name: meta.name, content: legacy });
     }
   }
@@ -270,12 +327,11 @@ export async function buildMultiMarketplaceExcelBuffer(opts: {
 
   const sku = `SL-${audit.id}`;
   const folder = folderSlug(audit, sku);
-  const generatedProductImages = collectGeneratedProductImages(
-    audit,
-    opts.graphicsImageRecords,
-  );
-  const aplusModules = collectAplusImages(audit);
-  const { allUrls: publishUrls } = await resolveListingAndAplusExportImageUrlsFromAudit({
+  const {
+    productImages: generatedProductImages,
+    aplusImages: aplusModules,
+    allUrls: publishUrls,
+  } = await resolveListingPreviewExportImageUrlsFromAudit({
     audit,
     graphicsImageRecords: opts.graphicsImageRecords,
     graphicsProjectId: opts.graphicsProjectId ?? null,

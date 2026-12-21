@@ -36,7 +36,7 @@ function isSyntheticScratchListingTitle(
   return false;
 }
 
-function isSyntheticScratchListingBullet(text: string): boolean {
+export function isSyntheticScratchListingBullet(text: string): boolean {
   const lower = text.trim().toLowerCase();
   if (!lower) return false;
   return SYNTHETIC_BULLET_MARKERS.some((m) => lower.includes(m));

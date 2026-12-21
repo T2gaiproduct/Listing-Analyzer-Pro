@@ -215,12 +215,96 @@ export function collectGeneratedProductImages(
   return collectGeneratedFromRecords(auditRecords);
 }
 
+/** Listing Preview gallery rules (generatedOnly): graphics URLs, not uploads or source files. */
+export function isListingPreviewExportImageUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+
+  const name = generatedImageFilename(trimmed).toLowerCase();
+  if (!name) return false;
+  if (name.startsWith("source_") || name.includes("aplus_source") || name.startsWith("edit_ref")) {
+    return false;
+  }
+  if (trimmed.includes("/api/images/graphics/")) return true;
+  if (trimmed.startsWith("data:image/")) return false;
+  if (!isAppGeneratedImageUrl(trimmed)) return false;
+  if (/^publish_\d+_\d+\.[a-z0-9]+$/i.test(name)) return false;
+  if (/^(lifestyle|feature|main|infographic)_/i.test(name)) return true;
+  if (name.startsWith("aplus_")) return false;
+  return false;
+}
+
+function isListingPreviewExportRecord(record: { type?: string; currentUrl?: string }): boolean {
+  const url = record.currentUrl?.trim() ?? "";
+  if (!url) return false;
+  const type = record.type?.toLowerCase() ?? "";
+  if (type === "source" || type === "upload") return false;
+  return isListingPreviewExportImageUrl(url);
+}
+
+function legacyGeneratedPreviewUrls(audit: Audit): string[] {
+  const generated = readLegacyImages(audit);
+  const urls: string[] = [];
+  for (const url of [...(generated.main ?? []), ...(generated.lifestyle ?? []), ...(generated.infographic ?? [])]) {
+    if (url?.trim() && !urls.includes(url)) urls.push(url);
+  }
+  return urls;
+}
+
+/**
+ * Gallery images Listing Preview shows: generated graphics in preview order.
+ * Scraped, source, and upload images are omitted. A+ modules are collected separately.
+ */
+export function collectListingPreviewExportImages(
+  audit: Audit,
+  graphicsImageRecords?: Array<{ type?: string; currentUrl?: string }> | null,
+): { url: string; type: string }[] {
+  const seen = new Set<string>();
+  const out: { url: string; type: string }[] = [];
+  const add = (url: string | undefined | null, type: string) => {
+    const trimmed = url?.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    out.push({ url: trimmed, type });
+  };
+
+  for (const record of graphicsImageRecords ?? []) {
+    const url = record.currentUrl?.trim();
+    if (url && isListingPreviewExportImageUrl(url)) add(url, record.type?.trim() || "graphic");
+  }
+
+  const auditRecords = (audit.imageRecords as ImageRecord[] | null) ?? [];
+  for (const record of auditRecords) {
+    if (isListingPreviewExportRecord(record)) add(record.currentUrl, record.type);
+  }
+
+  for (const url of legacyGeneratedPreviewUrls(audit)) {
+    if (isListingPreviewExportImageUrl(url) || url.startsWith("data:image/")) add(url, "generated");
+  }
+
+  return out;
+}
+
+const LISTING_PREVIEW_APLUS_ORDER: Record<string, number> = {
+  hero: 0,
+  features: 1,
+  comparison: 2,
+  brand_story: 3,
+};
+
 export function collectAplusImages(audit: Audit): { url: string; moduleId: string }[] {
   const aplus = readLegacyImages(audit).aplus;
   const modules = aplus?.modules ?? [];
   return modules
     .filter((m): m is AplusModule => Boolean(m.imageUrl?.trim()))
     .map((m) => ({ url: m.imageUrl.trim(), moduleId: m.id }));
+}
+
+/** A+ images in the same order Listing Preview renders them. */
+export function collectListingPreviewAplusImages(audit: Audit): { url: string; moduleId: string }[] {
+  return [...collectAplusImages(audit)].sort(
+    (a, b) => (LISTING_PREVIEW_APLUS_ORDER[a.moduleId] ?? 99) - (LISTING_PREVIEW_APLUS_ORDER[b.moduleId] ?? 99),
+  );
 }
 
 export function toAbsoluteAssetUrl(url: string, publicBaseUrl?: string): string {

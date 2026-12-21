@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Request } from "express";
 import { getRequestUserId } from "./request-auth.js";
 import { db, auditsTable, graphicsProjectsTable } from "@workspace/db";
@@ -70,14 +70,21 @@ export async function loadAuditForExport(
     }
   }
 
-  const [graphicsProject] = await db
+  // Same project Listing Preview uses: newest first, then the signed-in user's own project.
+  const actorId = getRequestUserId(req) ?? (req as AuthedRequest).userId;
+  const graphicsProjects = await db
     .select()
     .from(graphicsProjectsTable)
     .where(and(
       eq(graphicsProjectsTable.auditId, auditId),
       eq(graphicsProjectsTable.isDeleted, 0),
     ))
-    .limit(1);
+    .orderBy(desc(graphicsProjectsTable.updatedAt));
+  graphicsProjects.sort((a, b) => {
+    const aOwn = a.createdByUserId === actorId ? 1 : 0;
+    const bOwn = b.createdByUserId === actorId ? 1 : 0;
+    return bOwn - aOwn;
+  });
 
-  return { audit, graphicsProject: graphicsProject ?? null };
+  return { audit, graphicsProject: graphicsProjects[0] ?? null };
 }

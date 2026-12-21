@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { Audit, ImageRecord } from "@workspace/db";
 import {
   collectGeneratedProductImages,
+  collectListingPreviewExportImages,
   isGeneratedExportImageUrl,
 } from "./listing-export-shared.js";
 
@@ -61,6 +62,54 @@ function testGraphicsRecordsOnlyWhenPresent(): void {
   assert.equal(collectGeneratedProductImages(audit, placeholders).length, 0);
 }
 
+function testListingPreviewImagesSkipSourceAndKeepPreviewOrder(): void {
+  const audit = {
+    id: 3,
+    imageUrls: ["/api/images/3/source_0.jpg"],
+    imageRecords: [
+      {
+        id: "lifestyle_0",
+        type: "lifestyle",
+        index: 0,
+        style: "premium",
+        aspectRatio: "1:1",
+        currentUrl: "/api/images/graphics/2/lifestyle_0_new.png",
+        versions: [],
+      },
+      {
+        id: "source_0",
+        type: "source",
+        index: 0,
+        style: "premium",
+        aspectRatio: "1:1",
+        currentUrl: "/api/images/3/source_0.jpg",
+        versions: [],
+      },
+    ] as ImageRecord[],
+    generatedImages: { main: [], lifestyle: [], infographic: [] },
+  } as unknown as Audit;
+
+  const graphics = [
+    {
+      id: "lifestyle_0",
+      type: "lifestyle",
+      index: 0,
+      style: "premium",
+      aspectRatio: "1:1",
+      currentUrl: "/api/images/graphics/2/lifestyle_0_new.png",
+      versions: [],
+    },
+  ] as ImageRecord[];
+
+  const picked = collectListingPreviewExportImages(audit, graphics);
+  assert.deepEqual(picked.map((img) => img.url), ["/api/images/graphics/2/lifestyle_0_new.png"]);
+  assert.equal(
+    collectListingPreviewExportImages(audit, []).some((img) => img.url.includes("source_")),
+    false,
+  );
+}
+
 testRejectsSourceAndUploadUrls();
 testGraphicsRecordsOnlyWhenPresent();
+testListingPreviewImagesSkipSourceAndKeepPreviewOrder();
 console.log("listing-export-generated-images: generated-only URLs");
