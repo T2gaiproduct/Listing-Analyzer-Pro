@@ -142,8 +142,10 @@ import {
 } from "@/lib/listing-compare-eligibility";
 import { listingViewToGenerated } from "@/components/listing-content-card";
 import {
+  buildListingPreviewFromLiveDraft,
   variantToPreviewGeneratedContent,
   type ContentVariantWithMeta,
+  type ListingPreviewLiveDraft,
 } from "@/lib/listing-content-field-merge";
 import {
   auditContentVariantHasOptimizedListing,
@@ -758,6 +760,25 @@ export default function AuditWorkflow() {
   }, [contentMarketplaces, isWalmartWorkflow]);
   const [contentMarketplaceId, setContentMarketplaceId] = useState<number | undefined>(undefined);
   const [listingPreviewMarketplaceId, setListingPreviewMarketplaceId] = useState<number | undefined>(undefined);
+  const [livePreviewDrafts, setLivePreviewDrafts] = useState<
+    Record<number, ListingPreviewLiveDraft>
+  >({});
+
+  const handleLivePreviewChange = useCallback((marketplaceId: number, draft: ListingPreviewLiveDraft | null) => {
+    setLivePreviewDrafts((prev) => {
+      if (!draft) {
+        const { [marketplaceId]: _drop, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [marketplaceId]: draft };
+    });
+    setListingPreviewMarketplaceId(marketplaceId);
+  }, []);
+
+  const handleContentMarketplaceChange = useCallback((marketplaceId: number) => {
+    setContentMarketplaceId(marketplaceId);
+    setListingPreviewMarketplaceId(marketplaceId);
+  }, []);
 
   useEffect(() => {
     if (!workflowMarketplaces.length) return;
@@ -1485,6 +1506,16 @@ export default function AuditWorkflow() {
       return null;
     }
     if (listingPreviewMarketplaceId != null) {
+      const liveDraft = livePreviewDrafts[listingPreviewMarketplaceId];
+      if (liveDraft) {
+        const fromDraft = buildListingPreviewFromLiveDraft(
+          listingPreviewMergeBaselineFor(listingPreviewMarketplaceId),
+          liveDraft,
+        );
+        if (fromDraft && !isSyntheticScratchGeneratedContent(fromDraft, scratchListingIdentity)) {
+          return fromDraft;
+        }
+      }
       const fromTab = contentVariants.find((v) => v.contentMarketplaceId === listingPreviewMarketplaceId)
         ?.generatedContent as ContentVariantWithMeta | undefined;
       const tabContent = variantToPreviewGeneratedContent(
@@ -1509,12 +1540,13 @@ export default function AuditWorkflow() {
     scratchListingIdentity,
     generatedContent,
     auditSavedContentMarketplaceId,
+    livePreviewDrafts,
   ]);
 
   const scratchListingSuggestions = useMemo(
     () => [
       "Pick a marketplace tab, then generate optimized title, bullets, keywords, and description.",
-      "Save your choices on each marketplace tab so Listing Preview uses the right copy.",
+      "Listing Preview updates as you edit. Save each marketplace tab to persist your choices.",
     ],
     [],
   );
@@ -2719,7 +2751,7 @@ export default function AuditWorkflow() {
       <ListingMarketplaceContentPanel
         contentMarketplaces={workflowMarketplaces}
         contentMarketplaceId={contentMarketplaceId}
-        onContentMarketplaceChange={setContentMarketplaceId}
+        onContentMarketplaceChange={handleContentMarketplaceChange}
         contentVariants={contentVariants}
         legacyGeneratedContent={generatedContent}
         legacyMarketplaceId={auditSavedContentMarketplaceId}
@@ -2731,6 +2763,7 @@ export default function AuditWorkflow() {
         existingContent={scratchExistingListingContent}
         showListingCompare={listingContentViewHasBaseline(scratchExistingListingContent)}
         auditId={currentAuditId}
+        onLivePreviewChange={handleLivePreviewChange}
         onContentVariantsUpdated={(variants) => {
           if (!currentAuditId) return;
           queryClient.setQueryData<GetAuditQueryResult | undefined>(
@@ -2753,6 +2786,8 @@ export default function AuditWorkflow() {
     [
       auditSavedContentMarketplaceId,
       contentMarketplaceId,
+      handleContentMarketplaceChange,
+      handleLivePreviewChange,
       workflowMarketplaces,
       contentVariants,
       currentAuditId,

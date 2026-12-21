@@ -78,7 +78,9 @@ import {
 import { ProductWorkflowStepContent } from "@/components/product-workflow-step-content";
 import {
   type ContentVariantWithMeta,
+  buildListingPreviewFromLiveDraft,
   variantToPreviewGeneratedContent,
+  type ListingPreviewLiveDraft,
 } from "@/lib/listing-content-field-merge";
 import { ProductExplorerOverviewPreview } from "@/components/product-explorer-overview-preview";
 import {
@@ -1051,6 +1053,25 @@ export default function ProductDetailPage({ id }: { id: number }) {
   const [listingPreviewMarketplaceId, setListingPreviewMarketplaceId] = useState<number | undefined>(
     undefined,
   );
+  const [livePreviewDrafts, setLivePreviewDrafts] = useState<
+    Record<number, ListingPreviewLiveDraft>
+  >({});
+
+  const handleLivePreviewChange = useCallback((marketplaceId: number, draft: ListingPreviewLiveDraft | null) => {
+    setLivePreviewDrafts((prev) => {
+      if (!draft) {
+        const { [marketplaceId]: _drop, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [marketplaceId]: draft };
+    });
+    setListingPreviewMarketplaceId(marketplaceId);
+  }, []);
+
+  const handleContentMarketplaceChange = useCallback((marketplaceId: number) => {
+    setContentMarketplaceId(marketplaceId);
+    setListingPreviewMarketplaceId(marketplaceId);
+  }, []);
 
   useEffect(() => {
     if (!contentMarketplaces.length) return;
@@ -1396,6 +1417,14 @@ export default function ProductDetailPage({ id }: { id: number }) {
   /** Listing Preview tab: merged optimized copy for the selected preview marketplace (user field picks). */
   const listingPreviewGeneratedContent = useMemo((): GeneratedContent | null => {
     if (listingPreviewMarketplaceId != null) {
+      const liveDraft = livePreviewDrafts[listingPreviewMarketplaceId];
+      if (liveDraft) {
+        const fromDraft = buildListingPreviewFromLiveDraft(
+          listingPreviewMergeBaselineFor(listingPreviewMarketplaceId),
+          liveDraft,
+        );
+        if (fromDraft) return fromDraft;
+      }
       const fromTab = contentVariants.find((v) => v.contentMarketplaceId === listingPreviewMarketplaceId)
         ?.generatedContent as ContentVariantWithMeta | undefined;
       const tabContent = variantToPreviewGeneratedContent(
@@ -1423,6 +1452,7 @@ export default function ProductDetailPage({ id }: { id: number }) {
     effectiveAudit,
     listingPreviewMarketplaces.length,
     listingPreviewMergeBaselineFor,
+    livePreviewDrafts,
   ]);
 
   useEffect(() => {
@@ -1931,7 +1961,7 @@ export default function ProductDetailPage({ id }: { id: number }) {
       <ListingMarketplaceContentPanel
         contentMarketplaces={contentMarketplaces}
         contentMarketplaceId={contentMarketplaceId}
-        onContentMarketplaceChange={setContentMarketplaceId}
+        onContentMarketplaceChange={handleContentMarketplaceChange}
         contentVariants={contentVariants}
         legacyGeneratedContent={effectiveAudit?.generatedContent}
         legacyMarketplaceId={auditSavedContentMarketplaceId}
@@ -1948,6 +1978,7 @@ export default function ProductDetailPage({ id }: { id: number }) {
         showListingCompare={shouldShowExistingListingContent(listingProduct, effectiveAudit)}
         auditId={optimizeAuditId}
         onFieldSelectionsSaved={setListingPreviewMarketplaceId}
+        onLivePreviewChange={handleLivePreviewChange}
         onContentVariantsUpdated={(variants) => {
           const mergeAudit = (current: GetAuditQueryResult | undefined) => (current
             ? { ...current, contentVariants: variants }
@@ -1976,6 +2007,8 @@ export default function ProductDetailPage({ id }: { id: number }) {
       contentVariants,
       effectiveAudit,
       existingListingContent,
+      handleContentMarketplaceChange,
+      handleLivePreviewChange,
       handleOptimizeContent,
       id,
       isOptimizingContent,

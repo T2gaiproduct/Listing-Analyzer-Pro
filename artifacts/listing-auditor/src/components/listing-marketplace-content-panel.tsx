@@ -24,6 +24,7 @@ import {
   resolveAiSnapshot,
   type ContentVariantWithMeta,
   type ListingContentFieldSources,
+  type ListingPreviewLiveDraft,
 } from "@/lib/listing-content-field-merge";
 import { useToast } from "@/hooks/use-toast";
 
@@ -59,6 +60,7 @@ export function ListingMarketplaceContentPanel({
   auditId,
   onContentVariantsUpdated,
   onFieldSelectionsSaved,
+  onLivePreviewChange,
 }: {
   contentMarketplaces: ContentMarketplaceOption[];
   contentMarketplaceId?: number;
@@ -78,6 +80,8 @@ export function ListingMarketplaceContentPanel({
   auditId?: number | null;
   onContentVariantsUpdated?: (variants: ContentVariantRow[]) => void;
   onFieldSelectionsSaved?: (contentMarketplaceId: number) => void;
+  /** Live draft for Listing Preview (edits, field picks, keep/uncheck bullets & keywords). */
+  onLivePreviewChange?: (contentMarketplaceId: number, draft: ListingPreviewLiveDraft | null) => void;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -159,6 +163,27 @@ export function ListingMarketplaceContentPanel({
   );
   const selectionsDirty =
     !fieldSourcesEqual(draftFieldSources, savedFieldSources) || aiEditsDirty;
+
+  const livePreviewDraft = useMemo((): ListingPreviewLiveDraft | null => {
+    if (contentMarketplaceId == null || !draftAiView) return null;
+    return {
+      fieldSources: draftFieldSources,
+      aiSnapshot: listingViewToGenerated(draftAiView),
+      keptBulletIndexes,
+      keptKeywordIndexes,
+    };
+  }, [
+    contentMarketplaceId,
+    draftAiView,
+    draftFieldSources,
+    keptBulletIndexes,
+    keptKeywordIndexes,
+  ]);
+
+  useEffect(() => {
+    if (contentMarketplaceId == null) return;
+    onLivePreviewChange?.(contentMarketplaceId, livePreviewDraft);
+  }, [contentMarketplaceId, livePreviewDraft, onLivePreviewChange]);
 
   const saveFieldSelections = useMutation({
     mutationFn: async (payload: {
@@ -475,9 +500,8 @@ export function ListingMarketplaceContentPanel({
               />
               {hasActiveContent && auditId && (
                 <p className="px-4 pb-3 text-[10px] text-slate-500 text-center">
-                  Green box = your choice (✓ AI or ✕ current). Click{" "}
-                  <span className="font-semibold text-slate-700">Save</span>{" "}
-                  for this marketplace tab — Listing Preview updates only after Save.
+                  Green box = your choice (✓ AI or ✕ current). Listing Preview updates as you
+                  edit. Click <span className="font-semibold text-slate-700">Save</span> to persist.
                   {selectionsDirty && (
                     <span className="block mt-1 text-amber-800 font-medium">Unsaved changes on this tab.</span>
                   )}

@@ -67,6 +67,68 @@ export function variantToPreviewGeneratedContent(
   return merged;
 }
 
+export type ListingPreviewLiveDraft = {
+  fieldSources: ListingContentFieldSources;
+  aiSnapshot: GeneratedContent;
+  keptBulletIndexes?: number[];
+  keptKeywordIndexes?: number[];
+};
+
+function applyKeptIndexesToAi(
+  ai: GeneratedContent,
+  keptBulletIndexes?: number[],
+  keptKeywordIndexes?: number[],
+): GeneratedContent {
+  const bulletCount = ai.bulletPoints?.length ?? 0;
+  const keywordCount = ai.keywords?.length ?? 0;
+  let bulletPoints = ai.bulletPoints ?? [];
+  let keywords = ai.keywords ?? [];
+  if (
+    keptBulletIndexes
+    && keptBulletIndexes.length > 0
+    && keptBulletIndexes.length < bulletCount
+  ) {
+    const keep = new Set(keptBulletIndexes);
+    bulletPoints = bulletPoints.filter((_, index) => keep.has(index));
+  }
+  if (
+    keptKeywordIndexes
+    && keptKeywordIndexes.length > 0
+    && keptKeywordIndexes.length < keywordCount
+  ) {
+    const keep = new Set(keptKeywordIndexes);
+    keywords = keywords.filter((_, index) => keep.has(index));
+  }
+  return { ...ai, bulletPoints, keywords };
+}
+
+/** Optimized tab draft → Listing Preview (edits, ✓/✕ picks, unchecked bullets/keywords). */
+export function buildListingPreviewFromLiveDraft(
+  existing: GeneratedContent | null | undefined,
+  draft: ListingPreviewLiveDraft,
+): GeneratedContent | null {
+  const existingGc: GeneratedContent = existing ?? {
+    title: "",
+    bulletPoints: [],
+    keywords: [],
+    htmlDescription: "",
+  };
+  const ai = applyKeptIndexesToAi(
+    draft.aiSnapshot,
+    draft.keptBulletIndexes,
+    draft.keptKeywordIndexes,
+  );
+  const merged = mergeListingContentByFieldSources(existingGc, ai, draft.fieldSources);
+  const hasCopy = Boolean(
+    merged.title?.trim()
+    || (merged.bulletPoints?.some((b) => b.trim()))
+    || (merged.keywords?.some((k) => k.trim()))
+    || merged.htmlDescription?.trim()
+    || (merged.attributes?.length ?? 0) > 0,
+  );
+  return hasCopy ? merged : null;
+}
+
 export function mergeListingContentByFieldSources(
   existing: GeneratedContent,
   ai: GeneratedContent,
