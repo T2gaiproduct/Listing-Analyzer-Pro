@@ -214,11 +214,6 @@ export function ProductListingPreview({
     return normalizeBulletPoints((audit?.bulletPoints ?? []).filter((b) => b?.trim()));
   }, [generatedContent, audit, generatedOnly, scrubOptimizedCopy]);
 
-  const backendKeywords = useMemo(() => {
-    const gc = scrubOptimizedCopy(generatedContent) ?? scrubOptimizedCopy(audit?.generatedContent);
-    return (gc?.keywords ?? []).map((k) => k.trim()).filter(Boolean);
-  }, [generatedContent, audit, scrubOptimizedCopy]);
-
   const htmlDescription = useMemo(() => {
     const gc = scrubOptimizedCopy(generatedContent) ?? scrubOptimizedCopy(audit?.generatedContent);
     const fromProps = gc?.htmlDescription?.trim() ?? "";
@@ -645,13 +640,6 @@ export function ProductListingPreview({
                     <li key={`${i}-${bullet.slice(0, 24)}`}>{bullet}</li>
                   ))}
                 </ul>
-              </div>
-            )}
-
-            {backendKeywords.length > 0 && (
-              <div>
-                <p className="text-[11px] font-semibold text-slate-900 mb-1">Search terms (backend)</p>
-                <p className="text-[11px] text-slate-600 leading-relaxed">{backendKeywords.join(", ")}</p>
               </div>
             )}
           </div>
