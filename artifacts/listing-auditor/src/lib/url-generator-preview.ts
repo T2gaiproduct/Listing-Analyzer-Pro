@@ -1,8 +1,11 @@
 import { filesToZipEntries, isImageFileName } from "@/lib/build-store-zip";
 
 export type UrlGeneratorPreviewItem = {
+  id: string;
   name: string;
+  path: string;
   url: string;
+  file: File;
 };
 
 export type UrlGeneratorPreviewGroup = {
@@ -111,10 +114,29 @@ function groupMappedImages(
     const folder = parts.length > 1 ? parts[0]! : "ungrouped";
     const name = parts[parts.length - 1] || item.file.name;
     const list = groups.get(folder) ?? [];
-    list.push({ name, url: URL.createObjectURL(item.file) });
+    list.push({
+      id: item.path,
+      name,
+      path: item.path,
+      url: URL.createObjectURL(item.file),
+      file: item.file,
+    });
     groups.set(folder, list);
   }
   return Array.from(groups.entries()).map(([folder, items]) => ({ folder, items }));
+}
+
+export function previewItemIds(groups: UrlGeneratorPreviewGroup[]): string[] {
+  return groups.flatMap((group) => group.items.map((item) => item.id));
+}
+
+export function selectedPreviewFiles(
+  groups: UrlGeneratorPreviewGroup[],
+  selectedIds: Set<string>,
+): File[] {
+  return groups.flatMap((group) =>
+    group.items.filter((item) => selectedIds.has(item.id)).map((item) => item.file),
+  );
 }
 
 export function revokePreviewGroups(groups: UrlGeneratorPreviewGroup[]): void {
