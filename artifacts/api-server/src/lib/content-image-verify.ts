@@ -275,6 +275,83 @@ export function measurementsMatch(aValue: string, aUnit: string, bValue: string,
 
 const CLAIM_RE = /(\d+(?:\.\d+)?)\s*(fl\.?\s*oz|ounces?|oz|millilit(?:er|re)s?|ml|lit(?:er|re)s?|l|kilograms?|kg|grams?|g|pounds?|lbs?|inches|inch|in|"|cm|mm|ft|pack|packs|pcs|pc|pieces?|count)\b/gi;
 
+/** Skip 5G/4G and GB/MB storage tokens that the measurement regex can misread as grams. */
+export function shouldIgnoreMeasurementClaim(
+  fullMatch: string,
+  unit: string,
+  source: string,
+  matchIndex: number,
+): boolean {
+  const normalizedUnit = normalizeUnit(unit);
+  const compact = fullMatch.replace(/\s+/g, "").toLowerCase();
+  if (normalizedUnit === "g") {
+    if (/^[345]g$/.test(compact)) return true;
+    const tail = source.slice(matchIndex + fullMatch.length).toLowerCase();
+    if (tail.startsWith("b")) return true;
+  }
+  if (normalizedUnit === "l" && compact.endsWith("l")) {
+    const tail = source.slice(matchIndex + fullMatch.length).toLowerCase();
+    if (tail.startsWith("te") || tail.startsWith("t")) return true;
+  }
+  return false;
+}
+
+export function measurementClaimKey(claim: ContentClaim): string {
+  return `${claim.value}:${normalizeUnit(claim.unit)}`;
+}
+
+function embeddedMeasurementClaimsFromText(text: string): ContentClaim[] {
+  return extractContentClaims({
+    title: text,
+    bulletPoints: [],
+    keywords: [],
+    htmlDescription: "",
+    attributes: [],
+  });
+}
+
+function imageFactsIncludeMeasurementKind(facts: ImageFact[], kind: string): boolean {
+  for (const fact of facts) {
+    const unit = normalizeUnit(fact.unit ?? "");
+    const factKind = KIND_FOR_UNIT[unit] ?? fact.kind;
+    if (factKind === kind && fact.value?.trim()) return true;
+    for (const embedded of embeddedMeasurementClaimsFromText(fact.text ?? "")) {
+      if (embedded.kind === kind) return true;
+    }
+  }
+  return false;
+}
+
+function findMatchingImageFact(claim: ContentClaim, facts: ImageFact[]): ImageFact | null {
+  const measurementFacts = facts.filter((fact) => {
+    const unit = normalizeUnit(fact.unit ?? "");
+    return Boolean(fact.value?.trim()) && Boolean(KIND_FOR_UNIT[unit]);
+  });
+  const sameKind = measurementFacts.filter((fact) => {
+    const kind = KIND_FOR_UNIT[normalizeUnit(fact.unit ?? "")] ?? fact.kind;
+    return kind === claim.kind || normalizeUnit(fact.unit ?? "") === claim.unit;
+  });
+  const structured = sameKind.find((fact) =>
+    measurementsMatch(claim.value, claim.unit, fact.value, fact.unit),
+  );
+  if (structured) return structured;
+
+  const claimValue = claim.value.trim();
+  for (const fact of facts) {
+    const hay = `${fact.text} ${fact.value} ${fact.unit}`;
+    for (const embedded of embeddedMeasurementClaimsFromText(hay)) {
+      if (measurementsMatch(claim.value, claim.unit, embedded.value, embedded.unit)) return fact;
+    }
+    if (claimValue && hay.includes(claimValue)) {
+      const unitHint = claim.unit === "in"
+        ? /\b(inches?|in|")\b/i.test(hay)
+        : new RegExp(`\\b${claim.unit}\\b`, "i").test(hay);
+      if (unitHint) return fact;
+    }
+  }
+  return null;
+}
+
 export function extractContentClaims(content: GeneratedContent): ContentClaim[] {
   const claims: ContentClaim[] = [];
   const scan = (field: ContentVerifyField, text: string) => {
@@ -284,9 +361,11 @@ export function extractContentClaims(content: GeneratedContent): ContentClaim[] 
     let match: RegExpExecArray | null;
     while ((match = CLAIM_RE.exec(source))) {
       const unit = normalizeUnit(match[2] ?? "");
+      const fullMatch = match[0].trim();
+      if (shouldIgnoreMeasurementClaim(fullMatch, unit, source, match.index ?? 0)) continue;
       claims.push({
         field,
-        text: match[0].trim(),
+        text: fullMatch,
         kind: KIND_FOR_UNIT[unit] ?? "other",
         value: match[1] ?? "",
         unit,
@@ -378,32 +457,47 @@ export function compareClaimsToImageFacts(
     return Boolean(fact.value?.trim()) && Boolean(KIND_FOR_UNIT[unit] || unit);
   });
 
+  const claimsByKey = new Map<string, ContentClaim[]>();
   for (const claim of claims) {
+    const key = measurementClaimKey(claim);
+    const list = claimsByKey.get(key) ?? [];
+    list.push(claim);
+    claimsByKey.set(key, list);
+  }
+
+  for (const grouped of claimsByKey.values()) {
+    const claim = grouped[0]!;
+    if (findMatchingImageFact(claim, facts)) continue;
+
     const sameKind = measurementFacts.filter((fact) => {
       const kind = KIND_FOR_UNIT[normalizeUnit(fact.unit ?? "")] ?? fact.kind;
       return kind === claim.kind || normalizeUnit(fact.unit ?? "") === claim.unit;
     });
-    const match = sameKind.find((fact) => measurementsMatch(claim.value, claim.unit, fact.value, fact.unit));
-    if (match) continue;
+    const label = claim.text;
+    const fieldsNote = grouped.length > 1
+      ? ` (in ${[...new Set(grouped.map((row) => row.field))].join(", ")})`
+      : "";
 
     if (sameKind.length > 0) {
       issues.push({
         field: claim.field,
-        claim: claim.text,
+        claim: label,
         status: "mismatch",
         imageValue: factLabel(sameKind[0]!),
-        detail: `Content says ${claim.text}, but the original image shows ${factLabel(sameKind[0]!)}.`,
+        detail: `Content says ${label}${fieldsNote}, but the original image shows ${factLabel(sameKind[0]!)}.`,
       });
       continue;
     }
 
-    issues.push({
-      field: claim.field,
-      claim: claim.text,
-      status: "unsupported",
-      imageValue: null,
-      detail: `Content says ${claim.text}, and that measurement was not found on the original images.`,
-    });
+    if (facts.length === 0 || imageFactsIncludeMeasurementKind(facts, claim.kind)) {
+      issues.push({
+        field: claim.field,
+        claim: label,
+        status: "unsupported",
+        imageValue: null,
+        detail: `Content says ${label}${fieldsNote}, and that measurement was not found on the original images.`,
+      });
+    }
   }
 
   return issues;
@@ -473,7 +567,7 @@ export async function verifyContentAgainstOriginalImages(opts: {
       {
         role: "system",
         content:
-          "You read product listing photos and uploaded product photos. Return only JSON. Extract measurements and explicit values that are printed, labeled, or clearly shown: capacity, dimensions, weight, pack count, color, material, and other labeled specs. Do not invent values that are not visible. If a photo has no readable measurement, omit it.",
+          "You read product listing photos and uploaded product photos. Return only JSON. Extract measurements and explicit values that are printed, labeled, or clearly shown: capacity, weight, length, width, height, screen or display size, pack count, color, material, and other labeled specs. Include dimensions even when shown in a spec table, infographic, or overlay on the image. Do not invent values that are not visible. If a photo has no readable measurement, omit it.",
       },
       {
         role: "user",
@@ -481,7 +575,7 @@ export async function verifyContentAgainstOriginalImages(opts: {
           {
             type: "text",
             text:
-              "Images are in order, starting at imageIndex 0. Return JSON: {\"facts\":[{\"kind\":\"capacity|dimension|weight|count|color|material|other\",\"value\":\"32\",\"unit\":\"oz\",\"text\":\"32 oz\",\"imageIndex\":0,\"evidence\":\"printed on label\"}]}. Use an empty facts array when nothing measurable or labeled is visible.",
+              "Images are in order, starting at imageIndex 0. Return JSON: {\"facts\":[{\"kind\":\"capacity|dimension|weight|count|color|material|other\",\"value\":\"6.78\",\"unit\":\"in\",\"text\":\"6.78 inch screen\",\"imageIndex\":0,\"evidence\":\"spec graphic\"}]}. Use kind dimension for size/length/width/height/screen measurements. Use an empty facts array when nothing measurable or labeled is visible.",
           },
           ...loaded.map((img) => ({
             type: "image_url" as const,
@@ -500,7 +594,7 @@ export async function verifyContentAgainstOriginalImages(opts: {
   });
 
   const issues = [
-    ...compareClaimsToImageFacts(claims, measurementFacts),
+    ...compareClaimsToImageFacts(claims, facts),
     ...compareLabeledValuesToImageFacts(opts.content, facts),
   ];
 

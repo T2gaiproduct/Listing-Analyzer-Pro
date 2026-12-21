@@ -6,6 +6,7 @@ import {
   isOriginalContentVerifyImageUrl,
   measurementsMatch,
   normalizeOriginalContentVerifyImageUrl,
+  shouldIgnoreMeasurementClaim,
 } from "./content-image-verify.js";
 
 assert.equal(isOriginalContentVerifyImageUrl("/api/images/4/source_0.jpg"), true);
@@ -42,6 +43,33 @@ assert.equal(
 assert.equal(measurementsMatch("32", "oz", "32", "ounces"), true);
 assert.equal(measurementsMatch("1", "l", "1000", "ml"), true);
 assert.equal(measurementsMatch("32", "oz", "24", "oz"), false);
+
+assert.equal(shouldIgnoreMeasurementClaim("5G", "g", "Dual 5G connectivity", 5), true);
+assert.equal(shouldIgnoreMeasurementClaim("32 g", "g", "Contains 32 g protein", 9), false);
+
+const phoneClaims = extractContentClaims({
+  title: "Phone 5G 6.78 inch display",
+  bulletPoints: ["5G ready", "Screen 6.78 inches"],
+  keywords: ["5G phone", "6.78 inch"],
+  htmlDescription: "<p>5G and 6.78 in</p>",
+  attributes: [{ attribute: "Size", value: "6.78 inch" }],
+});
+assert.equal(phoneClaims.some((claim) => claim.text.toUpperCase() === "5G"), false);
+const uniquePhoneMeasurements = new Set(phoneClaims.map((claim) => `${claim.value}:${claim.unit}`));
+assert.equal(uniquePhoneMeasurements.size, 1);
+
+const colorOnlyFacts = [{ kind: "color", value: "black", unit: "", text: "black phone", imageIndex: 0, evidence: "photo" }];
+assert.equal(compareClaimsToImageFacts(phoneClaims, colorOnlyFacts).length, 0);
+
+const screenFactText = [{
+  kind: "other",
+  value: "",
+  unit: "",
+  text: "6.78 inch display size",
+  imageIndex: 0,
+  evidence: "spec overlay",
+}];
+assert.equal(compareClaimsToImageFacts(phoneClaims, screenFactText).length, 0);
 
 const claims = extractContentClaims({
   title: "Steel Bottle 32 oz",
