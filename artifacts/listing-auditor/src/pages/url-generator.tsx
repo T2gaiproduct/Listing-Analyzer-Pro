@@ -1,14 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link2, Upload, FolderOpen, FileArchive, Loader2, Download, ImageIcon } from "lucide-react";
+import { Link2, Upload, FolderOpen, FileArchive, Loader2, Download, ImageIcon, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { buildStoreZip, filesToZipEntries, isImageFileName } from "@/lib/build-store-zip";
 import {
   buildUrlGeneratorPreviewGroups,
+  previewItemIds,
   revokePreviewGroups,
+  selectedPreviewFiles,
   type UrlGeneratorPreviewGroup,
+  type UrlGeneratorPreviewItem,
 } from "@/lib/url-generator-preview";
 import { apiFetch, ApiFetchError, readApiJson } from "@/lib/api-fetch";
 
@@ -196,6 +207,8 @@ export default function UrlGeneratorPage() {
   const imagesInputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [previewGroups, setPreviewGroups] = useState<UrlGeneratorPreviewGroup[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [lightboxItem, setLightboxItem] = useState<UrlGeneratorPreviewItem | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -210,6 +223,8 @@ export default function UrlGeneratorPage() {
         revokePreviewGroups(prev);
         return [];
       });
+      setSelectedIds(new Set());
+      setLightboxItem(null);
       setPreviewLoading(false);
       return;
     }
@@ -225,6 +240,8 @@ export default function UrlGeneratorPage() {
           revokePreviewGroups(prev);
           return groups;
         });
+        setSelectedIds(new Set(previewItemIds(groups)));
+        setLightboxItem(null);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -232,6 +249,7 @@ export default function UrlGeneratorPage() {
           revokePreviewGroups(prev);
           return [];
         });
+        setSelectedIds(new Set());
         setPreviewError(err instanceof Error ? err.message : "Could not preview selected images.");
       })
       .finally(() => {
@@ -263,15 +281,43 @@ export default function UrlGeneratorPage() {
     if (input) input.value = "";
   }
 
+  const allPreviewIds = previewItemIds(previewGroups);
+  const selectedCount = allPreviewIds.filter((id) => selectedIds.has(id)).length;
+  const allSelected = allPreviewIds.length > 0 && selectedCount === allPreviewIds.length;
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function setAllSelected(selected: boolean) {
+    setSelectedIds(selected ? new Set(allPreviewIds) : new Set());
+  }
+
   async function onGenerate() {
     if (!files.length) {
       toast({ title: "Choose files first", description: "Drop a ZIP, folder, or images.", variant: "destructive" });
       return;
     }
+    const selectedFiles = previewGroups.length
+      ? selectedPreviewFiles(previewGroups, selectedIds)
+      : files;
+    if (!selectedFiles.length) {
+      toast({
+        title: "Select images first",
+        description: "Choose at least one image to include in the Excel file.",
+        variant: "destructive",
+      });
+      return;
+    }
     setBusy(true);
     setProgress("Packing upload…");
     try {
-      const zipBlob = await packFilesToZipBlob(files);
+      const zipBlob = await packFilesToZipBlob(selectedFiles);
       const zipBytes = zipBlob instanceof Blob ? zipBlob : new Blob([zipBlob], { type: "application/zip" });
       setProgress("Uploading ZIP to server…");
       const res = await apiFetch(`${basePath}/api/url-generator/export`, {
@@ -462,28 +508,82 @@ export default function UrlGeneratorPage() {
             )}
             {!previewLoading && previewGroups.length > 0 && (
               <div className="mt-4 space-y-4 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-slate-500">
+                    {selectedCount} of {allPreviewIds.length} selected
+                  </p>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8"
+                      disabled={busy || allSelected}
+                      onClick={() => setAllSelected(true)}
+                    >
+                      Select all
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8"
+                      disabled={busy || selectedCount === 0}
+                      onClick={() => setAllSelected(false)}
+                    >
+                      Deselect all
+                    </Button>
+                  </div>
+                </div>
                 {previewGroups.map((group) => (
                   <div key={group.folder} className="space-y-2">
                     <p className="text-xs font-semibold text-slate-600">
                       {group.folder} · {group.items.length} image{group.items.length === 1 ? "" : "s"}
                     </p>
                     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                      {group.items.map((item) => (
-                        <div
-                          key={`${group.folder}/${item.name}/${item.url}`}
-                          className="overflow-hidden rounded-md border border-slate-200 bg-white"
-                        >
-                          <img
-                            src={item.url}
-                            alt={item.name}
-                            loading="lazy"
-                            className="h-20 w-full object-cover bg-slate-100"
-                          />
-                          <p className="truncate px-1.5 py-1 text-[10px] text-slate-500" title={item.name}>
-                            {item.name}
-                          </p>
-                        </div>
-                      ))}
+                      {group.items.map((item) => {
+                        const selected = selectedIds.has(item.id);
+                        return (
+                          <div
+                            key={item.id}
+                            className={`overflow-hidden rounded-md border bg-white ${
+                              selected ? "border-orange-300" : "border-slate-200 opacity-60"
+                            }`}
+                          >
+                            <div className="relative">
+                              <button
+                                type="button"
+                                className="block w-full"
+                                onClick={() => setLightboxItem(item)}
+                                aria-label={`Maximize ${item.name}`}
+                              >
+                                <img
+                                  src={item.url}
+                                  alt={item.name}
+                                  loading="lazy"
+                                  className="h-20 w-full object-cover bg-slate-100"
+                                />
+                              </button>
+                              <div
+                                className="absolute left-1.5 top-1.5 rounded bg-white/90 p-0.5 shadow-sm"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <Checkbox
+                                  checked={selected}
+                                  onCheckedChange={() => toggleSelected(item.id)}
+                                  aria-label={`${selected ? "Deselect" : "Select"} ${item.name}`}
+                                />
+                              </div>
+                              <span className="pointer-events-none absolute right-1.5 top-1.5 rounded bg-black/50 p-0.5 text-white">
+                                <Maximize2 className="h-3 w-3" />
+                              </span>
+                            </div>
+                            <p className="truncate px-1.5 py-1 text-[10px] text-slate-500" title={item.name}>
+                              {item.name}
+                            </p>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
@@ -494,7 +594,12 @@ export default function UrlGeneratorPage() {
           <Button
             type="button"
             className="w-full sm:w-auto bg-orange-500 hover:bg-orange-600"
-            disabled={busy || !files.length || status?.dropboxConfigured === false}
+            disabled={
+              busy
+              || !files.length
+              || status?.dropboxConfigured === false
+              || (previewGroups.length > 0 && selectedCount === 0)
+            }
             onClick={() => void onGenerate()}
           >
             {busy ? (
@@ -511,6 +616,24 @@ export default function UrlGeneratorPage() {
           </Button>
         </CardContent>
       </Card>
+
+      <Dialog open={!!lightboxItem} onOpenChange={(open) => { if (!open) setLightboxItem(null); }}>
+        <DialogContent className="max-w-4xl p-3 sm:p-4">
+          <DialogHeader>
+            <DialogTitle className="truncate pr-8 text-base">{lightboxItem?.name}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Maximized preview of the selected image
+            </DialogDescription>
+          </DialogHeader>
+          {lightboxItem && (
+            <img
+              src={lightboxItem.url}
+              alt={lightboxItem.name}
+              className="max-h-[80vh] w-full rounded-md object-contain bg-slate-50"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
