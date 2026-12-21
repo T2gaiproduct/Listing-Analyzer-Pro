@@ -45,6 +45,7 @@ import {
   type ContentRegenerateSection,
 } from "../lib/content-generator";
 import { formatReferenceResearchForContentPrompt } from "../lib/reference-research-prompt.js";
+import { verifyContentAgainstOriginalImages } from "../lib/content-image-verify.js";
 import {
   ContentMarketplaceError,
   resolveContentMarketplaceForGeneration,
@@ -1903,6 +1904,40 @@ router.patch(
 
     const contentVariants = await listAuditContentVariants(id);
     res.json({ contentMarketplaceId: marketplaceId, generatedContent: merged, fieldSources, contentVariants });
+  },
+);
+
+router.post(
+  "/audits/:id/verify-content-images",
+  requireAuth,
+  resolveTeamAndWorkspace,
+  requireWorkspaceActionAny(["build_brand", "audits"], "edit"),
+  async (req, res): Promise<void> => {
+    const id = parseInt(String(req.params.id ?? ""), 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: "Invalid id" });
+      return;
+    }
+    const audit = await loadScopedAudit(req, id, "read");
+    if (!audit) {
+      res.status(404).json({ error: "Audit not found" });
+      return;
+    }
+    const parsed = generatedContentSchema.safeParse(req.body?.content ?? req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Optimized content is required" });
+      return;
+    }
+    try {
+      const report = await verifyContentAgainstOriginalImages({
+        audit,
+        content: parsed.data,
+      });
+      res.json(report);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not verify content";
+      res.status(400).json({ error: message });
+    }
   },
 );
 

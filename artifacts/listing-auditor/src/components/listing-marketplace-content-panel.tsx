@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, Save, Sparkles } from "lucide-react";
+import { Check, Loader2, Save, ScanSearch, Sparkles } from "lucide-react";
 import { getGetAuditQueryKey } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,7 @@ import {
 import type { ListingContentFieldKey } from "@/lib/listing-content-field-merge";
 import {
   applyKeptIndexesToAi,
+  buildListingPreviewFromLiveDraft,
   defaultFieldSourcesAi,
   defaultKeptIndexes,
   keptIndexListsEqual,
@@ -107,6 +108,14 @@ export function ListingMarketplaceContentPanel({
   const [generatingMarketplaceIds, setGeneratingMarketplaceIds] = useState<Set<number>>(
     () => new Set(),
   );
+  const [verifying, setVerifying] = useState(false);
+  const [verifyReport, setVerifyReport] = useState<{
+    status: "pass" | "fail" | "no_image_facts";
+    summary: string;
+    imageCount: number;
+    facts: Array<{ text: string; evidence?: string }>;
+    issues: Array<{ field: string; detail: string; status: string }>;
+  } | null>(null);
 
   useEffect(() => {
     if (!contentMarketplaces.length) return;
@@ -272,6 +281,49 @@ export function ListingMarketplaceContentPanel({
     ),
     [existingContent, activeMarketplace?.slug, storeDescriptionHtml],
   );
+
+  useEffect(() => {
+    setVerifyReport(null);
+  }, [contentMarketplaceId]);
+
+  async function handleVerifyWithOriginalImages() {
+    if (!auditId || verifying) return;
+    const draft = livePreviewDraft;
+    const existing = existingForTab ? listingViewToGenerated(existingForTab) : null;
+    const content = draft
+      ? (buildListingPreviewFromLiveDraft(existing, draft) ?? listingViewToGenerated(draftAiView))
+      : listingViewToGenerated(draftAiView ?? activeView);
+    if (!content.title?.trim() && !(content.bulletPoints?.length) && !content.htmlDescription?.trim()) {
+      toast({
+        title: "Nothing to verify",
+        description: "Generate or edit optimized content first.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setVerifying(true);
+    try {
+      const res = await fetch(`${basePath}/api/audits/${auditId}/verify-content-images`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ content }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error((data as { error?: string }).error ?? "Could not verify content");
+      }
+      setVerifyReport(data as NonNullable<typeof verifyReport>);
+    } catch (err) {
+      toast({
+        title: "Verification failed",
+        description: err instanceof Error ? err.message : "Try again",
+        variant: "destructive",
+      });
+    } finally {
+      setVerifying(false);
+    }
+  }
 
   const useCompareLayout = Boolean((showListingCompare && existingForTab) || hasActiveContent);
 
@@ -574,6 +626,66 @@ export function ListingMarketplaceContentPanel({
           )}
         </div>
       </div>
+
+      {hasActiveContent && auditId && (
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold text-slate-800">Verify with original images</p>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                Checks title, bullets, keywords, description, and attributes against measurements and values on listing photos and Build Brand uploads. No credits are used.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 text-[11px]"
+              disabled={verifying || isOptimizing}
+              onClick={() => { void handleVerifyWithOriginalImages(); }}
+            >
+              {verifying ? (
+                <>
+                  <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                  Verifying…
+                </>
+              ) : (
+                <>
+                  <ScanSearch className="w-3 h-3 mr-1" />
+                  Verify content
+                </>
+              )}
+            </Button>
+          </div>
+          {verifyReport && (
+            <div className={cn(
+              "rounded-md border px-3 py-2 text-[11px]",
+              verifyReport.status === "pass"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : verifyReport.status === "no_image_facts"
+                  ? "border-slate-200 bg-slate-50 text-slate-700"
+                  : "border-amber-200 bg-amber-50 text-amber-950",
+            )}>
+              <p className="font-semibold">{verifyReport.summary}</p>
+              <p className="mt-0.5 text-[10px] opacity-80">
+                Checked {verifyReport.imageCount} original {verifyReport.imageCount === 1 ? "image" : "images"}.
+              </p>
+              {verifyReport.facts.length > 0 && (
+                <p className="mt-1">
+                  On images: {[...new Set(verifyReport.facts.map((fact) => fact.text).filter(Boolean))].join(", ")}
+                </p>
+              )}
+              {verifyReport.issues.length > 0 && (
+                <ul className="mt-1.5 space-y-1 list-disc pl-4">
+                  {verifyReport.issues.map((issue, index) => (
+                    <li key={`${issue.field}-${index}`}>{issue.detail}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
