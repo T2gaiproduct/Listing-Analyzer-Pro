@@ -44,6 +44,7 @@ import {
   regenerateListingContentSection,
   type ContentRegenerateSection,
 } from "../lib/content-generator";
+import { generateMarketplaceContentInParallel } from "../lib/content-marketplace-batch.js";
 import { formatReferenceResearchForContentPrompt } from "../lib/reference-research-prompt.js";
 import { verifyContentAgainstOriginalImages } from "../lib/content-image-verify.js";
 import {
@@ -1587,54 +1588,61 @@ router.post("/audits/:id/generate-content", requireAuth, resolveTeamAndWorkspace
     let lastDeduct: Awaited<ReturnType<typeof deductCreditsTeamAware>> | null = null;
     const batchResults: Array<{ contentMarketplaceId: number; ok: boolean; error?: string }> = [];
 
-    for (const mpId of marketplaceIds) {
-      try {
-        const marketplace = await resolveContentMarketplaceForGeneration({
-          contentMarketplaceId: mpId,
-          contentMarketplaceSlug: body.contentMarketplaceSlug,
-        });
-        const generatedContent = await generateListingContent({
-          productName: audit.productName,
-          asin: audit.asin,
-          brandName: audit.brandName,
-          category: audit.category,
-          productDescription: audit.productDescription,
-          imageUrls: auditImageUrls.length > 0 ? auditImageUrls : undefined,
-          currentTitle: audit.title,
-          currentBullets: audit.bulletPoints as string[],
-          currentKeywords: audit.targetKeywords as string[],
-          auditSummary: audit.result?.summary,
-          customPrompt: body.customPrompt,
-          uploadReferenceContext,
-          contentMarketplaceId: marketplace.id,
-        });
+    const generatedBatch = await generateMarketplaceContentInParallel(marketplaceIds, async (mpId) => {
+      const marketplace = await resolveContentMarketplaceForGeneration({
+        contentMarketplaceId: mpId,
+        contentMarketplaceSlug: body.contentMarketplaceSlug,
+      });
+      const generatedContent = await generateListingContent({
+        productName: audit.productName,
+        asin: audit.asin,
+        brandName: audit.brandName,
+        category: audit.category,
+        productDescription: audit.productDescription,
+        imageUrls: auditImageUrls.length > 0 ? auditImageUrls : undefined,
+        currentTitle: audit.title,
+        currentBullets: audit.bulletPoints as string[],
+        currentKeywords: audit.targetKeywords as string[],
+        auditSummary: audit.result?.summary,
+        customPrompt: body.customPrompt,
+        uploadReferenceContext,
+        contentMarketplaceId: marketplace.id,
+      });
+      return { marketplace, generatedContent };
+    });
 
-        lastDeduct = await deductCreditsTeamAware(
-          creditCtx2,
-          cost.creditType,
-          cost.creditsRequired,
-          cost.activityName,
-          "content",
-          { auditId: id },
-        );
-        await upsertAuditContentVariant(id, marketplace.id, {
-          ...generatedContent,
-          aiSnapshot: generatedContent,
-          fieldSources: {
-            title: "ai",
-            bulletPoints: "ai",
-            keywords: "ai",
-            htmlDescription: "ai",
-            attributes: "ai",
-          },
+    for (const outcome of generatedBatch) {
+      if (!outcome.ok) {
+        batchResults.push({
+          contentMarketplaceId: outcome.contentMarketplaceId,
+          ok: false,
+          error: outcome.error,
         });
-        lastGenerated = generatedContent;
-        lastMarketplaceId = marketplace.id;
-        batchResults.push({ contentMarketplaceId: marketplace.id, ok: true });
-      } catch (inner) {
-        const message = inner instanceof Error ? inner.message : "Generation failed";
-        batchResults.push({ contentMarketplaceId: mpId, ok: false, error: message });
+        continue;
       }
+      const { marketplace, generatedContent } = outcome.value;
+      lastDeduct = await deductCreditsTeamAware(
+        creditCtx2,
+        cost.creditType,
+        cost.creditsRequired,
+        cost.activityName,
+        "content",
+        { auditId: id },
+      );
+      await upsertAuditContentVariant(id, marketplace.id, {
+        ...generatedContent,
+        aiSnapshot: generatedContent,
+        fieldSources: {
+          title: "ai",
+          bulletPoints: "ai",
+          keywords: "ai",
+          htmlDescription: "ai",
+          attributes: "ai",
+        },
+      });
+      lastGenerated = generatedContent;
+      lastMarketplaceId = marketplace.id;
+      batchResults.push({ contentMarketplaceId: marketplace.id, ok: true });
     }
 
     const anyOk = batchResults.some((r) => r.ok);

@@ -19,6 +19,7 @@ import {
 } from "../lib/walmart-guest.js";
 import { PROJECT_ORIGIN_BUILD_BRAND_SCRATCH } from "../lib/audit-project-origin.js";
 import { generateListingContent } from "../lib/content-generator.js";
+import { generateMarketplaceContentInParallel } from "../lib/content-marketplace-batch.js";
 import { formatReferenceResearchForContentPrompt } from "../lib/reference-research-prompt.js";
 import {
   ContentMarketplaceError,
@@ -203,43 +204,48 @@ router.post(
       let lastMarketplaceId: number | null = null;
       const batchResults: Array<{ contentMarketplaceId: number; ok: boolean; error?: string }> = [];
 
-      for (const mpId of marketplaceIds) {
-        try {
-          const mp = await resolveContentMarketplaceForGeneration({ contentMarketplaceId: mpId });
-          const generatedContent = await generateListingContent({
-            productName: audit.productName,
-            brandName: audit.brandName,
-            category: audit.category,
-            productDescription: audit.productDescription,
-            imageUrls: auditImageUrls.length > 0 ? auditImageUrls : undefined,
-            currentTitle: audit.title,
-            currentBullets: audit.bulletPoints as string[],
-            currentKeywords: audit.targetKeywords as string[],
-            customPrompt: body.customPrompt,
-            uploadReferenceContext,
-            contentMarketplaceId: mp.id,
-          });
-          await upsertAuditContentVariant(gate.auditId, mp.id, {
-            ...generatedContent,
-            aiSnapshot: generatedContent,
-            fieldSources: {
-              title: "ai",
-              bulletPoints: "ai",
-              keywords: "ai",
-              htmlDescription: "ai",
-              attributes: "ai",
-            },
-          });
-          lastGenerated = generatedContent;
-          lastMarketplaceId = mp.id;
-          batchResults.push({ contentMarketplaceId: mp.id, ok: true });
-        } catch (inner) {
+      const generatedBatch = await generateMarketplaceContentInParallel(marketplaceIds, async (mpId) => {
+        const mp = await resolveContentMarketplaceForGeneration({ contentMarketplaceId: mpId });
+        const generatedContent = await generateListingContent({
+          productName: audit.productName,
+          brandName: audit.brandName,
+          category: audit.category,
+          productDescription: audit.productDescription,
+          imageUrls: auditImageUrls.length > 0 ? auditImageUrls : undefined,
+          currentTitle: audit.title,
+          currentBullets: audit.bulletPoints as string[],
+          currentKeywords: audit.targetKeywords as string[],
+          customPrompt: body.customPrompt,
+          uploadReferenceContext,
+          contentMarketplaceId: mp.id,
+        });
+        return { mp, generatedContent };
+      });
+
+      for (const outcome of generatedBatch) {
+        if (!outcome.ok) {
           batchResults.push({
-            contentMarketplaceId: mpId,
+            contentMarketplaceId: outcome.contentMarketplaceId,
             ok: false,
-            error: inner instanceof Error ? inner.message : "Generation failed",
+            error: outcome.error,
           });
+          continue;
         }
+        const { mp, generatedContent } = outcome.value;
+        await upsertAuditContentVariant(gate.auditId, mp.id, {
+          ...generatedContent,
+          aiSnapshot: generatedContent,
+          fieldSources: {
+            title: "ai",
+            bulletPoints: "ai",
+            keywords: "ai",
+            htmlDescription: "ai",
+            attributes: "ai",
+          },
+        });
+        lastGenerated = generatedContent;
+        lastMarketplaceId = mp.id;
+        batchResults.push({ contentMarketplaceId: mp.id, ok: true });
       }
 
       if (!lastGenerated || lastMarketplaceId == null) {

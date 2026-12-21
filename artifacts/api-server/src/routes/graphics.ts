@@ -42,7 +42,6 @@ import {
 } from "../lib/image-prompt-template-service.js";
 import {
   buildGraphicsReferenceGenerationPrompt,
-  buildGraphicsReferenceRetryPrompt,
   shouldCompositeUploadOnlyForGraphicsType,
 } from "../lib/graphics-reference-prompt.js";
 import { resolveWrappersForTemplateSlug } from "../lib/image-prompt-runtime.js";
@@ -334,28 +333,19 @@ async function generateGraphicsImageBuffer(params: {
     } catch (err) {
       if (!isOpenAiInvalidImageDataError(err)) throw err;
       console.warn(
-        `[generateGraphicsImageBuffer] Reference edit failed for ${imageType}, retrying shorter prompt:`,
+        `[generateGraphicsImageBuffer] Reference edit failed for ${imageType}, using preserve composite:`,
         err instanceof Error ? err.message : err,
       );
-      try {
-        const retryPrompt = buildGraphicsReferenceRetryPrompt(wrappers);
-        return await generateImageWithReferenceProxy(retryPrompt, normalizedRef, size, imageOpts);
-      } catch (retryErr) {
-        if (!isOpenAiInvalidImageDataError(retryErr)) throw retryErr;
-        console.warn(
-          `[generateGraphicsImageBuffer] Reference retry failed for ${imageType}, using preserve composite`,
-        );
-        return generatePreservedProductImage({
-          imageType,
-          sourceFilePath: productPath,
-          size,
-          prompt,
-          productLabel,
-          compositeSceneSuffix: wrappers.compositeSceneSuffix,
-          compositeFallbackScene: wrappers.compositeFallbackScene,
-          generateScene: (scenePrompt, sz) => generateImageBuffer(scenePrompt, sz, imageOpts),
-        });
-      }
+      return generatePreservedProductImage({
+        imageType,
+        sourceFilePath: productPath,
+        size,
+        prompt,
+        productLabel,
+        compositeSceneSuffix: wrappers.compositeSceneSuffix,
+        compositeFallbackScene: wrappers.compositeFallbackScene,
+        generateScene: (scenePrompt, sz) => generateImageBuffer(scenePrompt, sz, imageOpts),
+      });
     }
   }
 

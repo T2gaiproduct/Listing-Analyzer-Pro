@@ -22,13 +22,9 @@ import {
 } from "./image-prompt-template-service.js";
 import {
   buildReferenceGenerationPrompt,
-  buildReferenceRetryPrompt,
   resolveWrappersForTemplateSlug,
 } from "./image-prompt-runtime.js";
-import {
-  isOpenAiInvalidImageDataError,
-  prepareImageForOpenAiEdit,
-} from "./reference-image-normalize.js";
+import { prepareImageForOpenAiEdit } from "./reference-image-normalize.js";
 import {
   collectAuditOverviewImageUrls,
   findGraphicsProjectIdForAudit,
@@ -183,21 +179,8 @@ async function generateModuleBuffer(
       genSize,
       imageOpts,
     );
-  } catch (err) {
-    if (!isOpenAiInvalidImageDataError(err)) {
-      raw = await compositeFallback();
-    } else {
-      try {
-        raw = await generateImageWithReferenceProxy(
-          buildReferenceRetryPrompt(wrappers),
-          normalizedRef,
-          genSize,
-          imageOpts,
-        );
-      } catch {
-        raw = await compositeFallback();
-      }
-    }
+  } catch {
+    raw = await compositeFallback();
   }
   return finalizeAplusModuleBuffer(raw, exportSize, { quality: "high" });
 }
