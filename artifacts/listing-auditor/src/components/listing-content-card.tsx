@@ -716,7 +716,9 @@ export function ListingMarketplaceContentCompare({
   const existingBullets = normalizeBulletPoints(existing?.bulletPoints ?? []);
   const optimizedBullets = normalizeBulletPoints(optimized?.bulletPoints ?? []);
   const existingKeywords = existing?.keywords?.filter(Boolean) ?? [];
-  const optimizedKeywords = optimized?.keywords?.filter(Boolean) ?? [];
+  // Keep original indexes while editing so clearing one chip does not drop the others.
+  const optimizedKeywordList = optimized?.keywords ?? [];
+  const optimizedKeywords = optimizedKeywordList.map((keyword) => keyword.trim()).filter(Boolean);
   const existingDesc = existing?.htmlDescription?.trim() ?? "";
   const optimizedDesc = optimized?.htmlDescription?.trim() ?? "";
   const optimizedPreview = useMemo(
@@ -906,7 +908,7 @@ export function ListingMarketplaceContentCompare({
               <p className="text-[11px] text-slate-500 leading-relaxed">{existingKeywords.join(", ")}</p>
             </div>
           )}
-          {optimizedKeywords.length > 0 && (
+          {optimizedKeywordList.length > 0 && (
             <div className={compareBlockClass(kwSource === "ai")}>
               <p className="text-[9px] font-semibold uppercase tracking-wide text-orange-600 mb-1.5">AI suggests</p>
               {onRegenerateSection && (
@@ -915,11 +917,13 @@ export function ListingMarketplaceContentCompare({
                 </p>
               )}
               <div className="flex flex-wrap gap-1.5">
-                {optimizedKeywords.map((keyword, index) => {
-                  const kept = (keptKeywordIndexes ?? optimizedKeywords.map((_, i) => i)).includes(index);
+                {optimizedKeywordList.map((keyword, index) => {
+                  const editing = editingKeywordIndex === index;
+                  if (!keyword.trim() && !editing) return null;
+                  const kept = (keptKeywordIndexes ?? optimizedKeywordList.map((_, i) => i)).includes(index);
                   return (
                     <div
-                      key={`${index}-${keyword}`}
+                      key={`keyword-${index}`}
                       className={cn(
                         "inline-flex items-center gap-1 rounded-md border px-1.5 py-1",
                         kept ? "border-orange-200 bg-orange-50/70" : "border-slate-200 bg-slate-50 opacity-70",
@@ -929,24 +933,48 @@ export function ListingMarketplaceContentCompare({
                         checked={kept}
                         disabled={fieldPickDisabled}
                         onCheckedChange={(checked) => {
-                          const current = keptKeywordIndexes ?? optimizedKeywords.map((_, i) => i);
+                          const current = keptKeywordIndexes ?? optimizedKeywordList.map((_, i) => i);
                           const next = checked
                             ? Array.from(new Set([...current, index])).sort((a, b) => a - b)
                             : current.filter((i) => i !== index);
                           onKeptKeywordIndexesChange?.(next);
                         }}
-                        aria-label={`Keep keyword ${keyword}`}
+                        aria-label={`Keep keyword ${keyword || index + 1}`}
                       />
-                      {editingKeywordIndex === index ? (
+                      {editing ? (
                         <Input
-                          className="h-6 w-28 text-[11px]"
+                          className="h-6 min-w-[8rem] w-40 text-[11px]"
                           value={keyword}
                           onChange={(e) => {
-                            const next = [...optimizedKeywords];
+                            const next = [...optimizedKeywordList];
                             next[index] = e.target.value;
                             onOptimizedFieldChange?.("keywords", next);
                           }}
-                          onBlur={() => setEditingKeywordIndex(null)}
+                          onBlur={() => {
+                            const trimmed = keyword.trim();
+                            if (!trimmed) {
+                              const next = optimizedKeywordList.filter((_, i) => i !== index);
+                              onOptimizedFieldChange?.("keywords", next);
+                              if (keptKeywordIndexes) {
+                                onKeptKeywordIndexesChange?.(
+                                  keptKeywordIndexes
+                                    .filter((i) => i !== index)
+                                    .map((i) => (i > index ? i - 1 : i)),
+                                );
+                              }
+                            } else if (trimmed !== keyword) {
+                              const next = [...optimizedKeywordList];
+                              next[index] = trimmed;
+                              onOptimizedFieldChange?.("keywords", next);
+                            }
+                            setEditingKeywordIndex(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              (e.target as HTMLInputElement).blur();
+                            }
+                          }}
                           autoFocus
                         />
                       ) : (
