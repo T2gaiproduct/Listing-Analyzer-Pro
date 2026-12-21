@@ -39,7 +39,11 @@ import {
   listingAuditContentUnchanged,
 } from "../lib/listing-audit-content.js";
 import { mapAiProviderError } from "../lib/ai-error-utils";
-import { generateListingContent } from "../lib/content-generator";
+import {
+  generateListingContent,
+  regenerateListingContentSection,
+  type ContentRegenerateSection,
+} from "../lib/content-generator";
 import { formatReferenceResearchForContentPrompt } from "../lib/reference-research-prompt.js";
 import {
   ContentMarketplaceError,
@@ -63,7 +67,7 @@ import {
   mergeListingContentByFieldSources,
   resolveAiSnapshot,
 } from "../lib/listing-content-field-merge.js";
-import { generatedContentSchema, listingContentFieldSourcesSchema } from "@workspace/db";
+import { generatedContentSchema, listingContentFieldSourcesSchema, type GeneratedContent } from "@workspace/db";
 import { maybeRefreshStoreProductImages } from "../lib/store-product-image-refresh.js";
 import { maybeRefreshStoreProductListing, reloadAuditRow } from "../lib/store-product-listing-refresh.js";
 import { listProductMarketplacesSafe } from "../lib/product-marketplaces.js";
@@ -1676,6 +1680,153 @@ router.post("/audits/:id/generate-content", requireAuth, resolveTeamAndWorkspace
     res.status(httpStatus).json({ error: message });
   }
 });
+
+router.post(
+  "/audits/:id/regenerate-content-section",
+  requireAuth,
+  resolveTeamAndWorkspace,
+  requireWorkspaceActionAny(["build_brand", "audits"], "edit"),
+  async (req, res): Promise<void> => {
+    const id = parseInt(String(req.params.id ?? ""), 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: "Invalid id" });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      contentMarketplaceId?: number;
+      section?: string;
+      keepBulletIndexes?: number[];
+      keepKeywordIndexes?: number[];
+      aiSnapshot?: unknown;
+    };
+    const section = body.section as ContentRegenerateSection | undefined;
+    if (!section || !["title", "bulletPoints", "keywords", "htmlDescription"].includes(section)) {
+      res.status(400).json({ error: "Invalid section" });
+      return;
+    }
+    const marketplaceId = Number(body.contentMarketplaceId);
+    if (!Number.isFinite(marketplaceId) || marketplaceId <= 0) {
+      res.status(400).json({ error: "contentMarketplaceId is required" });
+      return;
+    }
+
+    const audit = await loadScopedAudit(req, id, "write");
+    if (!audit) {
+      res.status(404).json({ error: "Audit not found" });
+      return;
+    }
+    let variant = await getAuditContentVariant(id, marketplaceId);
+    if (!variant?.title?.trim()) {
+      const legacy = audit.generatedContent as
+        | (GeneratedContent & { aiSnapshot?: GeneratedContent })
+        | null
+        | undefined;
+      const legacyMarketplaceId = audit.contentMarketplaceId;
+      if (
+        legacy?.title?.trim()
+        && (legacyMarketplaceId == null || legacyMarketplaceId === marketplaceId)
+      ) {
+        variant = { ...legacy, aiSnapshot: legacy.aiSnapshot ?? legacy };
+      }
+    }
+    if (!variant?.title?.trim()) {
+      res.status(404).json({ error: "No optimized content for this marketplace yet. Generate first." });
+      return;
+    }
+
+    const cost = await getCreditCost("content");
+    const creditCtx = getCreditCtx(req);
+    const creditCheck = await hasCreditsTeamAware(creditCtx, cost.creditType, cost.creditsRequired);
+    if (!creditCheck) {
+      res.status(402).json({ error: await insufficientCreditsMessage(creditCtx, cost.creditType, cost.creditsRequired) });
+      return;
+    }
+
+    try {
+      let existing = resolveAiSnapshot(variant);
+      if (body.aiSnapshot != null) {
+        const parsedAi = generatedContentSchema.partial().safeParse(body.aiSnapshot);
+        if (parsedAi.success) existing = { ...existing, ...parsedAi.data };
+      }
+      const uploadReferenceContext = formatReferenceResearchForContentPrompt(
+        audit.referenceResearch
+          ? normalizeReferenceResearchData(audit.referenceResearch as import("@workspace/db").ReferenceResearchData)
+          : null,
+      );
+      const patch = await regenerateListingContentSection(
+        {
+          productName: audit.productName,
+          asin: audit.asin,
+          brandName: audit.brandName,
+          category: audit.category,
+          productDescription: audit.productDescription,
+          imageUrls: ((audit.imageUrls as string[]) ?? []).length ? (audit.imageUrls as string[]) : undefined,
+          currentTitle: audit.title,
+          currentBullets: audit.bulletPoints as string[],
+          currentKeywords: audit.targetKeywords as string[],
+          auditSummary: audit.result?.summary,
+          uploadReferenceContext,
+          contentMarketplaceId: marketplaceId,
+        },
+        section,
+        existing,
+        {
+          bulletIndexes: Array.isArray(body.keepBulletIndexes) ? body.keepBulletIndexes : undefined,
+          keywordIndexes: Array.isArray(body.keepKeywordIndexes) ? body.keepKeywordIndexes : undefined,
+        },
+      );
+
+      const nextAi = { ...existing, ...patch };
+      const fieldSources = {
+        ...(variant.fieldSources ?? {}),
+        [section === "htmlDescription" ? "htmlDescription" : section]: "ai" as const,
+      };
+      const sourceListing = (audit.sourceListingContent ?? buildSourceListingSnapshot(audit)) as {
+        title: string;
+        bulletPoints: string[];
+        keywords: string[];
+        htmlDescription: string;
+        attributes?: { attribute: string; value: string }[];
+      };
+      const merged = mergeListingContentByFieldSources(sourceListing, nextAi, fieldSources);
+      await upsertAuditContentVariant(id, marketplaceId, {
+        ...merged,
+        aiSnapshot: nextAi,
+        fieldSources,
+      });
+      if (audit.contentMarketplaceId === marketplaceId) {
+        await db
+          .update(auditsTable)
+          .set({ generatedContent: merged, updatedAt: new Date() })
+          .where(eq(auditsTable.id, id));
+      }
+      const deduct = await deductCreditsTeamAware(
+        creditCtx,
+        cost.creditType,
+        cost.creditsRequired,
+        cost.activityName,
+        "content",
+        { auditId: id },
+      );
+      const contentVariants = await listAuditContentVariants(id);
+      res.json(withCreditUsage({
+        contentMarketplaceId: marketplaceId,
+        generatedContent: merged,
+        aiSnapshot: nextAi,
+        fieldSources,
+        contentVariants,
+      }, deduct));
+    } catch (err) {
+      if (err instanceof ContentMarketplaceError) {
+        res.status(err.code === "disabled" ? 400 : 404).json({ error: err.message });
+        return;
+      }
+      const { httpStatus, message } = mapAiProviderError(err);
+      res.status(httpStatus).json({ error: message });
+    }
+  },
+);
 
 router.patch(
   "/audits/:id/content-variants/:marketplaceId",

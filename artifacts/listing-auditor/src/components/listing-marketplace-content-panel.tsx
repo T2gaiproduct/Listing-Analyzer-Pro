@@ -134,6 +134,11 @@ export function ListingMarketplaceContentPanel({
   const [draftAiView, setDraftAiView] = useState<ListingContentView | null>(savedAiView);
   const [editingField, setEditingField] = useState<ListingContentFieldKey | null>(null);
   const [editingAttributeIndex, setEditingAttributeIndex] = useState<number | null>(null);
+  const [keptBulletIndexes, setKeptBulletIndexes] = useState<number[]>([]);
+  const [keptKeywordIndexes, setKeptKeywordIndexes] = useState<number[]>([]);
+  const [regeneratingSection, setRegeneratingSection] = useState<
+    "title" | "bulletPoints" | "keywords" | "htmlDescription" | null
+  >(null);
 
   useEffect(() => {
     setDraftFieldSources(savedFieldSources);
@@ -143,6 +148,8 @@ export function ListingMarketplaceContentPanel({
     setDraftAiView(savedAiView ? cloneListingContentView(savedAiView) : null);
     setEditingField(null);
     setEditingAttributeIndex(null);
+    setKeptBulletIndexes((savedAiView?.bulletPoints ?? []).map((_, index) => index));
+    setKeptKeywordIndexes((savedAiView?.keywords ?? []).map((_, index) => index));
   }, [contentMarketplaceId, savedAiViewKey]);
 
   const aiEditsDirty = Boolean(
@@ -218,7 +225,7 @@ export function ListingMarketplaceContentPanel({
     [existingContent, activeMarketplace?.slug, storeDescriptionHtml],
   );
 
-  const useCompareLayout = Boolean(showListingCompare && existingForTab);
+  const useCompareLayout = Boolean((showListingCompare && existingForTab) || hasActiveContent);
 
   const primaryGenerateDisabled =
     optimizeDisabled
@@ -410,6 +417,60 @@ export function ListingMarketplaceContentPanel({
                 }}
                 onFieldSourceChange={(field, source) => {
                   setDraftFieldSources((prev) => ({ ...prev, [field]: source }));
+                }}
+                keptBulletIndexes={keptBulletIndexes}
+                onKeptBulletIndexesChange={setKeptBulletIndexes}
+                keptKeywordIndexes={keptKeywordIndexes}
+                onKeptKeywordIndexesChange={setKeptKeywordIndexes}
+                regeneratingSection={regeneratingSection}
+                onRegenerateSection={(section) => {
+                  if (!auditId || contentMarketplaceId == null || regeneratingSection) return;
+                  setRegeneratingSection(section);
+                  void (async () => {
+                    try {
+                      const res = await fetch(
+                        `${basePath}/api/audits/${auditId}/regenerate-content-section`,
+                        {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          credentials: "include",
+                          body: JSON.stringify({
+                            contentMarketplaceId,
+                            section,
+                            keepBulletIndexes: keptBulletIndexes,
+                            keepKeywordIndexes: keptKeywordIndexes,
+                            aiSnapshot: draftAiView ? listingViewToGenerated(draftAiView) : undefined,
+                          }),
+                        },
+                      );
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) {
+                        throw new Error((data as { error?: string }).error ?? "Could not regenerate section");
+                      }
+                      const variants = (data as { contentVariants?: ContentVariantRow[] }).contentVariants;
+                      if (variants) onContentVariantsUpdated?.(variants);
+                      const snapshot = (data as { aiSnapshot?: GeneratedContent }).aiSnapshot;
+                      const nextView = generatedContentToListingView(snapshot);
+                      if (nextView) {
+                        setDraftAiView(cloneListingContentView(nextView));
+                        setKeptBulletIndexes(nextView.bulletPoints.map((_, index) => index));
+                        setKeptKeywordIndexes(nextView.keywords.map((_, index) => index));
+                      }
+                      void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(auditId) });
+                      toast({
+                        title: "Section regenerated",
+                        description: "Only this section was updated. Review it, then Save if needed.",
+                      });
+                    } catch (err) {
+                      toast({
+                        title: "Regenerate failed",
+                        description: err instanceof Error ? err.message : "Try again",
+                        variant: "destructive",
+                      });
+                    } finally {
+                      setRegeneratingSection(null);
+                    }
+                  })();
                 }}
               />
               {hasActiveContent && auditId && (

@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Check, CheckCircle2, Code2, Copy, Eye, FileText, Pencil, Sparkles, X } from "lucide-react";
+import { Check, CheckCircle2, Code2, Copy, Eye, FileText, Pencil, RefreshCw, Sparkles, X } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import type {
   ListingContentFieldKey,
   ListingContentFieldSource,
@@ -392,6 +393,9 @@ function CompareFieldShell({
   pickDisabled,
   onEditAi,
   editDisabled,
+  onRegenerate,
+  regenerateDisabled,
+  regenerating,
   children,
 }: {
   label: string;
@@ -402,6 +406,9 @@ function CompareFieldShell({
   /** Edit AI-applied copy (pencil), same as Product Explorer optimize tab. */
   onEditAi?: () => void;
   editDisabled?: boolean;
+  onRegenerate?: () => void;
+  regenerateDisabled?: boolean;
+  regenerating?: boolean;
   children: ReactNode;
 }) {
   const showPickers = Boolean(showAiBadge && onPickSource);
@@ -416,6 +423,21 @@ function CompareFieldShell({
               <Sparkles className="w-3 h-3 text-amber-600" />
               AI suggestions
             </span>
+          )}
+          {onRegenerate && (
+            <button
+              type="button"
+              title={`Regenerate ${label.toLowerCase()}`}
+              disabled={regenerateDisabled || regenerating}
+              onClick={onRegenerate}
+              className={cn(
+                "h-7 px-2 rounded-md border border-slate-200 bg-white inline-flex items-center gap-1 text-[10px] font-medium text-slate-600 hover:text-slate-900 hover:border-slate-300",
+                (regenerateDisabled || regenerating) && "opacity-50 cursor-not-allowed",
+              )}
+            >
+              <RefreshCw className={cn("w-3 h-3", regenerating && "animate-spin")} />
+              Regenerate
+            </button>
           )}
           {onEditAi && (
             <button
@@ -654,6 +676,12 @@ export function ListingMarketplaceContentCompare({
   editingAttributeIndex,
   onEditingAttributeIndexChange,
   onOptimizedFieldChange,
+  onRegenerateSection,
+  regeneratingSection,
+  keptBulletIndexes,
+  onKeptBulletIndexesChange,
+  keptKeywordIndexes,
+  onKeptKeywordIndexesChange,
 }: {
   existing: ListingContentView | null;
   optimized: ListingContentView | null;
@@ -671,7 +699,15 @@ export function ListingMarketplaceContentCompare({
     field: ListingContentFieldKey,
     value: string | string[] | ListingContentAttribute[],
   ) => void;
+  onRegenerateSection?: (section: "title" | "bulletPoints" | "keywords" | "htmlDescription") => void;
+  regeneratingSection?: "title" | "bulletPoints" | "keywords" | "htmlDescription" | null;
+  keptBulletIndexes?: number[];
+  onKeptBulletIndexesChange?: (indexes: number[]) => void;
+  keptKeywordIndexes?: number[];
+  onKeptKeywordIndexesChange?: (indexes: number[]) => void;
 }) {
+  const [editingBulletIndex, setEditingBulletIndex] = useState<number | null>(null);
+  const [editingKeywordIndex, setEditingKeywordIndex] = useState<number | null>(null);
   const sourceFor = (field: ListingContentFieldKey): ListingContentFieldSource =>
     fieldSources?.[field] ?? "ai";
   const pick = (field: ListingContentFieldKey) => (source: ListingContentFieldSource) => {
@@ -733,6 +769,9 @@ export function ListingMarketplaceContentCompare({
               : undefined
           }
           editDisabled={editDisabled ?? fieldPickDisabled}
+          onRegenerate={onRegenerateSection ? () => onRegenerateSection("title") : undefined}
+          regenerateDisabled={fieldPickDisabled || Boolean(regeneratingSection)}
+          regenerating={regeneratingSection === "title"}
         >
           {hasExisting && existing?.title?.trim() && (
             <div className={compareBlockClass(titleSource === "current")}>
@@ -771,12 +810,10 @@ export function ListingMarketplaceContentCompare({
           fieldSource={bulletSource}
           onPickSource={bulletsDiff ? pick("bulletPoints") : undefined}
           pickDisabled={fieldPickDisabled}
-          onEditAi={
-            optimizedBullets.length > 0 && onOptimizedFieldChange
-              ? () => onEditingFieldChange?.("bulletPoints")
-              : undefined
-          }
           editDisabled={editDisabled ?? fieldPickDisabled}
+          onRegenerate={onRegenerateSection ? () => onRegenerateSection("bulletPoints") : undefined}
+          regenerateDisabled={fieldPickDisabled || Boolean(regeneratingSection)}
+          regenerating={regeneratingSection === "bulletPoints"}
         >
           {existingBullets.length > 0 && (
             <div className={compareBlockClass(bulletSource === "current")}>
@@ -790,27 +827,57 @@ export function ListingMarketplaceContentCompare({
           {optimizedBullets.length > 0 && (
             <div className={compareBlockClass(bulletSource === "ai")}>
               <p className="text-[9px] font-semibold uppercase tracking-wide text-orange-600 mb-1.5">AI suggests</p>
-              {editingField === "bulletPoints" ? (
-                <Textarea
-                  className="text-[11px] min-h-[8rem] font-mono"
-                  value={optimizedBullets.join("\n")}
-                  onChange={(e) => {
-                    const lines = e.target.value.split("\n").map((l) => l.replace(/^[\d•.\-\s]+/, "").trim()).filter(Boolean);
-                    onOptimizedFieldChange?.("bulletPoints", lines);
-                  }}
-                  onBlur={() => onEditingFieldChange?.(null)}
-                  autoFocus
-                />
-              ) : (
-                <ul className="space-y-2">
-                  {optimizedBullets.map((bullet, index) => (
-                    <li key={`${index}-${bullet.slice(0, 20)}`} className="flex gap-2 text-[11px] text-slate-800 leading-relaxed">
-                      <span className="text-blue-600 font-bold shrink-0">•</span>
-                      <span className="whitespace-pre-wrap break-words">{bullet}</span>
-                    </li>
-                  ))}
-                </ul>
+              {onRegenerateSection && (
+                <p className="text-[10px] text-slate-500 mb-1.5">
+                  Checked bullets stay. Uncheck any you want regenerated. Use the pencil to edit a bullet.
+                </p>
               )}
+              <ul className="space-y-2">
+                {optimizedBullets.map((bullet, index) => {
+                  const kept = (keptBulletIndexes ?? optimizedBullets.map((_, i) => i)).includes(index);
+                  return (
+                    <li key={`${index}-${bullet.slice(0, 20)}`} className="flex gap-2 text-[11px] text-slate-800 leading-relaxed">
+                      <Checkbox
+                        checked={kept}
+                        disabled={fieldPickDisabled}
+                        onCheckedChange={(checked) => {
+                          const current = keptBulletIndexes ?? optimizedBullets.map((_, i) => i);
+                          const next = checked
+                            ? Array.from(new Set([...current, index])).sort((a, b) => a - b)
+                            : current.filter((i) => i !== index);
+                          onKeptBulletIndexesChange?.(next);
+                        }}
+                        aria-label={`Keep bullet ${index + 1}`}
+                        className="mt-0.5"
+                      />
+                      {editingBulletIndex === index ? (
+                        <Textarea
+                          className="text-[11px] min-h-[3.5rem] flex-1"
+                          value={bullet}
+                          onChange={(e) => {
+                            const next = [...optimizedBullets];
+                            next[index] = e.target.value;
+                            onOptimizedFieldChange?.("bulletPoints", next);
+                          }}
+                          onBlur={() => setEditingBulletIndex(null)}
+                          autoFocus
+                        />
+                      ) : (
+                        <span className="whitespace-pre-wrap break-words flex-1">{bullet}</span>
+                      )}
+                      <button
+                        type="button"
+                        title={`Edit bullet ${index + 1}`}
+                        disabled={editDisabled ?? fieldPickDisabled}
+                        onClick={() => setEditingBulletIndex(index)}
+                        className="h-6 w-6 shrink-0 rounded-md border border-slate-200 bg-white flex items-center justify-center text-slate-500 hover:text-slate-800"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
         </CompareFieldShell>
@@ -828,12 +895,10 @@ export function ListingMarketplaceContentCompare({
           fieldSource={kwSource}
           onPickSource={kwDiff ? pick("keywords") : undefined}
           pickDisabled={fieldPickDisabled}
-          onEditAi={
-            optimizedKeywords.length > 0 && onOptimizedFieldChange
-              ? () => onEditingFieldChange?.("keywords")
-              : undefined
-          }
           editDisabled={editDisabled ?? fieldPickDisabled}
+          onRegenerate={onRegenerateSection ? () => onRegenerateSection("keywords") : undefined}
+          regenerateDisabled={fieldPickDisabled || Boolean(regeneratingSection)}
+          regenerating={regeneratingSection === "keywords"}
         >
           {existingKeywords.length > 0 && (
             <div className={compareBlockClass(kwSource === "current")}>
@@ -844,20 +909,59 @@ export function ListingMarketplaceContentCompare({
           {optimizedKeywords.length > 0 && (
             <div className={compareBlockClass(kwSource === "ai")}>
               <p className="text-[9px] font-semibold uppercase tracking-wide text-orange-600 mb-1.5">AI suggests</p>
-              {editingField === "keywords" ? (
-                <Input
-                  className="text-[11px] h-9"
-                  value={optimizedKeywords.join(", ")}
-                  onChange={(e) => {
-                    const parts = e.target.value.split(",").map((k) => k.trim()).filter(Boolean);
-                    onOptimizedFieldChange?.("keywords", parts);
-                  }}
-                  onBlur={() => onEditingFieldChange?.(null)}
-                  autoFocus
-                />
-              ) : (
-                <p className="text-[11px] text-slate-800 leading-relaxed">{optimizedKeywords.join(", ")}</p>
+              {onRegenerateSection && (
+                <p className="text-[10px] text-slate-500 mb-1.5">
+                  Checked keywords stay. Uncheck any you want replaced. Click a keyword to edit it.
+                </p>
               )}
+              <div className="flex flex-wrap gap-1.5">
+                {optimizedKeywords.map((keyword, index) => {
+                  const kept = (keptKeywordIndexes ?? optimizedKeywords.map((_, i) => i)).includes(index);
+                  return (
+                    <div
+                      key={`${index}-${keyword}`}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md border px-1.5 py-1",
+                        kept ? "border-orange-200 bg-orange-50/70" : "border-slate-200 bg-slate-50 opacity-70",
+                      )}
+                    >
+                      <Checkbox
+                        checked={kept}
+                        disabled={fieldPickDisabled}
+                        onCheckedChange={(checked) => {
+                          const current = keptKeywordIndexes ?? optimizedKeywords.map((_, i) => i);
+                          const next = checked
+                            ? Array.from(new Set([...current, index])).sort((a, b) => a - b)
+                            : current.filter((i) => i !== index);
+                          onKeptKeywordIndexesChange?.(next);
+                        }}
+                        aria-label={`Keep keyword ${keyword}`}
+                      />
+                      {editingKeywordIndex === index ? (
+                        <Input
+                          className="h-6 w-28 text-[11px]"
+                          value={keyword}
+                          onChange={(e) => {
+                            const next = [...optimizedKeywords];
+                            next[index] = e.target.value;
+                            onOptimizedFieldChange?.("keywords", next);
+                          }}
+                          onBlur={() => setEditingKeywordIndex(null)}
+                          autoFocus
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          className="text-[11px] text-slate-800"
+                          onClick={() => setEditingKeywordIndex(index)}
+                        >
+                          {keyword}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </CompareFieldShell>
@@ -880,6 +984,9 @@ export function ListingMarketplaceContentCompare({
               : undefined
           }
           editDisabled={editDisabled ?? fieldPickDisabled}
+          onRegenerate={onRegenerateSection ? () => onRegenerateSection("htmlDescription") : undefined}
+          regenerateDisabled={fieldPickDisabled || Boolean(regeneratingSection)}
+          regenerating={regeneratingSection === "htmlDescription"}
         >
           {existingDesc && (
             <div className={compareBlockClass(descSource === "current")}>
