@@ -585,16 +585,9 @@ export function ListingMarketplaceContentPanel({
                   })();
                 }}
               />
-              {hasActiveContent && auditId && (
-                <p className="px-4 pb-3 text-[10px] text-slate-500 text-center">
-                  Green box = your choice (✓ AI or ✕ current). Only{" "}
-                  <span className="font-semibold text-slate-700">checked</span> bullets/keywords
-                  appear in Listing Preview. Click{" "}
-                  <span className="font-semibold text-slate-700">Save</span> to keep those choices
-                  after refresh.
-                  {selectionsDirty && (
-                    <span className="block mt-1 text-amber-800 font-medium">Unsaved changes on this tab.</span>
-                  )}
+              {hasActiveContent && auditId && selectionsDirty && (
+                <p className="px-4 pb-3 text-[10px] text-amber-800 font-medium text-center">
+                  Unsaved changes on this tab.
                 </p>
               )}
               {generatingActiveTab && hasActiveContent && (
