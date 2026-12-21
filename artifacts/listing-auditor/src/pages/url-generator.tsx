@@ -298,6 +298,15 @@ export default function UrlGeneratorPage() {
     setSelectedIds(selected ? new Set(allPreviewIds) : new Set());
   }
 
+  function resetUploadSelection() {
+    setFiles([]);
+    setSelectedIds(new Set());
+    setLightboxItem(null);
+    if (zipInputRef.current) zipInputRef.current.value = "";
+    if (folderInputRef.current) folderInputRef.current.value = "";
+    if (imagesInputRef.current) imagesInputRef.current.value = "";
+  }
+
   async function onGenerate() {
     if (!files.length) {
       toast({ title: "Choose files first", description: "Drop a ZIP, folder, or images.", variant: "destructive" });
@@ -368,6 +377,7 @@ export default function UrlGeneratorPage() {
         title: "Excel ready",
         description: `Uploaded ${done.imageCount} image(s) across ${done.productCount} product folder(s) to Dropbox.`,
       });
+      resetUploadSelection();
       setProgress("");
     } catch (err) {
       const description =
