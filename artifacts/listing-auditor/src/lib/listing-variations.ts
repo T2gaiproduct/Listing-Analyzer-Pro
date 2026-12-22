@@ -92,6 +92,28 @@ export function normalizeListingVariations(raw: unknown): ListingVariationsData 
   };
 }
 
+export function valuesFromVariationRows(
+  types: ListingVariationType[],
+  rows: ListingVariationRow[],
+): ListingVariationsData["values"] {
+  const values: ListingVariationsData["values"] = {};
+  for (const type of types) {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const row of rows) {
+      if (row.standaloneSku) continue;
+      const text = row.values[type]?.trim() ?? "";
+      if (!text) continue;
+      const key = text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(text);
+    }
+    values[type] = list;
+  }
+  return values;
+}
+
 export function variationRowKey(row: Pick<ListingVariationRow, "values" | "standaloneSku">): string {
   if (row.standaloneSku) return `sku:${row.standaloneSku.trim().toLowerCase()}`;
   return Object.entries(row.values)
