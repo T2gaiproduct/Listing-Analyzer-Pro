@@ -83,6 +83,19 @@ export function parseListingVariations(raw: unknown): ListingVariationsData | nu
       if (types.includes(type) || list.length > 0) values[type] = list;
     }
   }
+  const scopedValues: ListingVariationsData["scopedValues"] = {};
+  if (body.scopedValues && typeof body.scopedValues === "object") {
+    for (const type of types) {
+      const byParent = (body.scopedValues as Record<string, unknown>)[type];
+      if (!byParent || typeof byParent !== "object") continue;
+      const parentMap: Record<string, string[]> = {};
+      for (const [parent, list] of Object.entries(byParent as Record<string, unknown>)) {
+        const cleaned = asStringList(list);
+        if (cleaned.length > 0) parentMap[parent] = cleaned;
+      }
+      if (Object.keys(parentMap).length > 0) scopedValues[type] = parentMap;
+    }
+  }
   const rows = Array.isArray(body.rows)
     ? body.rows.map(parseRow).filter((row): row is ListingVariationRow => row != null).slice(0, 200)
     : [];
@@ -90,6 +103,7 @@ export function parseListingVariations(raw: unknown): ListingVariationsData | nu
     enabled,
     types,
     values,
+    scopedValues,
     standaloneSkus: asStringList(body.standaloneSkus, 50),
     rows,
     appliedAt: typeof body.appliedAt === "string" ? body.appliedAt : null,

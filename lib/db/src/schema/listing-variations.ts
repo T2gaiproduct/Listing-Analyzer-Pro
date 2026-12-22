@@ -32,10 +32,17 @@ export type ListingVariationRow = {
   standaloneName?: string;
 };
 
+/** Child-type option lists keyed by the first variation type’s value (e.g. vanilla → milk, sugar). */
+export type ListingVariationScopedValues = Partial<
+  Record<ListingVariationType, Partial<Record<string, string[]>>>
+>;
+
 export type ListingVariationsData = {
   enabled: boolean;
   types: ListingVariationType[];
   values: Partial<Record<ListingVariationType, string[]>>;
+  /** When set for a child type, values apply only under the selected parent option — not all parents. */
+  scopedValues?: ListingVariationScopedValues;
   standaloneSkus: string[];
   rows: ListingVariationRow[];
   appliedAt?: string | null;
