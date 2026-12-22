@@ -155,6 +155,7 @@ export function ListingMarketplaceContentPanel({
   const [regeneratingSection, setRegeneratingSection] = useState<
     "title" | "bulletPoints" | "keywords" | "htmlDescription" | null
   >(null);
+  const [regeneratingBulletIndex, setRegeneratingBulletIndex] = useState<number | null>(null);
 
   useEffect(() => {
     setDraftFieldSources(savedFieldSources);
@@ -533,11 +534,26 @@ export function ListingMarketplaceContentPanel({
                 keptKeywordIndexes={keptKeywordIndexes}
                 onKeptKeywordIndexesChange={setKeptKeywordIndexes}
                 regeneratingSection={regeneratingSection}
-                onRegenerateSection={(section) => {
-                  if (!auditId || contentMarketplaceId == null || regeneratingSection) return;
+                regeneratingBulletIndex={regeneratingBulletIndex}
+                onRegenerateSection={(section, options) => {
+                  if (
+                    !auditId
+                    || contentMarketplaceId == null
+                    || regeneratingSection
+                    || regeneratingBulletIndex != null
+                  ) return;
+                  const bulletIndex = options?.bulletIndex;
+                  const regeneratingOneBullet = section === "bulletPoints" && Number.isInteger(bulletIndex);
                   setRegeneratingSection(section);
+                  setRegeneratingBulletIndex(regeneratingOneBullet ? (bulletIndex ?? null) : null);
                   void (async () => {
                     try {
+                      const bulletCount = draftAiView?.bulletPoints.length ?? 0;
+                      const keepBulletIndexes = regeneratingOneBullet
+                        ? Array.from({ length: bulletCount }, (_, index) => index).filter(
+                          (index) => index !== bulletIndex,
+                        )
+                        : (keptBulletIndexes ?? defaultKeptIndexes(bulletCount));
                       const res = await fetch(
                         `${basePath}/api/audits/${auditId}/regenerate-content-section`,
                         {
@@ -547,10 +563,10 @@ export function ListingMarketplaceContentPanel({
                           body: JSON.stringify({
                             contentMarketplaceId,
                             section,
-                            keepBulletIndexes: keptBulletIndexes
-                              ?? defaultKeptIndexes(draftAiView?.bulletPoints.length ?? 0),
+                            keepBulletIndexes,
                             keepKeywordIndexes: keptKeywordIndexes
                               ?? defaultKeptIndexes(draftAiView?.keywords.length ?? 0),
+                            ...(regeneratingOneBullet ? { bulletIndex } : {}),
                             aiSnapshot: draftAiView ? listingViewToGenerated(draftAiView) : undefined,
                           }),
                         },
@@ -570,8 +586,10 @@ export function ListingMarketplaceContentPanel({
                       }
                       void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(auditId) });
                       toast({
-                        title: "Section regenerated",
-                        description: "Only this section was updated. Review it, then Save if needed.",
+                        title: regeneratingOneBullet ? "Bullet regenerated" : "Section regenerated",
+                        description: regeneratingOneBullet
+                          ? "Only this bullet was updated. The other bullets stayed the same."
+                          : "Only this section was updated. Review it, then Save if needed.",
                       });
                     } catch (err) {
                       toast({
@@ -581,6 +599,7 @@ export function ListingMarketplaceContentPanel({
                       });
                     } finally {
                       setRegeneratingSection(null);
+                      setRegeneratingBulletIndex(null);
                     }
                   })();
                 }}

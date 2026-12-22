@@ -1718,6 +1718,7 @@ router.post(
       section?: string;
       keepBulletIndexes?: number[];
       keepKeywordIndexes?: number[];
+      bulletIndex?: number;
       aiSnapshot?: unknown;
     };
     const section = body.section as ContentRegenerateSection | undefined;
@@ -1769,6 +1770,17 @@ router.post(
         const parsedAi = generatedContentSchema.partial().safeParse(body.aiSnapshot);
         if (parsedAi.success) existing = { ...existing, ...parsedAi.data };
       }
+      if (body.bulletIndex != null) {
+        if (section !== "bulletPoints" || !Number.isInteger(body.bulletIndex)) {
+          res.status(400).json({ error: "bulletIndex is only valid when regenerating bullet points" });
+          return;
+        }
+        const bulletCount = existing.bulletPoints?.length ?? 0;
+        if (body.bulletIndex < 0 || body.bulletIndex >= bulletCount) {
+          res.status(400).json({ error: "Invalid bulletIndex" });
+          return;
+        }
+      }
       const uploadReferenceContext = formatReferenceResearchForContentPrompt(
         audit.referenceResearch
           ? normalizeReferenceResearchData(audit.referenceResearch as import("@workspace/db").ReferenceResearchData)
@@ -1794,6 +1806,10 @@ router.post(
         {
           bulletIndexes: Array.isArray(body.keepBulletIndexes) ? body.keepBulletIndexes : undefined,
           keywordIndexes: Array.isArray(body.keepKeywordIndexes) ? body.keepKeywordIndexes : undefined,
+          regenerateBulletIndex:
+            section === "bulletPoints" && Number.isInteger(body.bulletIndex)
+              ? body.bulletIndex
+              : undefined,
         },
       );
 
