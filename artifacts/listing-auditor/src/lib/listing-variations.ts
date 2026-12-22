@@ -226,15 +226,6 @@ function rowsReadyForRebuild(data: ListingVariationsData): boolean {
   return (data.values[primary]?.length ?? 0) > 0;
 }
 
-/** True when every selected child type has at least one value for this parent (combo can be built). */
-export function parentHasFullChildCoverage(
-  data: Pick<ListingVariationsData, "types" | "values" | "scopedValues">,
-  parentOption: string,
-): boolean {
-  if (data.types.length <= 1) return true;
-  return data.types.slice(1).every((child) => childValuesForParent(data, child, parentOption).length > 0);
-}
-
 export function rebuildVariationRows(data: ListingVariationsData): ListingVariationRow[] {
   const previous = new Map(data.rows.map((row) => [variationRowKey(row), row]));
   const next: ListingVariationRow[] = [];
@@ -248,10 +239,10 @@ export function rebuildVariationRows(data: ListingVariationsData): ListingVariat
     } else {
       const primary = data.types[0]!;
       for (const parentOption of data.values[primary] ?? []) {
-        if (!parentHasFullChildCoverage(data, parentOption)) continue;
         let branch: Array<Partial<Record<ListingVariationType, string>>> = [{ [primary]: parentOption }];
         for (const childType of data.types.slice(1)) {
           const childList = childValuesForParent(data, childType, parentOption);
+          if (childList.length === 0) continue;
           const expanded: Array<Partial<Record<ListingVariationType, string>>> = [];
           for (const combo of branch) {
             for (const childValue of childList) {
@@ -261,7 +252,6 @@ export function rebuildVariationRows(data: ListingVariationsData): ListingVariat
             if (expanded.length >= MAX_COMBINATIONS) break;
           }
           branch = expanded;
-          if (branch.length === 0) break;
         }
         combos.push(...branch);
         if (combos.length >= MAX_COMBINATIONS) break;
