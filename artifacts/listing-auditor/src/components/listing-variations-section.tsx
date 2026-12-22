@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -495,16 +495,21 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
                         <td className="p-2 min-w-[8rem]">
                           <div className="flex flex-wrap items-center gap-1">
                             {row.imageUrls.map((url, index) => (
-                              <button
-                                key={`${row.id}-${index}`}
-                                type="button"
-                                className="relative"
-                                disabled={disabled}
-                                title="Remove image"
-                                onClick={() => patchRow(row.id, { imageUrls: row.imageUrls.filter((_, i) => i !== index) })}
-                              >
+                              <div key={`${row.id}-${index}`} className="relative h-8 w-8 shrink-0">
                                 <img src={url} alt="" className="h-8 w-8 rounded object-cover border border-border" />
-                              </button>
+                                <button
+                                  type="button"
+                                  disabled={disabled}
+                                  className="absolute -right-1.5 -top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-border bg-background text-foreground shadow-sm hover:bg-destructive hover:text-white"
+                                  aria-label="Remove image"
+                                  title="Remove image"
+                                  onClick={() =>
+                                    patchRow(row.id, { imageUrls: row.imageUrls.filter((_, i) => i !== index) })
+                                  }
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </div>
                             ))}
                             <button
                               type="button"
