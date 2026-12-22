@@ -1,7 +1,14 @@
 import { useMemo, useRef, useState } from "react";
-import { Plus, Trash2, Upload } from "lucide-react";
+import { Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 const FIELD_CLASS =
   "h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-orange-200";
 const CELL_CLASS =
@@ -15,6 +22,8 @@ import {
   LISTING_VARIATION_TYPES,
   emptyListingVariations,
   rebuildVariationRows,
+  valuesFromVariationRows,
+  variationRowKey,
   type ListingVariationRow,
   type ListingVariationType,
   type ListingVariationsData,
@@ -47,6 +56,8 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
   const [standaloneError, setStandaloneError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [lookingUp, setLookingUp] = useState(false);
+  const [editDraft, setEditDraft] = useState<ListingVariationRow | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -122,6 +133,75 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
       ...value,
       rows: value.rows.map((row) => (row.id === id ? { ...row, ...patch } : row)),
     });
+  };
+
+  const openEdit = (row: ListingVariationRow) => {
+    setEditError(null);
+    setEditDraft({
+      ...row,
+      values: { ...row.values },
+      imageUrls: [...row.imageUrls],
+    });
+  };
+
+  const saveEdit = () => {
+    if (!editDraft) return;
+    const nextValues: ListingVariationRow["values"] = {};
+    if (!editDraft.standaloneSku) {
+      for (const type of value.types) {
+        const text = (editDraft.values[type] ?? "").trim();
+        if (!text) {
+          setEditError(`Enter a ${type} value.`);
+          return;
+        }
+        nextValues[type] = text;
+      }
+      const nextKey = variationRowKey({
+        values: Object.fromEntries(
+          Object.entries(nextValues).map(([type, text]) => [type, text?.toLowerCase()]),
+        ),
+      });
+      const duplicate = value.rows.find((row) => {
+        if (row.id === editDraft.id || row.standaloneSku) return false;
+        const existingKey = variationRowKey({
+          values: Object.fromEntries(
+            Object.entries(row.values).map(([type, text]) => [type, typeof text === "string" ? text.toLowerCase() : text]),
+          ),
+        });
+        return existingKey === nextKey;
+      });
+      if (duplicate) {
+        setEditError("Another variation already uses that combination.");
+        return;
+      }
+    }
+
+    const sku = editDraft.sku.trim();
+    if (!sku) {
+      setEditError("Each variation needs a SKU.");
+      return;
+    }
+
+    const rows = value.rows.map((row) =>
+      row.id === editDraft.id
+        ? {
+            ...row,
+            ...editDraft,
+            sku,
+            values: editDraft.standaloneSku ? row.values : nextValues,
+            standaloneName: editDraft.standaloneSku
+              ? editDraft.standaloneName?.trim() || row.standaloneName
+              : row.standaloneName,
+          }
+        : row,
+    );
+    onChange({
+      ...value,
+      rows,
+      values: valuesFromVariationRows(value.types, rows),
+    });
+    setEditDraft(null);
+    setEditError(null);
   };
 
   const deleteSelected = () => {
@@ -298,6 +378,7 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
                           aria-label="Select all variation rows"
                         />
                       </th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap">Edit</th>
                       {value.types.map((type) => (
                         <th key={type} className="p-2 text-left font-medium whitespace-nowrap">{type}</th>
                       ))}
@@ -326,9 +407,22 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
                             aria-label={`Select ${row.sku || "variation row"}`}
                           />
                         </td>
+                        <td className="p-2">
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border text-foreground hover:bg-orange-50"
+                            aria-label={`Edit ${row.sku || "variation"}`}
+                            onClick={() => openEdit(row)}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
                         {value.types.map((type) => (
                           <td key={type} className="p-2 text-foreground whitespace-nowrap">
-                            {row.standaloneSku ? (row.standaloneName || "Stand-alone") : (row.values[type] || "—")}
+                            <span className="inline-flex rounded-md bg-muted px-2 py-1 text-xs text-foreground">
+                              {row.standaloneSku ? (row.standaloneName || "Stand-alone") : (row.values[type] || "—")}
+                            </span>
                           </td>
                         ))}
                         <td className="p-2 min-w-[8rem]">
@@ -458,6 +552,138 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
           </div>
         </div>
       )}
+
+      <Dialog open={editDraft != null} onOpenChange={(open) => { if (!open) { setEditDraft(null); setEditError(null); } }}>
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Edit variation</DialogTitle>
+          </DialogHeader>
+          {editDraft && (
+            <div className="space-y-3">
+              {editDraft.standaloneSku ? (
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-foreground">Stand-alone listing</span>
+                  <input
+                    value={editDraft.standaloneName ?? ""}
+                    disabled={disabled}
+                    placeholder="Listing name"
+                    className={FIELD_CLASS}
+                    onChange={(event) => setEditDraft({ ...editDraft, standaloneName: event.target.value })}
+                  />
+                </label>
+              ) : (
+                value.types.map((type) => (
+                  <label key={type} className="block space-y-1">
+                    <span className="text-xs font-medium text-foreground">{type}</span>
+                    <input
+                      value={editDraft.values[type] ?? ""}
+                      disabled={disabled}
+                      placeholder={type}
+                      className={FIELD_CLASS}
+                      onChange={(event) =>
+                        setEditDraft({
+                          ...editDraft,
+                          values: { ...editDraft.values, [type]: event.target.value },
+                        })
+                      }
+                    />
+                  </label>
+                ))
+              )}
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-foreground">SKU</span>
+                <input
+                  value={editDraft.sku}
+                  disabled={disabled}
+                  className={FIELD_CLASS}
+                  onChange={(event) => setEditDraft({ ...editDraft, sku: event.target.value })}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-foreground">External Product ID</span>
+                <input
+                  value={editDraft.externalProductId}
+                  disabled={disabled}
+                  className={FIELD_CLASS}
+                  onChange={(event) => setEditDraft({ ...editDraft, externalProductId: event.target.value })}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-foreground">External Product ID Type</span>
+                <select
+                  value={editDraft.externalProductIdType}
+                  disabled={disabled}
+                  className={FIELD_CLASS}
+                  onChange={(event) =>
+                    setEditDraft({
+                      ...editDraft,
+                      externalProductIdType: event.target.value as ListingVariationRow["externalProductIdType"],
+                    })
+                  }
+                >
+                  <option value="">Select</option>
+                  {EXTERNAL_PRODUCT_ID_TYPES.map((type) => (
+                    <option key={type} value={type}>{type}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-foreground">Item Condition</span>
+                <select
+                  value={editDraft.itemCondition || "New"}
+                  disabled={disabled}
+                  className={FIELD_CLASS}
+                  onChange={(event) => setEditDraft({ ...editDraft, itemCondition: event.target.value })}
+                >
+                  {LISTING_ITEM_CONDITIONS.map((condition) => (
+                    <option key={condition} value={condition}>{condition}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-foreground">Your Price</span>
+                  <input
+                    value={editDraft.price}
+                    disabled={disabled}
+                    inputMode="decimal"
+                    className={FIELD_CLASS}
+                    onChange={(event) => setEditDraft({ ...editDraft, price: event.target.value })}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-foreground">Quantity</span>
+                  <input
+                    value={editDraft.quantity}
+                    disabled={disabled}
+                    inputMode="numeric"
+                    className={FIELD_CLASS}
+                    onChange={(event) => setEditDraft({ ...editDraft, quantity: event.target.value })}
+                  />
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-foreground">Offer Condition Note</span>
+                <input
+                  value={editDraft.offerConditionNote}
+                  disabled={disabled}
+                  className={FIELD_CLASS}
+                  onChange={(event) => setEditDraft({ ...editDraft, offerConditionNote: event.target.value })}
+                />
+              </label>
+              {editError ? <p className="text-xs text-destructive">{editError}</p> : null}
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => { setEditDraft(null); setEditError(null); }}>
+              Cancel
+            </Button>
+            <Button type="button" disabled={disabled} className="bg-orange-500 hover:bg-orange-600 text-white" onClick={saveEdit}>
+              Save variation
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
