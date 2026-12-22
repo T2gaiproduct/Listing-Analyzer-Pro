@@ -312,7 +312,7 @@ export async function regenerateListingContentSection(
   },
   section: ContentRegenerateSection,
   existing: GeneratedContent,
-  keep?: { bulletIndexes?: number[]; keywordIndexes?: number[] },
+  keep?: { bulletIndexes?: number[]; keywordIndexes?: number[]; regenerateBulletIndex?: number },
 ): Promise<Partial<GeneratedContent>> {
   const marketplace = await resolveContentMarketplaceForGeneration({
     contentMarketplaceId: data.contentMarketplaceId,
@@ -323,12 +323,25 @@ export async function regenerateListingContentSection(
     ? mergeListingContentRules({}, resolveLimitsFromSkillInstructionsText(instructionPack.fullSkillText))
     : mergeListingContentRules(marketplace.rules);
   const productBlock = buildProductContextBlock({ ...data, marketplaceName: marketplace.name });
-  const keptBullets = (keep?.bulletIndexes ?? [])
+  const regenerateBulletIndex =
+    section === "bulletPoints"
+    && Number.isInteger(keep?.regenerateBulletIndex)
+    && (keep?.regenerateBulletIndex ?? -1) >= 0
+    && (keep?.regenerateBulletIndex ?? -1) < existing.bulletPoints.length
+      ? keep!.regenerateBulletIndex!
+      : null;
+  const keptBulletIndexes = regenerateBulletIndex == null
+    ? (keep?.bulletIndexes ?? [])
+    : existing.bulletPoints.map((_, index) => index).filter((index) => index !== regenerateBulletIndex);
+  const keptBullets = keptBulletIndexes
     .map((index) => existing.bulletPoints[index])
     .filter((bullet): bullet is string => Boolean(bullet?.trim()));
   const keptKeywords = (keep?.keywordIndexes ?? [])
     .map((index) => existing.keywords[index])
     .filter((kw): kw is string => Boolean(kw?.trim()));
+  const targetBullet = regenerateBulletIndex == null
+    ? ""
+    : (existing.bulletPoints[regenerateBulletIndex] ?? "").trim();
 
   const sectionSpec =
     section === "title"
@@ -337,7 +350,9 @@ export async function regenerateListingContentSection(
         ? `Return ONLY JSON: {"htmlDescription":"<p>new description html</p>"}. Write a different description from the current listing.`
         : section === "keywords"
           ? `Return ONLY JSON: {"keywords":["..."]}. Return a NEW unique keyword set. Do not copy current Target Keywords. Keep these seller-selected keywords if still relevant: ${keptKeywords.join(", ") || "(none)"}.`
-          : `Return ONLY JSON: {"bulletPoints":["..."]}. Keep these seller-selected bullets unchanged and in place: ${keptBullets.join(" | ") || "(none)"}. Rewrite the other bullets. Do not copy current listing bullets.`;
+          : regenerateBulletIndex != null
+            ? `Return ONLY JSON: {"bulletPoints":["<new bullet>"]}. Rewrite ONLY bullet ${regenerateBulletIndex + 1}. Write a different bullet from this previous version: ${targetBullet || "(empty)"}. Do not copy current listing bullets or these other AI bullets: ${keptBullets.join(" | ") || "(none)"}. Leave every other bullet unchanged.`
+            : `Return ONLY JSON: {"bulletPoints":["..."]}. Keep these seller-selected bullets unchanged and in place: ${keptBullets.join(" | ") || "(none)"}. Rewrite the other bullets. Do not copy current listing bullets.`;
 
   const prompt = `You are an expert ${marketplace.name} listing copywriter. Regenerate only the ${section} for this product.
 
@@ -393,6 +408,17 @@ Return ONLY the JSON object, no markdown.`;
     normalizeBulletPoints(parsed.bulletPoints ?? existing.bulletPoints),
     effectiveRules?.bulletMaxChars,
   );
+  if (regenerateBulletIndex != null) {
+    const replacement = pickReplacementBullet(
+      generatedBullets,
+      existing.bulletPoints,
+      regenerateBulletIndex,
+    );
+    const nextBullets = existing.bulletPoints.map((bullet, index) => (
+      index === regenerateBulletIndex ? replacement : bullet
+    ));
+    return { bulletPoints: nextBullets };
+  }
   const keepSet = new Set(keep?.bulletIndexes ?? []);
   const keepAll =
     keepSet.size === 0 || keepSet.size === existing.bulletPoints.length;
@@ -402,4 +428,29 @@ Return ONLY the JSON object, no markdown.`;
     return generatedBullets[index] ?? generatedBullets[0] ?? bullet;
   });
   return { bulletPoints: nextBullets };
+}
+
+function normalizeBulletKey(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function pickReplacementBullet(
+  generatedBullets: string[],
+  existingBullets: string[],
+  regenerateBulletIndex: number,
+): string {
+  const original = existingBullets[regenerateBulletIndex] ?? "";
+  const blocked = new Set(
+    existingBullets
+      .filter((_, index) => index !== regenerateBulletIndex)
+      .map(normalizeBulletKey)
+      .filter(Boolean),
+  );
+  const originalKey = normalizeBulletKey(original);
+  const candidates = generatedBullets.map((bullet) => bullet.trim()).filter(Boolean);
+  const different = candidates.find((bullet) => {
+    const key = normalizeBulletKey(bullet);
+    return key !== originalKey && !blocked.has(key);
+  });
+  return different ?? candidates[0] ?? original;
 }

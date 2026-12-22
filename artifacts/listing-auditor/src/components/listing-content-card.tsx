@@ -678,6 +678,7 @@ export function ListingMarketplaceContentCompare({
   onOptimizedFieldChange,
   onRegenerateSection,
   regeneratingSection,
+  regeneratingBulletIndex,
   keptBulletIndexes,
   onKeptBulletIndexesChange,
   keptKeywordIndexes,
@@ -699,8 +700,12 @@ export function ListingMarketplaceContentCompare({
     field: ListingContentFieldKey,
     value: string | string[] | ListingContentAttribute[],
   ) => void;
-  onRegenerateSection?: (section: "title" | "bulletPoints" | "keywords" | "htmlDescription") => void;
+  onRegenerateSection?: (
+    section: "title" | "bulletPoints" | "keywords" | "htmlDescription",
+    options?: { bulletIndex?: number },
+  ) => void;
   regeneratingSection?: "title" | "bulletPoints" | "keywords" | "htmlDescription" | null;
+  regeneratingBulletIndex?: number | null;
   keptBulletIndexes?: number[];
   onKeptBulletIndexesChange?: (indexes: number[]) => void;
   keptKeywordIndexes?: number[];
@@ -814,8 +819,8 @@ export function ListingMarketplaceContentCompare({
           pickDisabled={fieldPickDisabled}
           editDisabled={editDisabled ?? fieldPickDisabled}
           onRegenerate={onRegenerateSection ? () => onRegenerateSection("bulletPoints") : undefined}
-          regenerateDisabled={fieldPickDisabled || Boolean(regeneratingSection)}
-          regenerating={regeneratingSection === "bulletPoints"}
+          regenerateDisabled={fieldPickDisabled || Boolean(regeneratingSection) || regeneratingBulletIndex != null}
+          regenerating={regeneratingSection === "bulletPoints" && regeneratingBulletIndex == null}
         >
           {existingBullets.length > 0 && (
             <div className={compareBlockClass(bulletSource === "current")}>
@@ -831,7 +836,7 @@ export function ListingMarketplaceContentCompare({
               <p className="text-[9px] font-semibold uppercase tracking-wide text-orange-600 mb-1.5">AI suggests</p>
               {onRegenerateSection && (
                 <p className="text-[10px] text-slate-500 mb-1.5">
-                  Checked bullets stay. Uncheck any you want regenerated. Use the pencil to edit a bullet.
+                  Use the refresh icon to regenerate one bullet. Checked bullets stay when you regenerate the whole section. Use the pencil to edit a bullet.
                 </p>
               )}
               <ul className="space-y-2">
@@ -866,6 +871,22 @@ export function ListingMarketplaceContentCompare({
                         />
                       ) : (
                         <span className="whitespace-pre-wrap break-words flex-1">{bullet}</span>
+                      )}
+                      {onRegenerateSection && (
+                        <button
+                          type="button"
+                          title={`Regenerate bullet ${index + 1}`}
+                          disabled={
+                            fieldPickDisabled
+                            || Boolean(regeneratingSection)
+                            || regeneratingBulletIndex != null
+                            || editingBulletIndex === index
+                          }
+                          onClick={() => onRegenerateSection("bulletPoints", { bulletIndex: index })}
+                          className="h-6 w-6 shrink-0 rounded-md border border-slate-200 bg-white flex items-center justify-center text-slate-500 hover:text-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <RefreshCw className={cn("w-3 h-3", regeneratingBulletIndex === index && "animate-spin")} />
+                        </button>
                       )}
                       <button
                         type="button"
