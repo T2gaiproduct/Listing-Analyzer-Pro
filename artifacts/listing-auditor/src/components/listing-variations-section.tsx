@@ -59,6 +59,8 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
   const [editDraft, setEditDraft] = useState<ListingVariationRow | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const editFileRef = useRef<HTMLInputElement | null>(null);
+  const editImageReplaceIndex = useRef<number | null>(null);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allSelected = value.rows.length > 0 && value.rows.every((row) => selectedSet.has(row.id));
@@ -220,21 +222,51 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
     setSelectedIds([]);
   };
 
+  const readImageFileUrls = (files: FileList | null, limit = 8): Promise<string[]> => {
+    if (!files?.length) return Promise.resolve([]);
+    const images = Array.from(files).filter((file) => file.type.startsWith("image/")).slice(0, limit);
+    if (images.length === 0) return Promise.resolve([]);
+    return Promise.all(
+      images.map(
+        (file) =>
+          new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ""));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+          }),
+      ),
+    ).then((urls) => urls.filter(Boolean));
+  };
+
   const addImages = (row: ListingVariationRow, files: FileList | null) => {
-    if (!files?.length) return;
-    const images = Array.from(files).filter((file) => file.type.startsWith("image/")).slice(0, 8);
-    if (images.length === 0) return;
-    const readers = images.map(
-      (file) =>
-        new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ""));
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(file);
-        }),
+    void readImageFileUrls(files).then((urls) => {
+      if (urls.length === 0) return;
+      patchRow(row.id, { imageUrls: [...row.imageUrls, ...urls].slice(0, 12) });
+    });
+  };
+
+  const removeEditDraftImage = (index: number) => {
+    setEditDraft((draft) =>
+      draft ? { ...draft, imageUrls: draft.imageUrls.filter((_, i) => i !== index) } : draft,
     );
-    void Promise.all(readers).then((urls) => {
-      patchRow(row.id, { imageUrls: [...row.imageUrls, ...urls.filter(Boolean)].slice(0, 12) });
+  };
+
+  const handleEditDialogImages = (files: FileList | null) => {
+    const replaceAt = editImageReplaceIndex.current;
+    editImageReplaceIndex.current = null;
+    if (!files?.length) return;
+    void readImageFileUrls(files, replaceAt == null ? 8 : 1).then((urls) => {
+      if (urls.length === 0) return;
+      setEditDraft((draft) => {
+        if (!draft) return draft;
+        if (replaceAt != null && replaceAt >= 0 && replaceAt < draft.imageUrls.length) {
+          const imageUrls = [...draft.imageUrls];
+          imageUrls[replaceAt] = urls[0];
+          return { ...draft, imageUrls };
+        }
+        return { ...draft, imageUrls: [...draft.imageUrls, ...urls].slice(0, 12) };
+      });
     });
   };
 
@@ -640,6 +672,71 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
                   ))}
                 </select>
               </label>
+              <div className="block space-y-2">
+                <span className="text-xs font-medium text-foreground">Images</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {editDraft.imageUrls.map((url, index) => (
+                    <div key={`${editDraft.id}-dialog-image-${index}`} className="relative shrink-0">
+                      <img src={url} alt="" className="h-16 w-16 rounded-lg object-cover border border-border" />
+                      <div className="absolute inset-0 flex items-center justify-center gap-1 rounded-lg bg-black/45 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-background text-foreground"
+                          aria-label="Replace image"
+                          onClick={() => {
+                            editImageReplaceIndex.current = index;
+                            const input = editFileRef.current;
+                            if (!input) return;
+                            input.multiple = false;
+                            input.click();
+                          }}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-background text-destructive"
+                          aria-label="Delete image"
+                          onClick={() => removeEditDraftImage(index)}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={disabled || editDraft.imageUrls.length >= 12}
+                    className="inline-flex h-16 w-16 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border bg-background text-xs text-muted-foreground hover:border-orange-300 hover:text-foreground"
+                    aria-label="Upload variation images"
+                    onClick={() => {
+                      editImageReplaceIndex.current = null;
+                      const input = editFileRef.current;
+                      if (!input) return;
+                      input.multiple = true;
+                      input.click();
+                    }}
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>Add</span>
+                  </button>
+                  <input
+                    ref={editFileRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(event) => {
+                      handleEditDialogImages(event.target.files);
+                      event.target.value = "";
+                    }}
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Add new images, replace one with the pencil, or delete with the trash icon.
+                </p>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block space-y-1">
                   <span className="text-xs font-medium text-foreground">Your Price</span>
