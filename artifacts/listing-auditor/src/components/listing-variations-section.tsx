@@ -366,6 +366,13 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
             </div>
           </div>
 
+          {value.types.length > 1 && (
+            <p className="text-[11px] text-muted-foreground">
+              For each attribute below, use &quot;Add this value only for …&quot; when needed. You do not have to
+              fill every attribute for every {value.types[0]} — only complete combinations become listing rows.
+            </p>
+          )}
+
           {value.types.map((type) => {
             const primary = value.types[0];
             const isChild = Boolean(primary && value.types.length > 1 && type !== primary);
