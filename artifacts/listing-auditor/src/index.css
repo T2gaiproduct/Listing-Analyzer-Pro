@@ -432,6 +432,43 @@
     background: transparent;
   }
 
+  /* Variation listings table: keep a visible horizontal scrollbar */
+  .variation-table-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(249 115 22) rgb(255 247 237);
+    -ms-overflow-style: auto;
+  }
+
+  .variation-table-scroll::-webkit-scrollbar {
+    display: block;
+    height: 10px;
+    width: 10px;
+    background: transparent;
+  }
+
+  .variation-table-scroll::-webkit-scrollbar-thumb {
+    background: rgb(249 115 22);
+    border-radius: 999px;
+  }
+
+  .variation-table-scroll::-webkit-scrollbar-track {
+    background: rgb(255 247 237);
+    border-radius: 999px;
+  }
+
+  @media (max-width: 1023px) {
+    .variation-table-scroll {
+      scrollbar-width: thin !important;
+      -ms-overflow-style: auto !important;
+    }
+
+    .variation-table-scroll::-webkit-scrollbar {
+      display: block !important;
+      height: 10px !important;
+      width: 10px !important;
+    }
+  }
+
   .amazon-listing-description h2 {
     @apply text-base font-semibold text-slate-900 mt-4 mb-2 first:mt-0;
   }
