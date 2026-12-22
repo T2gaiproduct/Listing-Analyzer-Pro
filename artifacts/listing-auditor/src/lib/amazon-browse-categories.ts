@@ -12,6 +12,16 @@ const MAX_SEARCH_RESULTS = 120;
 
 export const PFA_BROWSE_CATEGORIES: AmazonBrowseCategory[] = browseCatalog.categories;
 
+let liveBrowseCategories: AmazonBrowseCategory[] = PFA_BROWSE_CATEGORIES;
+
+export function setLiveBrowseCategories(categories: readonly AmazonBrowseCategory[]): void {
+  liveBrowseCategories = categories.length > 0 ? [...categories] : PFA_BROWSE_CATEGORIES;
+}
+
+export function getLiveBrowseCategories(): readonly AmazonBrowseCategory[] {
+  return liveBrowseCategories;
+}
+
 export function browsePathSegments(browsePath: string): string[] {
   return browsePath.split(">").map((p) => p.trim()).filter(Boolean);
 }
@@ -27,10 +37,13 @@ export function topLevelBrowseDepartment(browsePath: string): string {
   return parts[0] ?? "";
 }
 
-export function findBrowseCategoryByPath(path: string): AmazonBrowseCategory | undefined {
+export function findBrowseCategoryByPath(
+  path: string,
+  categories: readonly AmazonBrowseCategory[] = liveBrowseCategories,
+): AmazonBrowseCategory | undefined {
   const normalized = path.trim();
   if (!normalized) return undefined;
-  return PFA_BROWSE_CATEGORIES.find(
+  return categories.find(
     (c) => c.browsePath === normalized || c.label === normalized,
   );
 }

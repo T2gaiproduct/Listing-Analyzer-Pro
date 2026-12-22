@@ -7,11 +7,11 @@ import {
   findBrowseCategoryByPath,
   leafLabelFromBrowsePath,
   browsePathSegments,
-  PFA_BROWSE_CATEGORIES,
   rememberBrowseCategorySelection,
   resolveRecentBrowseCategories,
   type AmazonBrowseCategory,
 } from "@/lib/amazon-browse-categories";
+import { useBrowseCategories } from "@/lib/use-browse-categories";
 
 type Props = {
   value: string;
@@ -37,19 +37,20 @@ export function AmazonBrowseCategorySelect({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const { categories } = useBrowseCategories();
 
   useEffect(() => {
     if (!open) setSearch("");
   }, [open]);
 
-  const selected = useMemo(() => findBrowseCategoryByPath(value), [value]);
+  const selected = useMemo(() => findBrowseCategoryByPath(value, categories), [value, categories]);
   const displayPath = selected?.browsePath ?? value;
   const leafLabel = selected?.label ?? (value ? leafLabelFromBrowsePath(value) : "");
 
-  const recent = useMemo(() => resolveRecentBrowseCategories(PFA_BROWSE_CATEGORIES), [open]);
+  const recent = useMemo(() => resolveRecentBrowseCategories(categories), [categories, open]);
   const searchResults = useMemo(
-    () => filterAmazonBrowseCategories(PFA_BROWSE_CATEGORIES, search),
-    [search],
+    () => filterAmazonBrowseCategories(categories, search),
+    [categories, search],
   );
 
   const showRecent = !search.trim() && recent.length > 0;
