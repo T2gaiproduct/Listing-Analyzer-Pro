@@ -159,7 +159,7 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
   };
 
   return (
-    <section className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4">
+    <section className="min-w-0 max-w-full rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-foreground">Variations</h3>
@@ -281,8 +281,13 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
                   Delete selected
                 </Button>
               </div>
-              <div className="overflow-x-auto rounded-xl border border-border">
-                <table className="min-w-[1100px] w-full text-xs">
+              <div
+                className="variation-table-scroll w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-border"
+                role="region"
+                aria-label="Variation listings table"
+                tabIndex={0}
+              >
+                <table className="w-max min-w-full text-xs">
                   <thead className="bg-muted/60 text-foreground">
                     <tr>
                       <th className="p-2 text-left w-8">
@@ -296,14 +301,14 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
                       {value.types.map((type) => (
                         <th key={type} className="p-2 text-left font-medium whitespace-nowrap">{type}</th>
                       ))}
-                      <th className="p-2 text-left font-medium">SKU</th>
-                      <th className="p-2 text-left font-medium">External Product ID</th>
-                      <th className="p-2 text-left font-medium">External Product ID Type</th>
-                      <th className="p-2 text-left font-medium">Images</th>
-                      <th className="p-2 text-left font-medium">Item Condition</th>
-                      <th className="p-2 text-left font-medium">Your Price</th>
-                      <th className="p-2 text-left font-medium">Quantity</th>
-                      <th className="p-2 text-left font-medium">Offer Condition Note</th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap min-w-[8rem]">SKU</th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap min-w-[8rem]">External Product ID</th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap min-w-[9rem]">External Product ID Type</th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap min-w-[8rem]">Images</th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap min-w-[9rem]">Item Condition</th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap min-w-[6rem]">Your Price</th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap min-w-[5rem]">Quantity</th>
+                      <th className="p-2 text-left font-medium whitespace-nowrap min-w-[10rem]">Offer Condition Note</th>
                     </tr>
                   </thead>
                   <tbody>
