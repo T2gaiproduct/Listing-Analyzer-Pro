@@ -22,7 +22,8 @@ import {
   LISTING_VARIATION_TYPES,
   emptyListingVariations,
   rebuildVariationRows,
-  valuesFromVariationRows,
+  syncVariationValueLists,
+  usesScopedChildValues,
   variationRowKey,
   type ListingVariationRow,
   type ListingVariationType,
@@ -58,6 +59,7 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
   const [lookingUp, setLookingUp] = useState(false);
   const [editDraft, setEditDraft] = useState<ListingVariationRow | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
+  const [scopeParents, setScopeParents] = useState<Partial<Record<ListingVariationType, string>>>({});
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const editFileRef = useRef<HTMLInputElement | null>(null);
   const editImageReplaceIndex = useRef<number | null>(null);
@@ -75,19 +77,49 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
       ? LISTING_VARIATION_TYPES.filter((item) => item === type || value.types.includes(item))
       : value.types.filter((item) => item !== type);
     const values = { ...value.values };
-    if (!checked) delete values[type];
-    update({ types: [...types], values }, true);
+    const scopedValues = { ...(value.scopedValues ?? {}) };
+    if (!checked) {
+      delete values[type];
+      if (scopedValues[type]) delete scopedValues[type];
+      if (type === value.types[0]) {
+        for (const key of Object.keys(scopedValues)) {
+          delete scopedValues[key as ListingVariationType];
+        }
+      }
+    }
+    update({ types: [...types], values, scopedValues }, true);
   };
 
   const addValue = (type: ListingVariationType) => {
     const text = (drafts[type] ?? "").trim();
     if (!text) return;
-    const current = value.values[type] ?? [];
-    if (current.some((item) => item.toLowerCase() === text.toLowerCase())) {
-      setDrafts((prev) => ({ ...prev, [type]: "" }));
-      return;
+    const primary = value.types[0];
+    const isChild = Boolean(primary && value.types.length > 1 && type !== primary);
+
+    if (isChild && primary) {
+      const parentOptions = value.values[primary] ?? [];
+      const parent = (scopeParents[type] ?? parentOptions[0] ?? "").trim();
+      if (!parent) return;
+      const scoped = { ...(value.scopedValues ?? {}) };
+      const byParent = { ...(scoped[type] ?? {}) };
+      const current = byParent[parent] ?? [];
+      if (current.some((item) => item.toLowerCase() === text.toLowerCase())) {
+        setDrafts((prev) => ({ ...prev, [type]: "" }));
+        return;
+      }
+      byParent[parent] = [...current, text];
+      scoped[type] = byParent;
+      const values = { ...value.values };
+      delete values[type];
+      update({ scopedValues: scoped, values }, true);
+    } else {
+      const current = value.values[type] ?? [];
+      if (current.some((item) => item.toLowerCase() === text.toLowerCase())) {
+        setDrafts((prev) => ({ ...prev, [type]: "" }));
+        return;
+      }
+      update({ values: { ...value.values, [type]: [...current, text] } }, true);
     }
-    update({ values: { ...value.values, [type]: [...current, text] } }, true);
     setDrafts((prev) => ({ ...prev, [type]: "" }));
   };
 
@@ -95,6 +127,16 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
     update({
       values: { ...value.values, [type]: (value.values[type] ?? []).filter((item) => item !== text) },
     }, true);
+  };
+
+  const removeScopedValue = (type: ListingVariationType, parent: string, text: string) => {
+    const byParent = { ...(value.scopedValues?.[type] ?? {}) };
+    const nextList = (byParent[parent] ?? []).filter((item) => item !== text);
+    if (nextList.length > 0) byParent[parent] = nextList;
+    else delete byParent[parent];
+    const scopedValues = { ...(value.scopedValues ?? {}), [type]: byParent };
+    if (Object.keys(byParent).length === 0) delete scopedValues[type];
+    update({ scopedValues }, true);
   };
 
   const addStandalone = async () => {
@@ -200,7 +242,7 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
     onChange({
       ...value,
       rows,
-      values: valuesFromVariationRows(value.types, rows),
+      ...syncVariationValueLists(value.types, rows),
     });
     setEditDraft(null);
     setEditError(null);
@@ -213,12 +255,12 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
     const standaloneSkus = value.standaloneSkus.filter((sku) =>
       rows.some((row) => row.standaloneSku?.toLowerCase() === sku.toLowerCase()),
     );
-    const values = { ...value.values };
-    for (const type of value.types) {
-      const used = new Set(rows.map((row) => row.values[type]).filter(Boolean));
-      values[type] = (values[type] ?? []).filter((item) => used.has(item));
-    }
-    onChange({ ...value, rows, standaloneSkus, values });
+    onChange({
+      ...value,
+      rows,
+      standaloneSkus,
+      ...syncVariationValueLists(value.types, rows),
+    });
     setSelectedIds([]);
   };
 
@@ -324,42 +366,121 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
             </div>
           </div>
 
-          {value.types.map((type) => (
-            <div key={type} className="space-y-2">
-              <p className="text-xs font-medium text-foreground">{type}</p>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  value={drafts[type] ?? ""}
-                  disabled={disabled}
-                  placeholder={`Enter ${type}`}
-                  className={FIELD_CLASS}
-                  onChange={(event) => setDrafts((prev) => ({ ...prev, [type]: event.target.value }))}
-                />
-                <Button type="button" variant="outline" disabled={disabled} onClick={() => addValue(type)} className="shrink-0">
-                  <Plus className="w-4 h-4" />
-                  Add
-                </Button>
-              </div>
-              {(value.values[type] ?? []).length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {(value.values[type] ?? []).map((item) => (
-                    <span key={item} className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground">
-                      {item}
-                      <button
-                        type="button"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label={`Remove ${item}`}
-                        disabled={disabled}
-                        onClick={() => removeValue(type, item)}
-                      >
-                        ×
-                      </button>
+          {value.types.map((type) => {
+            const primary = value.types[0];
+            const isChild = Boolean(primary && value.types.length > 1 && type !== primary);
+            const parentOptions = primary ? (value.values[primary] ?? []) : [];
+            const scopedMode = isChild && usesScopedChildValues(type, value);
+            const selectedParent = scopeParents[type] ?? parentOptions[0] ?? "";
+
+            return (
+              <div key={type} className="space-y-2">
+                <p className="text-xs font-medium text-foreground">{type}</p>
+                {isChild && primary ? (
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-muted-foreground">
+                      Add this value only for {primary}
                     </span>
-                  ))}
+                    <select
+                      value={selectedParent}
+                      disabled={disabled || parentOptions.length === 0}
+                      className={FIELD_CLASS}
+                      onChange={(event) =>
+                        setScopeParents((prev) => ({ ...prev, [type]: event.target.value }))
+                      }
+                    >
+                      {parentOptions.length === 0 ? (
+                        <option value="">Add {primary} values first</option>
+                      ) : (
+                        parentOptions.map((parent) => (
+                          <option key={parent} value={parent}>
+                            {parent}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </label>
+                ) : null}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    value={drafts[type] ?? ""}
+                    disabled={disabled || (isChild && parentOptions.length === 0)}
+                    placeholder={`Enter ${type}`}
+                    className={FIELD_CLASS}
+                    onChange={(event) => setDrafts((prev) => ({ ...prev, [type]: event.target.value }))}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={disabled || (isChild && parentOptions.length === 0)}
+                    onClick={() => addValue(type)}
+                    className="shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add
+                  </Button>
                 </div>
-              )}
-            </div>
-          ))}
+                {isChild && scopedMode ? (
+                  <div className="space-y-2">
+                    {parentOptions.map((parent) => {
+                      const chips = value.scopedValues?.[type]?.[parent] ?? [];
+                      if (chips.length === 0) return null;
+                      return (
+                        <div key={`${type}-${parent}`} className="space-y-1">
+                          <p className="text-[11px] font-medium text-muted-foreground">{parent}</p>
+                          <div className="flex flex-wrap gap-2">
+                            {chips.map((item) => (
+                              <span
+                                key={`${parent}-${item}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground"
+                              >
+                                {item}
+                                <button
+                                  type="button"
+                                  className="text-muted-foreground hover:text-foreground"
+                                  aria-label={`Remove ${item} for ${parent}`}
+                                  disabled={disabled}
+                                  onClick={() => removeScopedValue(type, parent, item)}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (value.values[type] ?? []).length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {(value.values[type] ?? []).map((item) => (
+                      <span
+                        key={item}
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground"
+                      >
+                        {item}
+                        <button
+                          type="button"
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label={`Remove ${item}`}
+                          disabled={disabled}
+                          onClick={() => removeValue(type, item)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {isChild && !scopedMode && (value.values[type] ?? []).length > 0 && primary ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    These {type} values currently apply to every {primary}. Use the dropdown above to add
+                    values for one {primary} at a time.
+                  </p>
+                ) : null}
+              </div>
+            );
+          })}
 
           <div className="space-y-2">
             <p className="text-xs font-semibold text-foreground">Add an existing stand-alone listing</p>
