@@ -192,13 +192,14 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
     if (!editDraft) return;
     const nextValues: ListingVariationRow["values"] = {};
     if (!editDraft.standaloneSku) {
+      const primary = value.types[0];
       for (const type of value.types) {
         const text = (editDraft.values[type] ?? "").trim();
-        if (!text) {
-          setEditError(`Enter a ${type} value.`);
-          return;
-        }
-        nextValues[type] = text;
+        if (text) nextValues[type] = text;
+      }
+      if (primary && !nextValues[primary]) {
+        setEditError(`Enter a ${primary} value.`);
+        return;
       }
       const nextKey = variationRowKey({
         values: Object.fromEntries(
@@ -368,8 +369,9 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
 
           {value.types.length > 1 && (
             <p className="text-[11px] text-muted-foreground">
-              For each attribute below, use &quot;Add this value only for …&quot; when needed. You do not have to
-              fill every attribute for every {value.types[0]} — only complete combinations become listing rows.
+              For each attribute below, use &quot;Add this value only for …&quot; when needed. A new{" "}
+              {value.types[0]} appears in the table as soon as you add it; other attributes are optional until you
+              add them.
             </p>
           )}
 
