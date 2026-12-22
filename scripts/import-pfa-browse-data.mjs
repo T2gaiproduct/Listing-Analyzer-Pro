@@ -96,10 +96,24 @@ function main() {
 
   const byId = new Map();
   const sources = [];
+  if (fs.existsSync(outPath)) {
+    try {
+      const existing = JSON.parse(fs.readFileSync(outPath, "utf8"));
+      for (const source of existing.sources ?? []) {
+        if (typeof source === "string" && source.trim()) sources.push(source.trim());
+      }
+      for (const row of existing.categories ?? []) {
+        if (row?.browseNodeId && row?.browsePath) byId.set(String(row.browseNodeId), row);
+      }
+    } catch {
+      // Start from the imported files if the current catalog cannot be read.
+    }
+  }
   for (const input of inputs) {
     const abs = path.resolve(input);
     const rows = parseXlsmBrowseRows(abs);
-    sources.push(path.basename(abs));
+    const sourceName = path.basename(abs);
+    if (!sources.includes(sourceName)) sources.push(sourceName);
     for (const row of rows) {
       if (!byId.has(row.browseNodeId)) byId.set(row.browseNodeId, row);
     }

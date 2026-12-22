@@ -25,6 +25,10 @@ import {
   ensureGraphicsProductCategoriesSchemaMigrated,
   seedGraphicsProductCategories,
 } from "./lib/ensure-graphics-product-categories.js";
+import {
+  ensureAmazonBrowseCategoriesSchemaMigrated,
+  seedAmazonBrowseCategories,
+} from "./lib/ensure-amazon-browse-categories.js";
 import { ensureNativeAuthSchemaMigrated } from "./lib/ensure-native-auth-schema.js";
 import { isNativeAuthEnabled } from "./lib/native-auth/config.js";
 import type Stripe from "stripe";
@@ -139,6 +143,11 @@ ensureGraphicsProductCategoriesSchemaMigrated()
   .then(() => seedGraphicsProductCategories())
   .then(() => logger.info("Graphics product categories schema and seed ready"))
   .catch((err) => logger.error({ err }, "Graphics product categories migration failed"));
+
+ensureAmazonBrowseCategoriesSchemaMigrated()
+  .then(() => seedAmazonBrowseCategories())
+  .then(() => logger.info("Amazon browse categories schema and seed ready"))
+  .catch((err) => logger.error({ err }, "Amazon browse categories migration failed"));
 
 if (isNativeAuthEnabled()) {
   ensureNativeAuthSchemaMigrated()

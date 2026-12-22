@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Sparkles, Upload } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +12,9 @@ import { useAdminAiSkillsOverview } from "@/lib/admin-ai-skills-overview";
 import { useAdminAiSkills } from "@/lib/admin-ai-skills-api";
 import { CategoryReferenceLibraryDialog } from "@/components/admin-overview-image-library";
 import { findCategorySkillSlug } from "@/lib/admin-overview-skill-links";
+import { BROWSE_CATEGORIES_QUERY_KEY } from "@/lib/use-browse-categories";
+
+const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 const COVERAGE_ROWS_PER_PAGE = 12;
 
@@ -44,10 +48,24 @@ function StatusPill({
   return <span className={className}>{children}</span>;
 }
 
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Could not read the selected file."));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function AdminAiOverviewPage() {
   const [, navigate] = useLocation();
+  const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [coverageSearch, setCoverageSearch] = useState("");
   const [coveragePage, setCoveragePage] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const { isLoading, stats, coverageRows, categoryCatalog, refCounts, filteredCatalogLength } =
     useAdminAiSkillsOverview({
@@ -99,6 +117,46 @@ export default function AdminAiOverviewPage() {
     openReferenceLibrary(category);
   }
 
+  async function importAmazonTemplate(file: File) {
+    setImporting(true);
+    setImportMessage(null);
+    setImportError(null);
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const res = await fetch(`${basePath}/api/admin/browse-categories/import`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataUrl, filename: file.name }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        imported?: number;
+        skipped?: number;
+        totalInFile?: number;
+        catalogSize?: number;
+      };
+      if (!res.ok) {
+        throw new Error(body.error || "Could not import browse categories.");
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: BROWSE_CATEGORIES_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: ["admin", "product-categories"] }),
+        queryClient.invalidateQueries({ queryKey: ["product-categories"] }),
+      ]);
+      setImportMessage(
+        `Imported ${body.imported ?? 0} new categories from ${file.name}`
+          + ` (${body.skipped ?? 0} already in the catalog).`
+          + ` Catalog now has ${(body.catalogSize ?? 0).toLocaleString()} browse paths.`,
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "Could not import browse categories.");
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
   return (
     <div className="max-w-6xl mx-auto p-6 space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -141,6 +199,40 @@ export default function AdminAiOverviewPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">Amazon category templates</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Upload an Amazon listing template (.xlsm) to add its Browse Data paths. New categories appear in the
+            seller upload picker and in the coverage table below so you can attach skills and reference images.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsm,.xlsx,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void importAmazonTemplate(file);
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            className="gap-2 border-orange-200 text-orange-900 hover:bg-orange-50"
+            disabled={importing}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload className="w-4 h-4" />
+            {importing ? "Importing…" : "Upload Amazon template"}
+          </Button>
+          {importMessage ? <p className="text-sm text-emerald-800">{importMessage}</p> : null}
+          {importError ? <p className="text-sm text-rose-700">{importError}</p> : null}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

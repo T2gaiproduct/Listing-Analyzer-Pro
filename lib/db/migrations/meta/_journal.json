@@ -29,6 +29,13 @@
       "when": 1797922388920,
       "tag": "0003_add_audit_variations",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797934765295,
+      "tag": "0004_add_amazon_browse_categories",
+      "breakpoints": true
     }
   ]
 }

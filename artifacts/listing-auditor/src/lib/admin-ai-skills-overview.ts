@@ -2,12 +2,12 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAdminAiSkills, type AiSkillRecord } from "@/lib/admin-ai-skills-api";
 import {
-  PFA_BROWSE_CATEGORIES,
   browsePathSegments,
   filterAmazonBrowseCategories,
   leafLabelFromBrowsePath,
   topLevelBrowseDepartment,
 } from "@/lib/amazon-browse-categories";
+import { useBrowseCategories } from "@/lib/use-browse-categories";
 import { DEFAULT_CATEGORY_FOR_ADMIN as DEFAULT_GRAPHICS_PRODUCT_CATEGORY } from "@/lib/graphics-module-examples";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -150,11 +150,12 @@ async function fetchRefCounts(): Promise<Record<string, number>> {
 }
 
 export function useAllBrowseCategoryPaths(): string[] {
+  const { categories } = useBrowseCategories();
   return useMemo(() => {
-    const fromPfa = PFA_BROWSE_CATEGORIES.map((c) => c.browsePath);
+    const fromPfa = categories.map((c) => c.browsePath);
     const sorted = [...fromPfa].sort((a, b) => a.localeCompare(b));
     return [DEFAULT_GRAPHICS_PRODUCT_CATEGORY, ...sorted];
-  }, []);
+  }, [categories]);
 }
 
 /** Same category universe as AI Overview coverage (PFA browse paths + Default), plus the current selection. */
@@ -189,6 +190,7 @@ export function useAdminAiSkillsOverview(options: AdminAiSkillsOverviewOptions =
   });
 
   const skills = skillsData?.skills ?? [];
+  const { categories: browseCategories, isLoading: browseLoading } = useBrowseCategories();
   const allBrowsePaths = useAllBrowseCategoryPaths();
 
   const legacySkillCategories = useMemo(() => {
@@ -213,7 +215,7 @@ export function useAdminAiSkillsOverview(options: AdminAiSkillsOverviewOptions =
     if (!q) return fullCatalog;
 
     const matchedBrowse = new Set(
-      filterAmazonBrowseCategories(PFA_BROWSE_CATEGORIES, q, 500).map((c) => c.browsePath),
+      filterAmazonBrowseCategories(browseCategories, q, 500).map((c) => c.browsePath),
     );
 
     const qLower = q.toLowerCase();
@@ -222,7 +224,7 @@ export function useAdminAiSkillsOverview(options: AdminAiSkillsOverviewOptions =
         matchedBrowse.has(name)
         || name.toLowerCase().includes(qLower),
     );
-  }, [fullCatalog, searchQuery]);
+  }, [browseCategories, fullCatalog, searchQuery]);
 
   const pagedCategories = useMemo(() => {
     const start = page * pageSize;
@@ -252,7 +254,7 @@ export function useAdminAiSkillsOverview(options: AdminAiSkillsOverviewOptions =
   }, [fullCatalog, filteredCatalog.length, skills, refCounts]);
 
   return {
-    isLoading: skillsLoading || refCountsLoading,
+    isLoading: skillsLoading || refCountsLoading || browseLoading,
     coverageRows,
     categoryCatalog: filteredCatalog,
     refCounts,
