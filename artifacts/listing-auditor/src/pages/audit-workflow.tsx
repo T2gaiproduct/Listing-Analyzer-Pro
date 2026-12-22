@@ -89,6 +89,13 @@ import { isCreateGraphicsExistingProductWorkflow } from "@/lib/create-graphics-w
 import { ensureGraphicsProjectForAudit } from "@/lib/ensure-graphics-project-for-audit";
 import { resolveGraphicsPromptReferenceImageUrls } from "@/lib/graphics-prompt-references";
 import { BrandLogoUpload } from "@/components/brand-logo-upload";
+import { ListingVariationsSection } from "@/components/listing-variations-section";
+import {
+  emptyListingVariations,
+  listingVariationsApplyError,
+  normalizeListingVariations,
+  type ListingVariationsData,
+} from "@/lib/listing-variations";
 import {
   graphicsInDetailViewPath,
 } from "@/lib/graphics-in-detail-nav";
@@ -720,6 +727,8 @@ export default function AuditWorkflow() {
   const [category, setCategory]         = useState("");
   const [uploadedImages, setUploadedImages] = useState<string[]>([]);
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
+  const [listingVariations, setListingVariations] = useState<ListingVariationsData>(() => emptyListingVariations());
+  const [applyingVariations, setApplyingVariations] = useState(false);
   const [isUploading, setIsUploading]       = useState(false);
 
   /* ── Listing step state ── */
@@ -969,6 +978,7 @@ export default function AuditWorkflow() {
     setUploadedImages((auditData.imageUrls as string[]) || []);
     const refResearch = (auditData as { referenceResearch?: ReferenceResearchData | null }).referenceResearch;
     setBrandLogoUrl(refResearch?.brandLogoUrl?.trim() || null);
+    setListingVariations(normalizeListingVariations((auditData as { variations?: unknown }).variations));
     const identity = {
       productName: (auditData.productName as string | null) ?? productName,
       brandName: (auditData.brandName as string | null) ?? brandName,
@@ -1278,6 +1288,7 @@ export default function AuditWorkflow() {
         brandName: safeBrandName || undefined,
         productDescription: safeProductDescription || undefined,
         category: category || undefined,
+        variations: listingVariations,
         ...(persistedOverviewUrls.length > 0 ? { imageUrls: persistedOverviewUrls } : {}),
         ...(draftBody
           ? {
@@ -1321,9 +1332,44 @@ export default function AuditWorkflow() {
     uploadedImages,
     productDescription,
     brandLogoUrl,
+    listingVariations,
     auditData,
     queryClient,
   ]);
+
+  const applyListingVariations = useCallback(async () => {
+    const validationError = listingVariationsApplyError(listingVariations);
+    if (validationError) {
+      toast({ title: "Variations incomplete", description: validationError, variant: "destructive" });
+      return;
+    }
+    setApplyingVariations(true);
+    try {
+      const auditId = await ensureAuditDraft();
+      if (!auditId) return;
+      const payload: ListingVariationsData = {
+        ...listingVariations,
+        appliedAt: new Date().toISOString(),
+      };
+      const updated = await fetchJson<{ variations?: unknown }>(`${basePath}/api/audits/${auditId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ variations: payload }),
+      });
+      setListingVariations(normalizeListingVariations(updated.variations ?? payload));
+      setIsDirty(false);
+      void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(auditId) });
+      toast({ title: "Variations saved", description: "Variation details were applied to this listing." });
+    } catch (err) {
+      toast({
+        title: "Could not save variations",
+        description: await describeApiError(err),
+        variant: "destructive",
+      });
+    } finally {
+      setApplyingVariations(false);
+    }
+  }, [ensureAuditDraft, listingVariations, queryClient, toast]);
 
   const generateListingFromUploadContext = useCallback(async () => {
     const auditId = await ensureAuditDraft();
@@ -3121,6 +3167,16 @@ export default function AuditWorkflow() {
                     />
                   </div>
                 </div>
+                <ListingVariationsSection
+                  value={listingVariations}
+                  disabled={isUploading || isCreating}
+                  applying={applyingVariations}
+                  onChange={(next) => {
+                    setListingVariations(next);
+                    if (currentAuditId) setIsDirty(true);
+                  }}
+                  onApply={() => { void applyListingVariations(); }}
+                />
                 <BrandLogoUpload
                   value={brandLogoUrl}
                   disabled={isUploading}

@@ -22,6 +22,7 @@ import { GRAPHICS_APLUS_AUDIT_SHELL_DESCRIPTION } from "@workspace/graphics-aplu
 import { generateChatCompletion } from "../lib/ai-provider";
 import type { ImageStyle, AspectRatio, ImageRecord } from "@workspace/db";
 import { analyzeListingWithAI } from "../lib/analyzer";
+import { materializeListingVariationImages, parseListingVariations } from "../lib/listing-variations.js";
 import { runListingAuditForAuditId, sendRunListingAuditResult } from "../lib/listing-audit-runner.js";
 import {
   PROJECT_ORIGIN_AUDIT_LISTING,
@@ -1101,6 +1102,7 @@ router.patch("/audits/:id", requireAuth, resolveTeamAndWorkspace, requireWorkspa
     price: number | string | null;
     currency: string | null;
     runAnalysis: boolean;
+    variations: unknown;
   }>;
 
   if (body.runAnalysis === true) {
@@ -1144,6 +1146,15 @@ router.patch("/audits/:id", requireAuth, resolveTeamAndWorkspace, requireWorkspa
   if (body.generatedImages !== undefined) updates.generatedImages = body.generatedImages;
   if (body.imageRecords !== undefined) updates.imageRecords = body.imageRecords;
   if (body.currentStep !== undefined) updates.currentStep = body.currentStep;
+  if (body.variations !== undefined) {
+    try {
+      const parsed = parseListingVariations(body.variations);
+      updates.variations = parsed ? await materializeListingVariationImages(id, parsed) : null;
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Invalid variations" });
+      return;
+    }
+  }
 
   const [updated] = await db
     .update(auditsTable)
