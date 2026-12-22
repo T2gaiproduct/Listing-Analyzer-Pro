@@ -1,4 +1,5 @@
 export * from "./audits";
+export * from "./listing-variations";
 export * from "./reference-research";
 export * from "./mandatory-upload-attributes";
 export * from "./competitors";

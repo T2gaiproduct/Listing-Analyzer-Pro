@@ -1,0 +1,470 @@
+import { useMemo, useRef, useState } from "react";
+import { Plus, Trash2, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+const FIELD_CLASS =
+  "h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-orange-200";
+const CELL_CLASS =
+  "h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import { fetchJson } from "@/lib/api-fetch";
+import {
+  EXTERNAL_PRODUCT_ID_TYPES,
+  LISTING_ITEM_CONDITIONS,
+  LISTING_VARIATION_TYPES,
+  emptyListingVariations,
+  rebuildVariationRows,
+  type ListingVariationRow,
+  type ListingVariationType,
+  type ListingVariationsData,
+} from "@/lib/listing-variations";
+
+const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+type ProductListItem = {
+  id: number;
+  name: string;
+  sku: string;
+  imageUrl?: string | null;
+};
+
+type Props = {
+  value: ListingVariationsData;
+  disabled?: boolean;
+  applying?: boolean;
+  onChange: (next: ListingVariationsData) => void;
+  onApply: () => void;
+};
+
+function withRebuiltRows(next: ListingVariationsData): ListingVariationsData {
+  return { ...next, rows: rebuildVariationRows(next) };
+}
+
+export function ListingVariationsSection({ value, disabled, applying, onChange, onApply }: Props) {
+  const [drafts, setDrafts] = useState<Partial<Record<ListingVariationType, string>>>({});
+  const [standaloneDraft, setStandaloneDraft] = useState("");
+  const [standaloneError, setStandaloneError] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [lookingUp, setLookingUp] = useState(false);
+  const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const allSelected = value.rows.length > 0 && value.rows.every((row) => selectedSet.has(row.id));
+
+  const update = (patch: Partial<ListingVariationsData>, rebuild = false) => {
+    const next = { ...value, ...patch };
+    onChange(rebuild ? withRebuiltRows(next) : next);
+  };
+
+  const toggleType = (type: ListingVariationType, checked: boolean) => {
+    const types = checked
+      ? LISTING_VARIATION_TYPES.filter((item) => item === type || value.types.includes(item))
+      : value.types.filter((item) => item !== type);
+    const values = { ...value.values };
+    if (!checked) delete values[type];
+    update({ types: [...types], values }, true);
+  };
+
+  const addValue = (type: ListingVariationType) => {
+    const text = (drafts[type] ?? "").trim();
+    if (!text) return;
+    const current = value.values[type] ?? [];
+    if (current.some((item) => item.toLowerCase() === text.toLowerCase())) {
+      setDrafts((prev) => ({ ...prev, [type]: "" }));
+      return;
+    }
+    update({ values: { ...value.values, [type]: [...current, text] } }, true);
+    setDrafts((prev) => ({ ...prev, [type]: "" }));
+  };
+
+  const removeValue = (type: ListingVariationType, text: string) => {
+    update({
+      values: { ...value.values, [type]: (value.values[type] ?? []).filter((item) => item !== text) },
+    }, true);
+  };
+
+  const addStandalone = async () => {
+    const sku = standaloneDraft.trim();
+    if (!sku) return;
+    if (value.standaloneSkus.some((item) => item.toLowerCase() === sku.toLowerCase())) {
+      setStandaloneError("That SKU is already added.");
+      return;
+    }
+    setLookingUp(true);
+    setStandaloneError(null);
+    let standaloneName: string | undefined;
+    let imageUrls: string[] = [];
+    try {
+      const data = await fetchJson<{ products?: ProductListItem[] }>(`${basePath}/api/products`);
+      const match = (data.products ?? []).find((product) => product.sku?.trim().toLowerCase() === sku.toLowerCase());
+      if (match) {
+        standaloneName = match.name;
+        if (match.imageUrl) imageUrls = [match.imageUrl];
+      }
+    } catch {
+      // Keep the SKU even if the product list cannot be loaded.
+    } finally {
+      setLookingUp(false);
+    }
+    const standaloneSkus = [...value.standaloneSkus, sku];
+    const rows = rebuildVariationRows({ ...value, standaloneSkus }).map((row) =>
+      row.standaloneSku?.toLowerCase() === sku.toLowerCase()
+        ? { ...row, standaloneName, imageUrls: row.imageUrls.length ? row.imageUrls : imageUrls, sku: row.sku || sku }
+        : row,
+    );
+    onChange({ ...value, standaloneSkus, rows });
+    setStandaloneDraft("");
+  };
+
+  const patchRow = (id: string, patch: Partial<ListingVariationRow>) => {
+    onChange({
+      ...value,
+      rows: value.rows.map((row) => (row.id === id ? { ...row, ...patch } : row)),
+    });
+  };
+
+  const deleteSelected = () => {
+    if (selectedIds.length === 0) return;
+    const removing = new Set(selectedIds);
+    const rows = value.rows.filter((row) => !removing.has(row.id));
+    const standaloneSkus = value.standaloneSkus.filter((sku) =>
+      rows.some((row) => row.standaloneSku?.toLowerCase() === sku.toLowerCase()),
+    );
+    const values = { ...value.values };
+    for (const type of value.types) {
+      const used = new Set(rows.map((row) => row.values[type]).filter(Boolean));
+      values[type] = (values[type] ?? []).filter((item) => used.has(item));
+    }
+    onChange({ ...value, rows, standaloneSkus, values });
+    setSelectedIds([]);
+  };
+
+  const addImages = (row: ListingVariationRow, files: FileList | null) => {
+    if (!files?.length) return;
+    const images = Array.from(files).filter((file) => file.type.startsWith("image/")).slice(0, 8);
+    if (images.length === 0) return;
+    const readers = images.map(
+      (file) =>
+        new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ""));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        }),
+    );
+    void Promise.all(readers).then((urls) => {
+      patchRow(row.id, { imageUrls: [...row.imageUrls, ...urls.filter(Boolean)].slice(0, 12) });
+    });
+  };
+
+  return (
+    <section className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">Variations</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Optional. Turn this on only when the product is sold in more than one version.
+          </p>
+        </div>
+      </div>
+
+      <label className="flex items-center gap-3 cursor-pointer">
+        <Switch
+          checked={value.enabled}
+          disabled={disabled}
+          onCheckedChange={(checked) => {
+            if (!checked) {
+              onChange({ ...value, enabled: false });
+              return;
+            }
+            onChange(value.rows.length || value.types.length ? { ...value, enabled: true } : { ...emptyListingVariations(), enabled: true });
+          }}
+          aria-label="This product has variations"
+        />
+        <span className="text-sm font-medium text-foreground">This product has variations</span>
+      </label>
+
+      {value.enabled && (
+        <div className="space-y-5">
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-foreground">Choose Variation Type</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {LISTING_VARIATION_TYPES.map((type) => {
+                const checked = value.types.includes(type);
+                return (
+                  <label
+                    key={type}
+                    className={cn(
+                      "flex items-center gap-2 rounded-xl border px-3 py-2 text-xs cursor-pointer",
+                      checked ? "border-orange-400 bg-orange-500/10 text-foreground" : "border-border bg-background text-foreground",
+                    )}
+                  >
+                    <Checkbox
+                      checked={checked}
+                      disabled={disabled}
+                      onCheckedChange={(next) => toggleType(type, next === true)}
+                    />
+                    <span>{type}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {value.types.map((type) => (
+            <div key={type} className="space-y-2">
+              <p className="text-xs font-medium text-foreground">{type}</p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={drafts[type] ?? ""}
+                  disabled={disabled}
+                  placeholder={`Enter ${type}`}
+                  className={FIELD_CLASS}
+                  onChange={(event) => setDrafts((prev) => ({ ...prev, [type]: event.target.value }))}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      addValue(type);
+                    }
+                  }}
+                />
+                <Button type="button" variant="outline" disabled={disabled} onClick={() => addValue(type)} className="shrink-0">
+                  <Plus className="w-4 h-4" />
+                  Add
+                </Button>
+              </div>
+              {(value.values[type] ?? []).length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {(value.values[type] ?? []).map((item) => (
+                    <span key={item} className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground">
+                      {item}
+                      <button
+                        type="button"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={`Remove ${item}`}
+                        disabled={disabled}
+                        onClick={() => removeValue(type, item)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-foreground">Add an existing stand-alone listing</p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                value={standaloneDraft}
+                disabled={disabled || lookingUp}
+                placeholder="Enter SKU"
+                className={FIELD_CLASS}
+                onChange={(event) => setStandaloneDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void addStandalone();
+                  }
+                }}
+              />
+              <Button type="button" variant="outline" disabled={disabled || lookingUp} onClick={() => void addStandalone()} className="shrink-0">
+                <Plus className="w-4 h-4" />
+                Add
+              </Button>
+            </div>
+            {standaloneError && <p className="text-xs text-destructive">{standaloneError}</p>}
+            {value.standaloneSkus.length > 0 && (
+              <p className="text-xs text-muted-foreground">Added SKUs: {value.standaloneSkus.join(", ")}</p>
+            )}
+          </div>
+
+          {value.rows.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-foreground">
+                  Variation listings ({value.rows.length})
+                </p>
+                <Button type="button" variant="outline" size="sm" disabled={disabled || selectedIds.length === 0} onClick={deleteSelected}>
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete selected
+                </Button>
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-border">
+                <table className="min-w-[1100px] w-full text-xs">
+                  <thead className="bg-muted/60 text-foreground">
+                    <tr>
+                      <th className="p-2 text-left w-8">
+                        <Checkbox
+                          checked={allSelected}
+                          disabled={disabled}
+                          onCheckedChange={(next) => setSelectedIds(next === true ? value.rows.map((row) => row.id) : [])}
+                          aria-label="Select all variation rows"
+                        />
+                      </th>
+                      {value.types.map((type) => (
+                        <th key={type} className="p-2 text-left font-medium whitespace-nowrap">{type}</th>
+                      ))}
+                      <th className="p-2 text-left font-medium">SKU</th>
+                      <th className="p-2 text-left font-medium">External Product ID</th>
+                      <th className="p-2 text-left font-medium">External Product ID Type</th>
+                      <th className="p-2 text-left font-medium">Images</th>
+                      <th className="p-2 text-left font-medium">Item Condition</th>
+                      <th className="p-2 text-left font-medium">Your Price</th>
+                      <th className="p-2 text-left font-medium">Quantity</th>
+                      <th className="p-2 text-left font-medium">Offer Condition Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {value.rows.map((row) => (
+                      <tr key={row.id} className="border-t border-border align-top bg-background">
+                        <td className="p-2">
+                          <Checkbox
+                            checked={selectedSet.has(row.id)}
+                            disabled={disabled}
+                            onCheckedChange={(next) => {
+                              setSelectedIds((prev) =>
+                                next === true ? [...prev, row.id] : prev.filter((id) => id !== row.id),
+                              );
+                            }}
+                            aria-label={`Select ${row.sku || "variation row"}`}
+                          />
+                        </td>
+                        {value.types.map((type) => (
+                          <td key={type} className="p-2 text-foreground whitespace-nowrap">
+                            {row.standaloneSku ? (row.standaloneName || "Stand-alone") : (row.values[type] || "—")}
+                          </td>
+                        ))}
+                        <td className="p-2 min-w-[8rem]">
+                          <input
+                            value={row.sku}
+                            disabled={disabled}
+                            placeholder="SKU"
+                            className={CELL_CLASS}
+                            onChange={(event) => patchRow(row.id, { sku: event.target.value })}
+                          />
+                        </td>
+                        <td className="p-2 min-w-[8rem]">
+                          <input
+                            value={row.externalProductId}
+                            disabled={disabled}
+                            placeholder="ID"
+                            className={CELL_CLASS}
+                            onChange={(event) => patchRow(row.id, { externalProductId: event.target.value })}
+                          />
+                        </td>
+                        <td className="p-2 min-w-[7rem]">
+                          <select
+                            value={row.externalProductIdType}
+                            disabled={disabled}
+                            className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground"
+                            onChange={(event) =>
+                              patchRow(row.id, {
+                                externalProductIdType: event.target.value as ListingVariationRow["externalProductIdType"],
+                              })
+                            }
+                          >
+                            <option value="">Select</option>
+                            {EXTERNAL_PRODUCT_ID_TYPES.map((type) => (
+                              <option key={type} value={type}>{type}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="p-2 min-w-[8rem]">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {row.imageUrls.map((url, index) => (
+                              <button
+                                key={`${row.id}-${index}`}
+                                type="button"
+                                className="relative"
+                                disabled={disabled}
+                                title="Remove image"
+                                onClick={() => patchRow(row.id, { imageUrls: row.imageUrls.filter((_, i) => i !== index) })}
+                              >
+                                <img src={url} alt="" className="h-8 w-8 rounded object-cover border border-border" />
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              className="h-8 w-8 rounded border border-border bg-background text-foreground inline-flex items-center justify-center"
+                              aria-label="Upload variation images"
+                              onClick={() => fileRefs.current[row.id]?.click()}
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                            </button>
+                            <input
+                              ref={(node) => { fileRefs.current[row.id] = node; }}
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              className="hidden"
+                              onChange={(event) => {
+                                addImages(row, event.target.files);
+                                event.target.value = "";
+                              }}
+                            />
+                          </div>
+                        </td>
+                        <td className="p-2 min-w-[9rem]">
+                          <select
+                            value={row.itemCondition || "New"}
+                            disabled={disabled}
+                            className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground"
+                            onChange={(event) => patchRow(row.id, { itemCondition: event.target.value })}
+                          >
+                            {LISTING_ITEM_CONDITIONS.map((condition) => (
+                              <option key={condition} value={condition}>{condition}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="p-2 min-w-[6rem]">
+                          <input
+                            value={row.price}
+                            disabled={disabled}
+                            inputMode="decimal"
+                            placeholder="0.00"
+                            className={CELL_CLASS}
+                            onChange={(event) => patchRow(row.id, { price: event.target.value })}
+                          />
+                        </td>
+                        <td className="p-2 min-w-[5rem]">
+                          <input
+                            value={row.quantity}
+                            disabled={disabled}
+                            inputMode="numeric"
+                            placeholder="0"
+                            className={CELL_CLASS}
+                            onChange={(event) => patchRow(row.id, { quantity: event.target.value })}
+                          />
+                        </td>
+                        <td className="p-2 min-w-[10rem]">
+                          <input
+                            value={row.offerConditionNote}
+                            disabled={disabled}
+                            placeholder="Optional note"
+                            className={CELL_CLASS}
+                            onChange={(event) => patchRow(row.id, { offerConditionNote: event.target.value })}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <Button type="button" disabled={disabled || applying} onClick={onApply} className="bg-orange-500 hover:bg-orange-600 text-white">
+              {applying ? "Saving…" : "Apply Changes"}
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

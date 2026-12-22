@@ -2,6 +2,7 @@ import { pgTable, text, serial, integer, timestamp, jsonb } from "drizzle-orm/pg
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import type { ReferenceResearchData } from "./reference-research.js";
+import type { ListingVariationsData } from "./listing-variations.js";
 import type { GeneratedContent } from "./generated-content";
 export {
   generatedListingAttributeSchema,
@@ -70,7 +71,6 @@ export type GeneratedImages = z.infer<typeof generatedImagesSchema>;
 export type ImageVersion = z.infer<typeof imageVersionSchema>;
 export type ImageRecord = z.infer<typeof imageRecordSchema>;
 export type ImageRecords = z.infer<typeof imageRecordsSchema>;
-
 export const auditsTable = pgTable("audits", {
   id: serial("id").primaryKey(),
   userId: text("user_id").notNull().default(""),
@@ -101,6 +101,8 @@ export const auditsTable = pgTable("audits", {
   currentStep: integer("current_step").default(1),
   /** Product Explorer reference listings + intelligence (research only). */
   referenceResearch: jsonb("reference_research").$type<ReferenceResearchData>(),
+  /** Optional child-listing variations captured on the create-listing upload step. */
+  variations: jsonb("variations").$type<ListingVariationsData>(),
   /** Marketplace used for AI listing content generation (content_marketplaces.id). */
   contentMarketplaceId: integer("content_marketplace_id"),
   /** How the audit was started (Product Explorer type / workflow routing). */
