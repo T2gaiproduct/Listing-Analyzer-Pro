@@ -222,12 +222,6 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
                   placeholder={`Enter ${type}`}
                   className={FIELD_CLASS}
                   onChange={(event) => setDrafts((prev) => ({ ...prev, [type]: event.target.value }))}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      addValue(type);
-                    }
-                  }}
                 />
                 <Button type="button" variant="outline" disabled={disabled} onClick={() => addValue(type)} className="shrink-0">
                   <Plus className="w-4 h-4" />
@@ -264,12 +258,6 @@ export function ListingVariationsSection({ value, disabled, applying, onChange, 
                 placeholder="Enter SKU"
                 className={FIELD_CLASS}
                 onChange={(event) => setStandaloneDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    void addStandalone();
-                  }
-                }}
               />
               <Button type="button" variant="outline" disabled={disabled || lookingUp} onClick={() => void addStandalone()} className="shrink-0">
                 <Plus className="w-4 h-4" />
