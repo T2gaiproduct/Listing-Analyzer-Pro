@@ -3138,15 +3138,6 @@ export default function AuditWorkflow() {
                     <p className="text-xs text-muted-foreground">Provide basic information about your product</p>
                   </div>
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">Project Name</label>
-                  <Input
-                    value={projectName}
-                    onChange={(e) => { setProjectName(e.target.value); if (currentAuditId) setIsDirty(true); }}
-                    placeholder="e.g. Summer Launch 2025"
-                    className={cn(UPLOAD_TAB_FIELD_CLASS, "h-11 sm:h-12 text-sm")}
-                  />
-                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-6">
                   <div className="space-y-1.5 min-w-0">
                     <label className="text-xs font-medium text-foreground">Brand Name</label>
