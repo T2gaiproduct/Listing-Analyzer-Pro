@@ -551,10 +551,10 @@ export default function CreateProject() {
                 <Monitor className="w-3.5 h-3.5 mr-1.5" />
                 Upload from device
               </Button>
-              <p className="text-xs text-slate-400 my-2">or</p>
+              <p className="text-xs text-slate-400 my-2 md:hidden">or</p>
               <Button
                 variant="outline"
-                className="border-slate-200 text-slate-600 rounded-lg px-4 h-9 text-xs w-full hover:bg-slate-50"
+                className="border-slate-200 text-slate-600 rounded-lg px-4 h-9 text-xs w-full hover:bg-slate-50 md:hidden"
                 onClick={() => productImageInputsRef.current?.openCameraCapture()}
               >
                 <Camera className="w-3.5 h-3.5 mr-1.5" />

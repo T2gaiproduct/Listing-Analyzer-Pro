@@ -3068,14 +3068,14 @@ export default function AuditWorkflow() {
                     <Monitor className="w-4 h-4" />
                     Upload from device
                   </button>
-                  <span className="text-xs text-muted-foreground">or</span>
+                  <span className="text-xs text-muted-foreground md:hidden">or</span>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       productImageInputsRef.current?.openCameraCapture();
                     }}
-                    className="flex items-center gap-2 px-4 py-2 border border-border text-foreground hover:bg-muted text-sm font-medium rounded-xl transition-colors w-full justify-center"
+                    className="flex md:hidden items-center gap-2 px-4 py-2 border border-border text-foreground hover:bg-muted text-sm font-medium rounded-xl transition-colors w-full justify-center"
                   >
                     <Camera className="w-4 h-4 text-orange-400" />
                     Use camera
