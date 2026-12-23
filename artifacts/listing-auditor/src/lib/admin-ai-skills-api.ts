@@ -159,6 +159,25 @@ export type AdminSkillTestResponse =
   | ListingAuditSkillTestPayload
   | MarketplaceContentSkillTestPayload;
 
+export async function extractAdminSkillInstructionsFile(file: File): Promise<string> {
+  const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result ?? "");
+      const comma = raw.indexOf(",");
+      resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read file"));
+    reader.readAsDataURL(file);
+  });
+  const data = await fetchJson<{ text: string }>(`${basePath}/api/admin/ai-skills/extract-instructions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name, dataBase64 }),
+  });
+  return data.text;
+}
+
 export async function runAdminAiSkillTest(params: {
   idOrSlug?: string;
   instructionsText: string;

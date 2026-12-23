@@ -68,6 +68,7 @@ import { skillTypeEditorMode, useAdminSkillTypes } from "@/lib/admin-skill-types
 import {
   createAdminAiSkill,
   deleteAdminAiSkill,
+  extractAdminSkillInstructionsFile,
   runAdminAiSkillTest,
   updateAdminAiSkill,
   useAdminAiSkill,
@@ -313,19 +314,18 @@ export default function AdminAiSkillEditorPage() {
     [aiModel, category, instructionsText, marketplace, resolvePayloadSkillName, skillType],
   );
 
-  const handleFile = useCallback((file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      let text = String(reader.result ?? "");
+  const applyUploadedSkillText = useCallback(
+    (file: File, text: string) => {
+      let next = text;
       instructionsTouchedRef.current = true;
       setInstructionsDirty(true);
-      const fileBase = file.name.replace(/\.(md|txt|json)$/i, "").trim();
-      if (fileBase && !/^name\s*:/im.test(text)) {
-        text = setSkillInstructionsNameLine(text, fileBase);
+      const fileBase = file.name.replace(/\.(md|txt|json|pdf)$/i, "").trim();
+      if (fileBase && !/^name\s*:/im.test(next)) {
+        next = setSkillInstructionsNameLine(next, fileBase);
         skillNameTouchedRef.current = true;
         setSkillCatalogName(fileBase);
       } else {
-        const uploadedName = parseSkillInstructions(text).name.trim();
+        const uploadedName = parseSkillInstructions(next).name.trim();
         if (uploadedName && uploadedName !== "New skill") {
           skillNameTouchedRef.current = true;
           setSkillCatalogName(
@@ -334,10 +334,10 @@ export default function AdminAiSkillEditorPage() {
         } else if (fileBase) {
           skillNameTouchedRef.current = true;
           setSkillCatalogName(fileBase);
-          text = setSkillInstructionsNameLine(text, fileBase);
+          next = setSkillInstructionsNameLine(next, fileBase);
         }
       }
-      setInstructionsText(text);
+      setInstructionsText(next);
       setUploadName(file.name);
       toast({
         title: "Skill file loaded",
@@ -345,9 +345,54 @@ export default function AdminAiSkillEditorPage() {
           ? "Text below was replaced. Publish skill (or Save draft) so Optimize Listing generation uses this file on each marketplace."
           : "Text below was replaced. Publish skill (or Save draft) to store it on the server.",
       });
-    };
-    reader.readAsText(file);
-  }, [isImagePromptSkill, isMarketplaceSkill, toast]);
+    },
+    [isImagePromptSkill, isMarketplaceSkill, toast],
+  );
+
+  const handleFile = useCallback(
+    async (file: File) => {
+      const isPdf =
+        /\.pdf$/i.test(file.name) || file.type === "application/pdf" || file.type === "application/x-pdf";
+      try {
+        if (isPdf) {
+          const text = await extractAdminSkillInstructionsFile(file);
+          applyUploadedSkillText(file, text);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          let text = String(reader.result ?? "");
+          if (text.trimStart().startsWith("%PDF")) {
+            void (async () => {
+              try {
+                const extracted = await extractAdminSkillInstructionsFile(file);
+                applyUploadedSkillText(file, extracted);
+              } catch (err) {
+                toast({
+                  title: "Could not read PDF",
+                  description:
+                    err instanceof Error
+                      ? err.message
+                      : "Upload a .pdf file or save your SOP as .txt / .md.",
+                  variant: "destructive",
+                });
+              }
+            })();
+            return;
+          }
+          applyUploadedSkillText(file, text);
+        };
+        reader.readAsText(file);
+      } catch (err) {
+        toast({
+          title: "Could not read skill file",
+          description: err instanceof Error ? err.message : "Try .md, .txt, .json, or .pdf",
+          variant: "destructive",
+        });
+      }
+    },
+    [applyUploadedSkillText, toast],
+  );
 
   const handleSkillTypeChange = useCallback(
     (next: SkillType) => {
@@ -757,7 +802,7 @@ export default function AdminAiSkillEditorPage() {
               >
                 <FileUp className={cn("w-8 h-8 mx-auto mb-2", skillFileLabel ? "text-orange-600" : "text-slate-400")} />
                 <p className="text-sm font-semibold text-slate-800">Upload a skill file</p>
-                <p className="text-xs text-muted-foreground mt-1">.md, .txt or .json — replaces the text below</p>
+                <p className="text-xs text-muted-foreground mt-1">.md, .txt, .json, or .pdf — replaces the text below</p>
                 {skillFileLabel ? (
                   <p className="text-xs font-mono text-orange-900 mt-3 inline-flex items-center gap-1.5 rounded-md bg-white/80 px-2 py-1 border border-orange-200">
                     {skillFileLabel}
@@ -769,7 +814,7 @@ export default function AdminAiSkillEditorPage() {
               <input
                 ref={fileRef}
                 type="file"
-                accept=".md,.txt,.json,text/plain,application/json"
+                accept=".md,.txt,.json,.pdf,text/plain,application/json,application/pdf"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];

@@ -177,7 +177,7 @@ async function parseExcelBuffer(buffer: Buffer): Promise<string> {
   return text;
 }
 
-async function parsePdfBuffer(buffer: Buffer): Promise<string> {
+export async function parsePdfBuffer(buffer: Buffer): Promise<string> {
   ensurePdfParseGlobals();
   const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({ data: buffer });
