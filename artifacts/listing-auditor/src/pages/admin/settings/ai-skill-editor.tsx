@@ -813,7 +813,7 @@ export default function AdminAiSkillEditorPage() {
                 )}
                 <p className="text-[11px] text-muted-foreground mt-2">
                   {skillEditorMode === "audit" || skillType === "listing_audit"
-                    ? "Keys: title_weight, bullet_weight, image_weight, keyword_weight, show_title/show_bullets/show_images/show_keywords (yes/no), score_offset, score_floor, score_ceiling. Rubric text under # Generation instructions. Run audit test to preview seller results."
+                    ? "SOP audits: scoring_model: sop_v1, per-parameter *_weight (max points) and show_* flags, then --- and your full SOP/rubric text. Auto-detects SOP when the rubric mentions Listing Quality Scoring Model. Legacy four-bucket: scoring_model: legacy. Run audit test to preview."
                     : isImageSkillEditor
                       ? "Upload .md replaces the box below. Use --- then your full prompt, or prompt_template: on one line with the rest of the file under it. Publish syncs to Social/hero modules."
                       : skillEditorMode === "generic"

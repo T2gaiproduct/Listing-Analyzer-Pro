@@ -887,6 +887,36 @@ components:
         - issues
         - suggestions
 
+    SopParameterScore:
+      type: object
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        pointsEarned:
+          type: number
+        pointsMax:
+          type: number
+        applicable:
+          type: boolean
+        issues:
+          type: array
+          items:
+            type: string
+        suggestions:
+          type: array
+          items:
+            type: string
+      required:
+        - key
+        - label
+        - pointsEarned
+        - pointsMax
+        - applicable
+        - issues
+        - suggestions
+
     AuditResult:
       type: object
       properties:
@@ -902,6 +932,36 @@ components:
           type: integer
         summary:
           type: string
+        scoringModel:
+          type: string
+          enum: [legacy, sop_v1]
+        sopScores:
+          type: array
+          items:
+            $ref: "#/components/schemas/SopParameterScore"
+        pointsEarned:
+          type: number
+        pointsApplicable:
+          type: number
+        internalClassification:
+          type: string
+        amazonLqiClassification:
+          type: ["string", "null"]
+        display:
+          type: object
+          properties:
+            showTitle:
+              type: boolean
+            showBullets:
+              type: boolean
+            showImages:
+              type: boolean
+            showKeywords:
+              type: boolean
+        displaySop:
+          type: object
+          additionalProperties:
+            type: boolean
       required:
         - titleScore
         - bulletScore

@@ -3,22 +3,38 @@ export type SkillType = string;
 
 export const DEFAULT_SKILL_TYPE_SLUG = "product_content";
 
-export const DEFAULT_LISTING_AUDIT_SKILL_TEXT = `name: Global listing audit
-title_weight: 25
-bullet_weight: 25
-image_weight: 25
-keyword_weight: 25
+export const DEFAULT_LISTING_AUDIT_SKILL_TEXT = `name: Amazon Listing Quality Score Audit SOP
+scoring_model: sop_v1
+title_weight: 10
+bullet_weight: 10
+description_weight: 5
+attributes_weight: 15
+image_weight: 20
+aplus_weight: 10
+video_weight: 5
+backend_seo_weight: 10
+variations_weight: 5
+compliance_weight: 10
 show_title: yes
 show_bullets: yes
+show_description: yes
+show_attributes: yes
 show_images: yes
-show_keywords: yes
+show_aplus: yes
+show_video: yes
+show_backend_seo: yes
+show_variations: yes
+show_compliance: yes
 score_offset: 0
 score_floor: 0
 score_ceiling: 100
+---
+Amazon Listing Quality Score Audit SOP v1.0 (internal 100-point model — not Amazon LQI %).
 
-# Generation instructions
-Score title, bullets, images, and keywords for marketplace listings. Be specific in issues and suggestions.
-Use stricter scoring for regulated categories (supplements, baby, medical claims) when the product category implies it.`;
+Score only criteria that apply; N/A parameters are excluded from the denominator.
+Per parameter: Fully optimized = 100% of max; minor = 75%; several gaps = 50%; major = 25%; missing/non-compliant = 0.
+Overall = (points earned ÷ applicable points) × 100. Classifications: 90+ Excellent, 80–89 Very Good, 70–79 Good, 60–69 Needs Improvement, under 60 Poor.
+Prefix issues with [Critical], [High], [Medium], or [Low]. Paste your full SOP PDF text below to override this rubric.`;
 
 export type SkillInstructions = {
   name: string;

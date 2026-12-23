@@ -58,8 +58,6 @@ export interface GenerateContentDirectBody {
   imageUrls?: string[];
   customPrompt?: string;
   promptReferenceImageUrls?: string[];
-  contentMarketplaceId?: number;
-  contentMarketplaceSlug?: string;
 }
 
 export interface GeneratedListingAttribute {
@@ -195,12 +193,32 @@ export interface ScoreDetail {
   suggestions: string[];
 }
 
-export interface AuditResultDisplay {
+export interface SopParameterScore {
+  key: string;
+  label: string;
+  pointsEarned: number;
+  pointsMax: number;
+  applicable: boolean;
+  issues: string[];
+  suggestions: string[];
+}
+
+export type AuditResultScoringModel =
+  (typeof AuditResultScoringModel)[keyof typeof AuditResultScoringModel];
+
+export const AuditResultScoringModel = {
+  legacy: "legacy",
+  sop_v1: "sop_v1",
+} as const;
+
+export type AuditResultDisplay = {
   showTitle?: boolean;
   showBullets?: boolean;
   showImages?: boolean;
   showKeywords?: boolean;
-}
+};
+
+export type AuditResultDisplaySop = { [key: string]: boolean };
 
 export interface AuditResult {
   titleScore: ScoreDetail;
@@ -209,7 +227,15 @@ export interface AuditResult {
   keywordScore: ScoreDetail;
   overallScore: number;
   summary: string;
+  scoringModel?: AuditResultScoringModel;
+  sopScores?: SopParameterScore[];
+  pointsEarned?: number;
+  pointsApplicable?: number;
+  internalClassification?: string;
+  /** @nullable */
+  amazonLqiClassification?: string | null;
   display?: AuditResultDisplay;
+  displaySop?: AuditResultDisplaySop;
 }
 
 export type AuditStatus = (typeof AuditStatus)[keyof typeof AuditStatus];
@@ -288,6 +314,7 @@ export interface AuditWithResults {
   sourceListingContent?: GeneratedContent;
   generatedImages?: GeneratedImages;
   imageRecords?: ImageRecord[];
+  /** @nullable */
   contentMarketplaceId?: number | null;
   contentVariants?: unknown[];
   currentStep?: number;

@@ -29,8 +29,6 @@ export const GenerateContentDirectBody = zod.object({
   imageUrls: zod.array(zod.string()).optional(),
   customPrompt: zod.string().optional(),
   promptReferenceImageUrls: zod.array(zod.string()).optional(),
-  contentMarketplaceId: zod.number().optional(),
-  contentMarketplaceSlug: zod.string().optional(),
 });
 
 export const GenerateContentDirectResponse = zod.object({
@@ -272,6 +270,33 @@ export const GetAuditResponse = zod.object({
     }),
     overallScore: zod.number(),
     summary: zod.string(),
+    scoringModel: zod.enum(["legacy", "sop_v1"]).optional(),
+    sopScores: zod
+      .array(
+        zod.object({
+          key: zod.string(),
+          label: zod.string(),
+          pointsEarned: zod.number(),
+          pointsMax: zod.number(),
+          applicable: zod.boolean(),
+          issues: zod.array(zod.string()),
+          suggestions: zod.array(zod.string()),
+        }),
+      )
+      .optional(),
+    pointsEarned: zod.number().optional(),
+    pointsApplicable: zod.number().optional(),
+    internalClassification: zod.string().optional(),
+    amazonLqiClassification: zod.string().nullish(),
+    display: zod
+      .object({
+        showTitle: zod.boolean().optional(),
+        showBullets: zod.boolean().optional(),
+        showImages: zod.boolean().optional(),
+        showKeywords: zod.boolean().optional(),
+      })
+      .optional(),
+    displaySop: zod.record(zod.string(), zod.boolean()).optional(),
   }),
   competitors: zod.array(
     zod.object({
@@ -350,7 +375,21 @@ export const GetAuditResponse = zod.object({
       }),
     )
     .optional(),
+  contentMarketplaceId: zod.number().nullish(),
+  contentVariants: zod.array().optional(),
   currentStep: zod.number().optional(),
+  projectOrigin: zod
+    .string()
+    .optional()
+    .describe(
+      "audit_listing | build_brand_scratch | build_brand_import | graphics_scratch",
+    ),
+  importMarketplace: zod
+    .string()
+    .optional()
+    .describe(
+      "When projectOrigin is build_brand_import — amazon, shopify, woocommerce, ebay, walmart",
+    ),
   createdAt: zod.coerce.date(),
   updatedAt: zod.coerce.date(),
 });
