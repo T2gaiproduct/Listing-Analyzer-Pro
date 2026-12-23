@@ -4,6 +4,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { generateImageWithReferenceProxy } from "./openai-image.js";
 import {
+  aplusCanCoverCropDownscale,
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
   openAiSizeForAplusDims,
@@ -23,7 +24,18 @@ const SIDE_EXTEND_PROMPT = [
   "Final image must be a clear, full-bleed module filling the entire frame edge-to-edge with upright content only.",
 ].join(" ");
 
-/** Fit buffer to exact module pixels without blurring; avoid cover-crop when aspect still mismatches. */
+export async function coverCropAplusToExactSize(buffer: Buffer, target: AplusExportSize): Promise<Buffer> {
+  return sharp(buffer)
+    .resize(target.width, target.height, {
+      fit: "cover",
+      position: "centre",
+      kernel: sharp.kernel.lanczos3,
+    })
+    .png({ compressionLevel: 6, adaptiveFiltering: true })
+    .toBuffer();
+}
+
+/** Fit buffer to exact module pixels; downscale cover-crop when possible. */
 export async function fitAplusBufferToExactSize(
   buffer: Buffer,
   target: AplusExportSize,
@@ -33,14 +45,7 @@ export async function fitAplusBufferToExactSize(
   const sh = meta.height ?? target.height;
 
   if (!aplusNeedsFrameExtend(sw, sh, target, ASPECT_MATCH_THRESHOLD)) {
-    return sharp(buffer)
-      .resize(target.width, target.height, {
-        fit: "cover",
-        position: "centre",
-        kernel: sharp.kernel.lanczos3,
-      })
-      .png({ compressionLevel: 6, adaptiveFiltering: true })
-      .toBuffer();
+    return coverCropAplusToExactSize(buffer, target);
   }
 
   // Keep full subject visible; solid edge-color pads instead of blur/crop/mirror.
@@ -73,8 +78,9 @@ async function aiExtendAplusFrame(
 
 /**
  * Finalize A+ art (Standard / Premium / Brand Story) to Amazon module pixels:
+ * - Large enough AI canvas → single downscale cover-crop (fast, sharp)
  * - Near-matching aspect → cover-fit
- * - Aspect gap → AI edge extension, then exact fit without blur crop
+ * - Small source / aspect gap → AI edge extension, then exact fit
  * - AI failure → edge-color padded canvas (no blur, no mirrored logos)
  */
 export async function finalizeAplusModuleBuffer(
@@ -86,6 +92,10 @@ export async function finalizeAplusModuleBuffer(
   const meta = await sharp(buffer).metadata();
   const sw = meta.width ?? target.width;
   const sh = meta.height ?? target.height;
+
+  if (aplusCanCoverCropDownscale(sw, sh, target)) {
+    return coverCropAplusToExactSize(buffer, target);
+  }
 
   if (!aplusNeedsFrameExtend(sw, sh, target)) {
     return fitAplusBufferToExactSize(buffer, target);

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { aplusNeedsFrameExtend, buildAplusExtendCanvas } from "./aplus-image-size.js";
-import { fitAplusBufferToExactSize } from "./aplus-frame-extend.js";
+import { finalizeAplusModuleBuffer, fitAplusBufferToExactSize } from "./aplus-frame-extend.js";
+import { aplusCanCoverCropDownscale } from "./aplus-image-size.js";
 
 async function testNeedsExtendForStandardWide(): Promise<void> {
   // Standard Hero / overlay banners 970×300 (~3.23:1) vs OpenAI landscape (~1.5:1)
@@ -112,8 +113,22 @@ async function testComparisonColumnPadsAreNotMirrored(): Promise<void> {
   assert.ok(padBot[2]! > padBot[0]!, "bottom pad is edge-blue, not inverted red");
 }
 
+async function testLandscapeDownscaleUsesCoverNotExtend(): Promise<void> {
+  assert.equal(aplusCanCoverCropDownscale(1536, 1024, { width: 970, height: 300 }), true);
+  const src = await sharp({
+    create: { width: 1536, height: 1024, channels: 3, background: { r: 100, g: 150, b: 200 } },
+  })
+    .png()
+    .toBuffer();
+  const out = await finalizeAplusModuleBuffer(src, { width: 970, height: 300 });
+  const meta = await sharp(out).metadata();
+  assert.equal(meta.width, 970);
+  assert.equal(meta.height, 300);
+}
+
 await testNeedsExtendForStandardWide();
 await testStandardBannerKeepsTopBottom();
 await testCanvasNoBlurForComparisonColumn();
 await testComparisonColumnPadsAreNotMirrored();
+await testLandscapeDownscaleUsesCoverNotExtend();
 console.log("aplus-frame-extend: standard + premium frame checks ok");

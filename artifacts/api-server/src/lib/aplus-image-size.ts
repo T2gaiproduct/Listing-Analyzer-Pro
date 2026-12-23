@@ -31,6 +31,29 @@ export function openAiSizeForAplusDims(width: number, height: number): "1792x102
 
 const ASPECT_GAP_THRESHOLD = 1.08;
 
+/**
+ * Cover-crop scale to exact module size. Values ≤ 1 mean we only downscale (sharp).
+ * Values > 1 would upscale the source and soften detail.
+ */
+export function aplusCoverCropScale(
+  sourceWidth: number,
+  sourceHeight: number,
+  target: AplusExportSize,
+): number {
+  const sw = Math.max(1, sourceWidth);
+  const sh = Math.max(1, sourceHeight);
+  return Math.max(target.width / sw, target.height / sh);
+}
+
+/** Prefer one lanczos cover-crop when the AI canvas is large enough — skips slow AI margin extension. */
+export function aplusCanCoverCropDownscale(
+  sourceWidth: number,
+  sourceHeight: number,
+  target: AplusExportSize,
+): boolean {
+  return aplusCoverCropScale(sourceWidth, sourceHeight, target) <= 1;
+}
+
 /** True when the Amazon frame is meaningfully wider (or taller) than the generated art. */
 export function aplusNeedsFrameExtend(
   sourceWidth: number,
