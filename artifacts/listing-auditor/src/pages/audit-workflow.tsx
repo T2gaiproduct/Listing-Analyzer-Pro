@@ -51,6 +51,10 @@ import {
   UPLOAD_TAB_FIELD_CLASS,
   type BuildBrandUploadAttributesHandle,
 } from "@/components/build-brand-upload-attributes-section";
+import {
+  ProductImageFileInputs,
+  type ProductImageFileInputsHandle,
+} from "@/components/product-image-file-inputs";
 import type { BuildBrandStartEntry } from "@/components/build-brand-start-drawer";
 import { BuildBrandExportStep } from "@/components/build-brand-export-step";
 import { ProductListingPreview } from "@/components/product-listing-preview";
@@ -718,8 +722,7 @@ export default function AuditWorkflow() {
   const uploadAttributesRef = useRef<BuildBrandUploadAttributesHandle | null>(null);
 
   /* ── Upload step state ── */
-  const fileRef    = useRef<HTMLInputElement>(null);
-  const cameraRef  = useRef<HTMLInputElement>(null);
+  const productImageInputsRef = useRef<ProductImageFileInputsHandle>(null);
   const [projectName, setProjectName]   = useState("");
   const [brandName, setBrandName]       = useState("");
   const [productName, setProductName]   = useState("");
@@ -3056,7 +3059,10 @@ export default function AuditWorkflow() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => fileRef.current?.click()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      productImageInputsRef.current?.openGalleryPicker();
+                    }}
                     className="flex items-center gap-2 px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white text-sm font-medium rounded-xl transition-colors w-full justify-center"
                   >
                     <Monitor className="w-4 h-4" />
@@ -3065,7 +3071,10 @@ export default function AuditWorkflow() {
                   <span className="text-xs text-muted-foreground">or</span>
                   <button
                     type="button"
-                    onClick={() => cameraRef.current?.click()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      productImageInputsRef.current?.openCameraCapture();
+                    }}
                     className="flex items-center gap-2 px-4 py-2 border border-border text-foreground hover:bg-muted text-sm font-medium rounded-xl transition-colors w-full justify-center"
                   >
                     <Camera className="w-4 h-4 text-orange-400" />
@@ -3075,8 +3084,7 @@ export default function AuditWorkflow() {
                     <Lightbulb className="w-3.5 h-3.5 text-orange-400 mt-0.5 flex-shrink-0" />
                     <p className="text-xs text-orange-600">Tip: Use high-quality images with good lighting for better results.</p>
                   </div>
-                  <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => handleFiles(e.target.files)} />
-                  <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handleFiles(e.target.files)} />
+                  <ProductImageFileInputs ref={productImageInputsRef} onFiles={handleFiles} />
                 </div>
 
                 {/* Right: uploaded images preview */}
@@ -3116,7 +3124,7 @@ export default function AuditWorkflow() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => fileRef.current?.click()}
+                        onClick={() => productImageInputsRef.current?.openGalleryPicker()}
                         className="mt-auto w-full flex items-center justify-center gap-2 border border-border rounded-xl py-2.5 text-xs text-orange-500 hover:bg-orange-500/10 font-medium transition-colors"
                       >
                         <Plus className="w-4 h-4" />
