@@ -61,12 +61,24 @@ export async function runListingAuditForAuditId(
     );
     const imageUrls = materializedImages.length > 0 ? materializedImages : (audit.imageUrls ?? []);
 
+    const variations = audit.variations;
+    let variationsSummary: string | undefined;
+    if (variations?.enabled && (variations.rows?.length ?? 0) > 0) {
+      const types = variations.types?.join(", ") ?? "";
+      variationsSummary = `${variations.rows.length} variation row(s); types: ${types || "n/a"}`;
+    }
+
     const result = await analyzeListingWithAI({
       title,
       bulletPoints: audit.bulletPoints ?? [],
       imageUrls,
       targetKeywords: audit.targetKeywords ?? [],
       category: audit.category ?? undefined,
+      productDescription: audit.productDescription ?? undefined,
+      storeDescriptionHtml: audit.storeDescriptionHtml ?? undefined,
+      asin: audit.asin ?? undefined,
+      brandName: audit.brandName ?? undefined,
+      variationsSummary,
     });
 
     await db

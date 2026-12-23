@@ -247,6 +247,7 @@ export async function runAdminListingAuditSkillTest(params: {
     imageUrls: product.imageUrls,
     targetKeywords: product.targetKeywords,
     category,
+    productDescription: product.description,
     auditSkill: skillConfig,
   });
   return {

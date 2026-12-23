@@ -102,12 +102,26 @@ export type AuditSkillTestResult = {
   keywordScore: { score: number; issues: string[]; suggestions: string[] };
   overallScore: number;
   summary: string;
+  scoringModel?: "legacy" | "sop_v1";
+  sopScores?: Array<{
+    key: string;
+    label: string;
+    pointsEarned: number;
+    pointsMax: number;
+    applicable: boolean;
+    issues: string[];
+    suggestions: string[];
+  }>;
+  pointsEarned?: number;
+  pointsApplicable?: number;
+  internalClassification?: string;
   display?: {
     showTitle: boolean;
     showBullets: boolean;
     showImages: boolean;
     showKeywords: boolean;
   };
+  displaySop?: Record<string, boolean>;
 };
 
 export type ListingAuditSkillTestPayload = {

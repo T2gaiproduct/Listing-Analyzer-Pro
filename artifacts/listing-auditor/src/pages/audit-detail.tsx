@@ -45,6 +45,7 @@ import {
 import type { AuditWithResults, GeneratedContent } from "@workspace/api-client-react";
 import { ProductExplorerOverviewPreview } from "@/components/product-explorer-overview-preview";
 import { runListingAudit } from "@/lib/run-listing-audit";
+import { getAuditResultSections } from "@/lib/audit-result-sections";
 import type { ReferenceResearchData } from "@/lib/reference-research";
 
 type AuditDetailRecord = AuditWithResults & {
@@ -344,21 +345,7 @@ export default function AuditDetail({ id }: { id: number }) {
     overallScore: 0,
     summary: "Analysis pending. Run the audit to generate scores.",
   };
-  const display = result.display ?? {};
-  const scoreCategories = (
-    [
-      { key: "title" as const, icon: Type, title: "Title Analysis", ...result.titleScore },
-      { key: "bullets" as const, icon: AlignLeft, title: "Bullet Points", ...result.bulletScore },
-      { key: "images" as const, icon: Image, title: "Images", ...result.imageScore },
-      { key: "keywords" as const, icon: Tag, title: "Keywords", ...result.keywordScore },
-    ] as const
-  ).filter((cat) => {
-    if (!display) return true;
-    if (cat.key === "title") return display.showTitle;
-    if (cat.key === "bullets") return display.showBullets;
-    if (cat.key === "images") return display.showImages;
-    return display.showKeywords;
-  });
+  const scoreCategories = getAuditResultSections(result);
 
   const auditRecord = audit as AuditDetailRecord;
   const isAuditListingFlow =
@@ -488,6 +475,14 @@ export default function AuditDetail({ id }: { id: number }) {
               <div className="text-center space-y-3">
                 <ScoreRing score={audit.overallScore} size="xl" />
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Overall Score</p>
+                {result.scoringModel === "sop_v1" && result.internalClassification ? (
+                  <p className="text-sm text-muted-foreground">
+                    {result.internalClassification}
+                    {result.pointsApplicable != null
+                      ? ` · ${result.pointsEarned ?? 0}/${result.pointsApplicable} pts`
+                      : null}
+                  </p>
+                ) : null}
               </div>
             </Card>
             <Card className="md:col-span-2 border-border/50">
@@ -497,7 +492,7 @@ export default function AuditDetail({ id }: { id: number }) {
                 <Separator />
                 <div className="grid grid-cols-2 gap-3">
                   {scoreCategories.map(cat => (
-                    <div key={cat.title} className="flex items-center gap-3">
+                    <div key={cat.id} className="flex items-center gap-3">
                       <cat.icon className="w-4 h-4 text-muted-foreground shrink-0" />
                       <span className="text-sm text-muted-foreground flex-1">{cat.title}</span>
                       <ScoreBadge score={cat.score} />
@@ -522,7 +517,7 @@ export default function AuditDetail({ id }: { id: number }) {
             <h2 className="text-xl font-bold tracking-tight mb-4">Detailed Analysis</h2>
             <div className="grid gap-4">
               {scoreCategories.map(cat => (
-                <ScoreCard key={cat.title} icon={cat.icon} title={cat.title} score={cat.score} issues={cat.issues} suggestions={cat.suggestions} />
+                <ScoreCard key={cat.id} icon={cat.icon} title={cat.title} score={cat.score} issues={cat.issues} suggestions={cat.suggestions} />
               ))}
             </div>
           </div>

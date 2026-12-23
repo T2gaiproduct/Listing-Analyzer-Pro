@@ -3,29 +3,60 @@ import type { AuditResult } from "@workspace/db";
 import type { ListingAuditSkillConfig } from "./listing-audit-skill.js";
 import {
   applyListingAuditSkillToResult,
+  parseListingAuditSkillInstructions,
   resolvePublishedListingAuditSkill,
 } from "./listing-audit-skill.js";
+import {
+  analyzeListingWithSopAI,
+  type ListingAuditInput,
+} from "./listing-audit-sop-analyzer.js";
 
-export async function analyzeListingWithAI(data: {
-  title: string;
-  bulletPoints: string[];
-  imageUrls: string[];
-  targetKeywords: string[];
-  category?: string;
-  auditSkill?: ListingAuditSkillConfig | null;
-}): Promise<AuditResult> {
+export type { ListingAuditInput };
+
+const DEFAULT_AUDIT_SKILL = parseListingAuditSkillInstructions(`scoring_model: sop_v1
+title_weight: 10
+bullet_weight: 10
+description_weight: 5
+attributes_weight: 15
+image_weight: 20
+aplus_weight: 10
+video_weight: 5
+backend_seo_weight: 10
+variations_weight: 5
+compliance_weight: 10
+show_title: yes
+show_bullets: yes
+show_description: yes
+show_attributes: yes
+show_images: yes
+show_aplus: yes
+show_video: yes
+show_backend_seo: yes
+show_variations: yes
+show_compliance: yes
+---
+Amazon Listing Quality Score Audit SOP v1.0 — score using the 100-point internal model, N/A exclusion, priority tags, and internal classification bands.`);
+
+export async function analyzeListingWithAI(
+  data: ListingAuditInput & { auditSkill?: ListingAuditSkillConfig | null },
+): Promise<AuditResult> {
   const resolved =
     data.auditSkill != null
       ? { config: data.auditSkill, skillSlug: null }
       : await resolvePublishedListingAuditSkill(data.category);
-  const skillCfg = resolved?.config ?? null;
+  const skillCfg = resolved?.config ?? DEFAULT_AUDIT_SKILL;
 
-  const weightHint = skillCfg
-    ? `
-Use these weights for overallScore: title ${skillCfg.weights.title}%, bullets ${skillCfg.weights.bullet}%, images ${skillCfg.weights.image}%, keywords ${skillCfg.weights.keyword}%.`
-    : "";
+  if (skillCfg.scoringModel === "sop_v1") {
+    const { auditSkill: _omit, ...listing } = data;
+    let result = await analyzeListingWithSopAI(listing, skillCfg);
+    result = applyListingAuditSkillToResult(result, skillCfg);
+    return result;
+  }
 
-  const rubricAddon = skillCfg?.rubricAddon?.trim()
+  const weightHint = `
+Use these weights for overallScore: title ${skillCfg.weights.title}%, bullets ${skillCfg.weights.bullet}%, images ${skillCfg.weights.image}%, keywords ${skillCfg.weights.keyword}%.`;
+
+  const rubricAddon = skillCfg.rubricAddon.trim()
     ? `\n\nAdditional scoring rules from admin:\n${skillCfg.rubricAddon}`
     : "";
 
@@ -81,13 +112,14 @@ Be specific, actionable, and accurate. Return ONLY the JSON object, no markdown.
     {
       maxTokens: 2048,
       useCase: "listing_audit",
-      skillChatRoute: skillCfg?.aiModel,
+      skillChatRoute: skillCfg.aiModel,
     },
   );
 
   try {
     const parsed = JSON.parse(content);
     let result: AuditResult = {
+      scoringModel: "legacy",
       titleScore: {
         score: parsed.titleScore?.score ?? 50,
         issues: parsed.titleScore?.issues ?? [],
@@ -111,10 +143,11 @@ Be specific, actionable, and accurate. Return ONLY the JSON object, no markdown.
       overallScore: parsed.overallScore ?? 50,
       summary: parsed.summary ?? "Analysis complete.",
     };
-    if (skillCfg) result = applyListingAuditSkillToResult(result, skillCfg);
+    result = applyListingAuditSkillToResult(result, skillCfg);
     return result;
   } catch {
     const fallback: AuditResult = {
+      scoringModel: "legacy",
       titleScore: { score: 50, issues: ["Unable to analyze"], suggestions: [] },
       bulletScore: { score: 50, issues: ["Unable to analyze"], suggestions: [] },
       imageScore: { score: 50, issues: ["Unable to analyze"], suggestions: [] },
@@ -122,7 +155,7 @@ Be specific, actionable, and accurate. Return ONLY the JSON object, no markdown.
       overallScore: 50,
       summary: "Analysis could not be completed. Please try again.",
     };
-    return skillCfg ? applyListingAuditSkillToResult(fallback, skillCfg) : fallback;
+    return applyListingAuditSkillToResult(fallback, skillCfg);
   }
 }
 

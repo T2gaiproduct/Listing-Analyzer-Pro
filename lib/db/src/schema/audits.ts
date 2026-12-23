@@ -23,6 +23,29 @@ export const auditResultDisplaySchema = z.object({
   showKeywords: z.boolean(),
 });
 
+export const sopParameterScoreSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  pointsEarned: z.number(),
+  pointsMax: z.number(),
+  applicable: z.boolean(),
+  issues: z.array(z.string()),
+  suggestions: z.array(z.string()),
+});
+
+export const auditResultDisplaySopSchema = z.object({
+  showTitle: z.boolean().optional(),
+  showBullets: z.boolean().optional(),
+  showDescription: z.boolean().optional(),
+  showAttributes: z.boolean().optional(),
+  showImages: z.boolean().optional(),
+  showAplus: z.boolean().optional(),
+  showVideo: z.boolean().optional(),
+  showBackendSeo: z.boolean().optional(),
+  showVariations: z.boolean().optional(),
+  showCompliance: z.boolean().optional(),
+});
+
 export const auditResultSchema = z.object({
   titleScore: scoreDetailSchema,
   bulletScore: scoreDetailSchema,
@@ -32,6 +55,14 @@ export const auditResultSchema = z.object({
   summary: z.string(),
   /** Set from published listing_audit admin skill — controls Audit Results UI. */
   display: auditResultDisplaySchema.optional(),
+  /** Amazon Listing Quality Score Audit SOP (admin skill scoring_model: sop_v1). */
+  scoringModel: z.enum(["legacy", "sop_v1"]).optional(),
+  sopScores: z.array(sopParameterScoreSchema).optional(),
+  pointsEarned: z.number().optional(),
+  pointsApplicable: z.number().optional(),
+  internalClassification: z.string().optional(),
+  amazonLqiClassification: z.string().optional().nullable(),
+  displaySop: auditResultDisplaySopSchema.optional(),
 });
 
 export const generatedImagesSchema = z.object({

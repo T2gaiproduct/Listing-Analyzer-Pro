@@ -5,7 +5,11 @@
  * Amazon Listing Auditor API
  * OpenAPI spec version: 0.1.0
  */
+import type { AuditResultDisplay } from "./auditResultDisplay";
+import type { AuditResultDisplaySop } from "./auditResultDisplaySop";
+import type { AuditResultScoringModel } from "./auditResultScoringModel";
 import type { ScoreDetail } from "./scoreDetail";
+import type { SopParameterScore } from "./sopParameterScore";
 
 export interface AuditResult {
   titleScore: ScoreDetail;
@@ -14,4 +18,13 @@ export interface AuditResult {
   keywordScore: ScoreDetail;
   overallScore: number;
   summary: string;
+  scoringModel?: AuditResultScoringModel;
+  sopScores?: SopParameterScore[];
+  pointsEarned?: number;
+  pointsApplicable?: number;
+  internalClassification?: string;
+  /** @nullable */
+  amazonLqiClassification?: string | null;
+  display?: AuditResultDisplay;
+  displaySop?: AuditResultDisplaySop;
 }
