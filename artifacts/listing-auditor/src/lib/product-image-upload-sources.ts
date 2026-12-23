@@ -7,6 +7,7 @@
  * | Use camera            | Camera  | `type="file"`, `accept="image/*"`, `capture`       |
  *
  * Gallery opens the filesystem / photo library. Camera requests a live capture (`capture="environment"` on mobile).
+ * UI: "Use camera" is shown below md (768px) only; desktop upload uses gallery/files.
  * Processing (resize, data URLs) may share one handler; the triggers must remain separate inputs.
  *
  * Use `ProductImageFileInputs` so this stays consistent across Build Your Brand and Create Graphics.
