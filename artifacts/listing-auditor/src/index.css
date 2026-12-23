@@ -432,13 +432,15 @@
     background: transparent;
   }
 
-  /* Variation listings table: keep a visible horizontal scrollbar */
+  /* Data tables: visible scrollbars (drag horizontal bar to reach right columns) */
+  .table-horizontal-scroll,
   .variation-table-scroll {
     scrollbar-width: thin;
     scrollbar-color: rgb(249 115 22) rgb(255 247 237);
     -ms-overflow-style: auto;
   }
 
+  .table-horizontal-scroll::-webkit-scrollbar,
   .variation-table-scroll::-webkit-scrollbar {
     display: block;
     height: 10px;
@@ -446,22 +448,26 @@
     background: transparent;
   }
 
+  .table-horizontal-scroll::-webkit-scrollbar-thumb,
   .variation-table-scroll::-webkit-scrollbar-thumb {
     background: rgb(249 115 22);
     border-radius: 999px;
   }
 
+  .table-horizontal-scroll::-webkit-scrollbar-track,
   .variation-table-scroll::-webkit-scrollbar-track {
     background: rgb(255 247 237);
     border-radius: 999px;
   }
 
   @media (max-width: 1023px) {
+    .table-horizontal-scroll,
     .variation-table-scroll {
       scrollbar-width: thin !important;
       -ms-overflow-style: auto !important;
     }
 
+    .table-horizontal-scroll::-webkit-scrollbar,
     .variation-table-scroll::-webkit-scrollbar {
       display: block !important;
       height: 10px !important;

@@ -997,9 +997,14 @@ export default function ProductsPage() {
       </div>
 
       {/* Desktop table */}
-      <div className="hidden md:block rounded-xl border border-border bg-card overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left border-collapse">
+      <div className="hidden md:block rounded-xl border border-border bg-card shadow-sm">
+        <div
+          className="table-horizontal-scroll overflow-x-auto overscroll-x-contain max-w-full"
+          role="region"
+          aria-label="Product list"
+          tabIndex={0}
+        >
+          <table className="w-full min-w-[56rem] text-left border-collapse">
             <thead>
               <tr className="border-b border-border bg-muted/80">
                 <th className="w-10 px-3 py-2.5">
