@@ -324,7 +324,7 @@
     .overflow-y-scroll,
     .table-responsive,
     .scrollbar-hide
-  ) {
+  ):not(.table-horizontal-scroll, .variation-table-scroll) {
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
@@ -338,7 +338,7 @@
     .overflow-y-scroll,
     .table-responsive,
     .scrollbar-hide
-  )::-webkit-scrollbar {
+  ):not(.table-horizontal-scroll, .variation-table-scroll)::-webkit-scrollbar {
     display: none;
     width: 0;
     height: 0;
@@ -435,17 +435,18 @@
   /* Data tables: visible scrollbars (drag horizontal bar to reach right columns) */
   .table-horizontal-scroll,
   .variation-table-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: rgb(249 115 22) rgb(255 247 237);
-    -ms-overflow-style: auto;
+    scrollbar-width: thin !important;
+    scrollbar-color: rgb(249 115 22) rgb(255 247 237) !important;
+    -ms-overflow-style: auto !important;
+    scrollbar-gutter: stable;
   }
 
   .table-horizontal-scroll::-webkit-scrollbar,
   .variation-table-scroll::-webkit-scrollbar {
-    display: block;
-    height: 10px;
-    width: 10px;
-    background: transparent;
+    display: block !important;
+    height: 12px;
+    width: 12px;
+    background: rgb(255 247 237);
   }
 
   .table-horizontal-scroll::-webkit-scrollbar-thumb,
