@@ -324,7 +324,7 @@
     .overflow-y-scroll,
     .table-responsive,
     .scrollbar-hide
-  ):not(.table-horizontal-scroll, .variation-table-scroll) {
+  ):not(.table-horizontal-scroll, .table-vertical-scroll, .variation-table-scroll) {
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
@@ -338,7 +338,7 @@
     .overflow-y-scroll,
     .table-responsive,
     .scrollbar-hide
-  ):not(.table-horizontal-scroll, .variation-table-scroll)::-webkit-scrollbar {
+  ):not(.table-horizontal-scroll, .table-vertical-scroll, .variation-table-scroll)::-webkit-scrollbar {
     display: none;
     width: 0;
     height: 0;
@@ -432,7 +432,37 @@
     background: transparent;
   }
 
-  /* Data tables: visible scrollbars (drag horizontal bar to reach right columns) */
+  /* Product Explorer: vertical scrollbar on the right (not a bottom horizontal bar) */
+  .table-vertical-scroll {
+    scrollbar-width: thin !important;
+    scrollbar-color: rgb(100 116 139) rgb(241 245 249) !important;
+    -ms-overflow-style: auto !important;
+    scrollbar-gutter: stable;
+  }
+
+  .table-vertical-scroll::-webkit-scrollbar {
+    display: block !important;
+    width: 10px !important;
+    height: 0 !important;
+  }
+
+  .table-vertical-scroll::-webkit-scrollbar-thumb {
+    background: rgb(100 116 139);
+    border-radius: 999px;
+    min-height: 2.5rem;
+  }
+
+  .table-vertical-scroll::-webkit-scrollbar-track {
+    background: rgb(241 245 249);
+    border-radius: 999px;
+  }
+
+  .table-vertical-scroll::-webkit-scrollbar:horizontal {
+    display: none !important;
+    height: 0 !important;
+  }
+
+  /* Variation tables: visible horizontal scrollbar at the bottom */
   .table-horizontal-scroll,
   .variation-table-scroll {
     scrollbar-width: thin !important;
@@ -462,6 +492,16 @@
   }
 
   @media (max-width: 1023px) {
+    .table-vertical-scroll {
+      scrollbar-width: thin !important;
+      -ms-overflow-style: auto !important;
+    }
+
+    .table-vertical-scroll::-webkit-scrollbar {
+      display: block !important;
+      width: 10px !important;
+    }
+
     .table-horizontal-scroll,
     .variation-table-scroll {
       scrollbar-width: thin !important;

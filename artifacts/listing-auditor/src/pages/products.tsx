@@ -997,15 +997,15 @@ export default function ProductsPage() {
       </div>
 
       {/* Desktop table */}
-      <div className="hidden md:block min-w-0 rounded-xl border border-border bg-card shadow-sm">
+      <div className="hidden md:block min-w-0 rounded-xl border border-border bg-card shadow-sm overflow-hidden">
         <div
-          className="table-horizontal-scroll min-w-0 max-w-full overflow-x-scroll overscroll-x-contain pb-1"
+          className="table-vertical-scroll min-w-0 max-h-[min(72vh,40rem)] overflow-y-auto overflow-x-hidden overscroll-y-contain"
           role="region"
           aria-label="Product list"
           tabIndex={0}
         >
-          <table className="w-max min-w-[88rem] text-left border-collapse">
-            <thead>
+          <table className="w-full min-w-0 text-left border-collapse">
+            <thead className="sticky top-0 z-10">
               <tr className="border-b border-border bg-muted/80">
                 <th className="w-10 px-3 py-2.5">
                   <div className="flex items-center gap-2">
@@ -1028,7 +1028,7 @@ export default function ProductsPage() {
                 <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Channels</th>
                 <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Price</th>
                 <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Stock</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground text-right whitespace-nowrap min-w-[9.5rem]">
+                <th className="sticky right-0 z-20 px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground text-right whitespace-nowrap min-w-[9.5rem] bg-muted/95 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.12)]">
                   Actions
                 </th>
               </tr>
@@ -1056,7 +1056,7 @@ export default function ProductsPage() {
                         navigate(viewUrl);
                       }
                     }}
-                    className="border-b border-border/60 last:border-0 hover:bg-muted/60 transition-colors cursor-pointer"
+                    className="group border-b border-border/60 last:border-0 hover:bg-muted/60 transition-colors cursor-pointer"
                   >
                     <td
                       className="px-3 py-2.5 align-middle"
@@ -1104,7 +1104,7 @@ export default function ProductsPage() {
                       </span>
                     </td>
                     <td
-                      className="px-3 py-2.5 align-middle whitespace-nowrap min-w-[9.5rem]"
+                      className="sticky right-0 z-[1] px-3 py-2.5 align-middle whitespace-nowrap min-w-[9.5rem] bg-card group-hover:bg-muted/60 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <ProductActions
