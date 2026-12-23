@@ -997,14 +997,14 @@ export default function ProductsPage() {
       </div>
 
       {/* Desktop table */}
-      <div className="hidden md:block rounded-xl border border-border bg-card shadow-sm">
+      <div className="hidden md:block min-w-0 rounded-xl border border-border bg-card shadow-sm">
         <div
-          className="table-horizontal-scroll overflow-x-auto overscroll-x-contain max-w-full"
+          className="table-horizontal-scroll min-w-0 max-w-full overflow-x-scroll overscroll-x-contain pb-1"
           role="region"
           aria-label="Product list"
           tabIndex={0}
         >
-          <table className="w-full min-w-[56rem] text-left border-collapse">
+          <table className="w-max min-w-[88rem] text-left border-collapse">
             <thead>
               <tr className="border-b border-border bg-muted/80">
                 <th className="w-10 px-3 py-2.5">
@@ -1028,7 +1028,9 @@ export default function ProductsPage() {
                 <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Channels</th>
                 <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Price</th>
                 <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Stock</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground text-right">Actions</th>
+                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground text-right whitespace-nowrap min-w-[9.5rem]">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -1102,7 +1104,7 @@ export default function ProductsPage() {
                       </span>
                     </td>
                     <td
-                      className="px-3 py-2.5 align-middle"
+                      className="px-3 py-2.5 align-middle whitespace-nowrap min-w-[9.5rem]"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <ProductActions
