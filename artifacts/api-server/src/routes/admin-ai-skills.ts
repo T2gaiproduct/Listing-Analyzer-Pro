@@ -14,6 +14,7 @@ import {
   runAdminMarketplaceContentSkillTest,
   runAdminSkillTest,
 } from "../lib/admin-skill-test.js";
+import { extractSkillInstructionsFileText } from "../lib/skill-instructions-file.js";
 import {
   applySkillTextToContentMarketplace,
   isMarketplaceContentSkillSlug,
@@ -171,6 +172,29 @@ router.get(
   requireAdminPermission("manage_settings"),
   (_req, res): void => {
     res.json({ products: listAdminSkillSampleProducts() });
+  },
+);
+
+router.post(
+  "/admin/ai-skills/extract-instructions",
+  requireAdmin,
+  requireAdminPermission("manage_settings"),
+  async (req, res): Promise<void> => {
+    const body = req.body as { filename?: unknown; dataBase64?: unknown };
+    const filename = typeof body.filename === "string" ? body.filename.trim() : "";
+    const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64.trim() : "";
+    if (!filename || !dataBase64) {
+      res.status(400).json({ error: "filename and dataBase64 are required" });
+      return;
+    }
+    try {
+      const buffer = Buffer.from(dataBase64, "base64");
+      const text = await extractSkillInstructionsFileText(filename, buffer);
+      res.json({ text, filename });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not read skill file";
+      res.status(400).json({ error: message });
+    }
   },
 );
 
