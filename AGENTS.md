@@ -37,6 +37,9 @@ This is a pnpm workspace monorepo (Node.js, TypeScript) for the **Amazon Listing
 - **Clerk:** requires a real, network-reachable `VITE_CLERK_PUBLISHABLE_KEY`.
 - There is **no Vite dev proxy** for `/api`; the frontend calls `${BASE_PATH}/api/...` on its own origin. For full UI E2E you need a reverse proxy so the frontend origin also serves the API on `/api` (see `DEPLOY.md` Nginx example), or serve the built frontend from the API host.
 
+### Product image upload (Build Your Brand / Create Graphics)
+- **Use camera ≠ Upload from device.** They are two separate `<input type="file">` elements: gallery picker (`multiple`, no `capture`) vs camera (`capture="environment"`). Do not wire both buttons to one ref. Reuse `ProductImageFileInputs` and see `artifacts/listing-auditor/src/lib/product-image-upload-sources.ts`.
+
 ### Quality gate / tests
 - There is **no ESLint config and no automated test suite**. The quality gate is `pnpm run typecheck`.
 - Note: `pnpm run typecheck` currently fails on one pre-existing frontend error in `artifacts/listing-auditor/src/pages/audit-workflow.tsx` (`project.imageRecords` possibly undefined). This is unrelated to environment setup. `pnpm run build` runs typecheck first, so build per-package (`pnpm --filter <pkg> run build`) to bypass it; both `api-server` (esbuild) and `listing-auditor` (vite) build cleanly on their own.

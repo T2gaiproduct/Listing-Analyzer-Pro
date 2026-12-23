@@ -35,6 +35,10 @@ import {
 } from "@/lib/graphics-in-detail-nav";
 import { resolveGraphicsPromptReferenceImageUrls } from "@/lib/graphics-prompt-references";
 import { BrandLogoUpload } from "@/components/brand-logo-upload";
+import {
+  ProductImageFileInputs,
+  type ProductImageFileInputsHandle,
+} from "@/components/product-image-file-inputs";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -67,7 +71,7 @@ export default function CreateProject() {
   const [, nav] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement>(null);
+  const productImageInputsRef = useRef<ProductImageFileInputsHandle>(null);
 
   const [step, setStep] = useState<Step>(1);
   const [createPath, setCreatePath] = useState<CreatePath | null>(null);
@@ -372,10 +376,6 @@ export default function CreateProject() {
     });
   };
 
-  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    handleFiles(e.target.files);
-  };
-
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     handleFiles(e.dataTransfer.files);
@@ -546,7 +546,7 @@ export default function CreateProject() {
               <p className="text-xs text-slate-400 mb-3">PNG, JPG up to 20MB each</p>
               <Button
                 className="bg-orange-600 hover:bg-orange-700 text-white rounded-lg px-4 h-9 text-xs w-full"
-                onClick={() => fileRef.current?.click()}
+                onClick={() => productImageInputsRef.current?.openGalleryPicker()}
               >
                 <Monitor className="w-3.5 h-3.5 mr-1.5" />
                 Upload from device
@@ -555,7 +555,7 @@ export default function CreateProject() {
               <Button
                 variant="outline"
                 className="border-slate-200 text-slate-600 rounded-lg px-4 h-9 text-xs w-full hover:bg-slate-50"
-                onClick={() => fileRef.current?.click()}
+                onClick={() => productImageInputsRef.current?.openCameraCapture()}
               >
                 <Camera className="w-3.5 h-3.5 mr-1.5" />
                 Use camera
@@ -564,7 +564,7 @@ export default function CreateProject() {
                 <Lightbulb className="w-3.5 h-3.5 text-orange-500 flex-shrink-0" />
                 <p className="text-[11px] text-orange-700">Tip: Use high-quality images with good lighting for better results.</p>
               </div>
-              <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={handleUpload} />
+              <ProductImageFileInputs ref={productImageInputsRef} onFiles={handleFiles} />
             </div>
 
             {/* Right: Uploaded images preview */}
