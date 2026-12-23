@@ -2,6 +2,7 @@
 
 import type { AuditResult, GeneratedContent } from "@workspace/db";
 import { analyzeListingWithAI } from "./analyzer.js";
+import { assertListingAuditSkillReady } from "./listing-audit-skill-instructions.js";
 import { extractGenerationInstructionsFromSkillText } from "./content-marketplace-skill-sync.js";
 import { generateListingContent } from "./content-generator.js";
 import { parseListingAuditSkillInstructions } from "./listing-audit-skill.js";
@@ -239,6 +240,7 @@ export async function runAdminListingAuditSkillTest(params: {
 }): Promise<ListingAuditSkillTestOutput> {
   const product = getAdminSkillSampleProduct(params.sampleProductId);
   const category = params.category?.trim() || product.category;
+  assertListingAuditSkillReady(params.instructionsText);
   const skillConfig = parseListingAuditSkillInstructions(params.instructionsText);
   if (params.aiModel?.trim()) skillConfig.aiModel = params.aiModel.trim();
   const result = await analyzeListingWithAI({

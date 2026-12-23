@@ -58,6 +58,7 @@ import {
 } from "@/lib/image-prompt-templates";
 import {
   DEFAULT_LISTING_AUDIT_SKILL_TEXT,
+  composeListingAuditSkillFromUpload,
   DEFAULT_SKILL_INSTRUCTIONS_TEXT,
   DEFAULT_SKILL_TYPE_SLUG,
   SAMPLE_PRODUCTS,
@@ -271,7 +272,7 @@ export default function AdminAiSkillEditorPage() {
     || (isNew ? "New skill" : "Edit skill");
   const skillFileLabel =
     uploadName
-    ?? (skillRecord ? skillCatalogFilename(skillRecord) : null);
+    ?? (isAuditSkillEditor && skillRecord ? null : skillRecord ? skillCatalogFilename(skillRecord) : null);
   const imageTemplateSlug =
     imagePromptMeta?.slug
     ?? parseTemplateSlugFromInstructions(instructionsText);
@@ -316,7 +317,7 @@ export default function AdminAiSkillEditorPage() {
 
   const applyUploadedSkillText = useCallback(
     (file: File, text: string) => {
-      let next = text;
+      let next = isAuditSkillEditor ? composeListingAuditSkillFromUpload(text) : text;
       instructionsTouchedRef.current = true;
       setInstructionsDirty(true);
       const fileBase = file.name.replace(/\.(md|txt|json|pdf)$/i, "").trim();
@@ -346,16 +347,17 @@ export default function AdminAiSkillEditorPage() {
           : "Text below was replaced. Publish skill (or Save draft) to store it on the server.",
       });
     },
-    [isImagePromptSkill, isMarketplaceSkill, toast],
+    [isAuditSkillEditor, isImagePromptSkill, isMarketplaceSkill, toast],
   );
 
   const handleFile = useCallback(
     async (file: File) => {
       const isPdf =
         /\.pdf$/i.test(file.name) || file.type === "application/pdf" || file.type === "application/x-pdf";
+      const extractSkillType = isAuditSkillEditor ? "listing_audit" : undefined;
       try {
         if (isPdf) {
-          const text = await extractAdminSkillInstructionsFile(file);
+          const text = await extractAdminSkillInstructionsFile(file, extractSkillType);
           applyUploadedSkillText(file, text);
           return;
         }
@@ -365,7 +367,7 @@ export default function AdminAiSkillEditorPage() {
           if (text.trimStart().startsWith("%PDF")) {
             void (async () => {
               try {
-                const extracted = await extractAdminSkillInstructionsFile(file);
+                const extracted = await extractAdminSkillInstructionsFile(file, extractSkillType);
                 applyUploadedSkillText(file, extracted);
               } catch (err) {
                 toast({
@@ -391,7 +393,7 @@ export default function AdminAiSkillEditorPage() {
         });
       }
     },
-    [applyUploadedSkillText, toast],
+    [applyUploadedSkillText, isAuditSkillEditor, toast],
   );
 
   const handleSkillTypeChange = useCallback(
@@ -837,7 +839,15 @@ export default function AdminAiSkillEditorPage() {
                 {instructionsDirty && uploadName && (
                   <p className="text-[11px] text-amber-800 mt-2 rounded-md border border-amber-200 bg-amber-50/90 px-2.5 py-1.5">
                     Unsaved changes from <span className="font-mono">{uploadName}</span>. Publish skill or Save draft
-                    before generating marketplace content in Build Your Brand.
+                    {isAuditSkillEditor
+                      ? " — live listing audits use the published SOP text below (after ---)."
+                      : " before generating marketplace content in Build Your Brand."}
+                  </p>
+                )}
+                {isAuditSkillEditor && !uploadName && (
+                  <p className="text-[11px] text-muted-foreground mt-2">
+                    Listing audits score from the published SOP rubric (full text after{" "}
+                    <span className="font-mono">---</span>). Upload your PDF SOP to replace that section.
                   </p>
                 )}
                 {isAuditSkillEditor
@@ -858,7 +868,7 @@ export default function AdminAiSkillEditorPage() {
                 )}
                 <p className="text-[11px] text-muted-foreground mt-2">
                   {skillEditorMode === "audit" || skillType === "listing_audit"
-                    ? "SOP audits: scoring_model: sop_v1, per-parameter *_weight (max points) and show_* flags, then --- and your full SOP/rubric text. Auto-detects SOP when the rubric mentions Listing Quality Scoring Model. Legacy four-bucket: scoring_model: legacy. Run audit test to preview."
+                    ? "SOP audits: upload your audit SOP as .pdf — we extract text and score from that rubric (after ---). Config keys above --- set point weights. Publish skill so seller audits use this SOP, not a generic template. Run audit test to preview."
                     : isImageSkillEditor
                       ? "Upload .md replaces the box below. Use --- then your full prompt, or prompt_template: on one line with the rest of the file under it. Publish syncs to Social/hero modules."
                       : skillEditorMode === "generic"

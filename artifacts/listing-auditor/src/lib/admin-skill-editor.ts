@@ -36,6 +36,23 @@ Per parameter: Fully optimized = 100% of max; minor = 75%; several gaps = 50%; m
 Overall = (points earned ÷ applicable points) × 100. Classifications: 90+ Excellent, 80–89 Very Good, 70–79 Good, 60–69 Needs Improvement, under 60 Poor.
 Prefix issues with [Critical], [High], [Medium], or [Low]. Paste your full SOP PDF text below to override this rubric.`;
 
+/** Config block before `---` when composing a listing-audit skill from an uploaded PDF/plain SOP. */
+export const LISTING_AUDIT_SKILL_CONFIG_HEADER =
+  DEFAULT_LISTING_AUDIT_SKILL_TEXT.split("\n---\n")[0] ?? "";
+
+/** Prepends sop_v1 weights so PDF/SOP body is the rubric sent to the audit scorer. */
+export function composeListingAuditSkillFromUpload(text: string): string {
+  const normalized = text.replace(/\r\n/g, "\n").trim();
+  if (!normalized || normalized.startsWith("%PDF")) return normalized;
+  if (/scoring_model\s*:/i.test(normalized) && normalized.includes("\n---\n")) {
+    return normalized;
+  }
+  const rubric = normalized.includes("\n---\n")
+    ? normalized.split("\n---\n").slice(1).join("\n---\n").trim()
+    : normalized;
+  return `${LISTING_AUDIT_SKILL_CONFIG_HEADER}\n---\n${rubric}`;
+}
+
 export type SkillInstructions = {
   name: string;
   titleMax: number;

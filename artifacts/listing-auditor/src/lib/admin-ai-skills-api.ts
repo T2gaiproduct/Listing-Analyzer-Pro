@@ -159,7 +159,10 @@ export type AdminSkillTestResponse =
   | ListingAuditSkillTestPayload
   | MarketplaceContentSkillTestPayload;
 
-export async function extractAdminSkillInstructionsFile(file: File): Promise<string> {
+export async function extractAdminSkillInstructionsFile(
+  file: File,
+  skillType?: string,
+): Promise<string> {
   const dataBase64 = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -173,7 +176,11 @@ export async function extractAdminSkillInstructionsFile(file: File): Promise<str
   const data = await fetchJson<{ text: string }>(`${basePath}/api/admin/ai-skills/extract-instructions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filename: file.name, dataBase64 }),
+    body: JSON.stringify({
+      filename: file.name,
+      dataBase64,
+      ...(skillType?.trim() ? { skillType: skillType.trim() } : {}),
+    }),
   });
   return data.text;
 }
