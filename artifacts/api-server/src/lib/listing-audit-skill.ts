@@ -6,7 +6,7 @@ import {
   type AuditResult,
   type SopAuditParameterKey,
 } from "@workspace/db";
-import { extractGenerationInstructionsFromSkillText } from "./content-marketplace-skill-sync.js";
+import { extractListingAuditRubric } from "./listing-audit-skill-instructions.js";
 
 export type ListingAuditScoringModel = "legacy" | "sop_v1";
 
@@ -111,7 +111,7 @@ export function parseListingAuditSkillInstructions(instructionsText: string): Li
     ...DEFAULT_CONFIG,
     sopMaxPoints: { ...DEFAULT_SOP_MAX },
     showSop: { ...DEFAULT_SHOW_SOP },
-    rubricAddon: extractGenerationInstructionsFromSkillText(instructionsText),
+    rubricAddon: extractListingAuditRubric(instructionsText),
   };
 
   let scoringModelExplicit: ListingAuditScoringModel | null = null;

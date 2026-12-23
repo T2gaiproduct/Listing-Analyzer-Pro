@@ -14,6 +14,7 @@ import {
   runAdminMarketplaceContentSkillTest,
   runAdminSkillTest,
 } from "../lib/admin-skill-test.js";
+import { normalizeListingAuditSkillInstructions } from "../lib/listing-audit-skill-instructions.js";
 import { extractSkillInstructionsFileText } from "../lib/skill-instructions-file.js";
 import {
   applySkillTextToContentMarketplace,
@@ -98,6 +99,13 @@ async function allocateUniqueSkillSlug(baseName: string, preferredRaw?: string):
   return `${base.slice(0, 48)}-${Date.now().toString(36)}`;
 }
 
+function normalizeInstructionsForSkillType(skillType: AiSkillType, instructionsText: string): string {
+  if (skillType === "listing_audit") {
+    return normalizeListingAuditSkillInstructions(instructionsText);
+  }
+  return instructionsText;
+}
+
 function formatAiSkillSaveError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   if (/unique|duplicate key|ai_skills_slug/i.test(message)) {
@@ -180,16 +188,20 @@ router.post(
   requireAdmin,
   requireAdminPermission("manage_settings"),
   async (req, res): Promise<void> => {
-    const body = req.body as { filename?: unknown; dataBase64?: unknown };
+    const body = req.body as { filename?: unknown; dataBase64?: unknown; skillType?: unknown };
     const filename = typeof body.filename === "string" ? body.filename.trim() : "";
     const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64.trim() : "";
+    const skillType = typeof body.skillType === "string" ? body.skillType.trim() : "";
     if (!filename || !dataBase64) {
       res.status(400).json({ error: "filename and dataBase64 are required" });
       return;
     }
     try {
       const buffer = Buffer.from(dataBase64, "base64");
-      const text = await extractSkillInstructionsFileText(filename, buffer);
+      let text = await extractSkillInstructionsFileText(filename, buffer);
+      if (skillType === "listing_audit") {
+        text = normalizeListingAuditSkillInstructions(text);
+      }
       res.json({ text, filename });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not read skill file";
@@ -255,6 +267,14 @@ router.post(
       res.status(400).json({ error: "Invalid skill payload" });
       return;
     }
+    let instructionsText = body.instructionsText;
+    try {
+      instructionsText = normalizeInstructionsForSkillType(body.skillType, instructionsText);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Invalid listing audit skill instructions";
+      res.status(400).json({ error: message });
+      return;
+    }
     try {
       const preferredSlug =
         typeof (req.body as { slug?: string }).slug === "string"
@@ -272,7 +292,7 @@ router.post(
           category: body.category,
           marketplaceSlug: body.marketplaceSlug,
           aiModel: body.aiModel,
-          instructionsText: body.instructionsText,
+          instructionsText,
           updatedAt: now,
         })
         .returning();
@@ -315,6 +335,14 @@ router.patch(
       res.status(400).json({ error: "Invalid skill payload" });
       return;
     }
+    let instructionsText = body.instructionsText;
+    try {
+      instructionsText = normalizeInstructionsForSkillType(body.skillType, instructionsText);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Invalid listing audit skill instructions";
+      res.status(400).json({ error: message });
+      return;
+    }
     try {
       const [updated] = await db
         .update(aiSkillsTable)
@@ -325,7 +353,7 @@ router.patch(
           category: body.category,
           marketplaceSlug: body.marketplaceSlug,
           aiModel: body.aiModel,
-          instructionsText: body.instructionsText,
+          instructionsText,
           updatedAt: new Date(),
         })
         .where(eq(aiSkillsTable.id, existing.id))
