@@ -1,7 +1,7 @@
 import { Link } from "wouter";
 import { PageSeo } from "@/components/page-seo";
 import {
-  BarChart3, TrendingUp, Zap, Image, Edit3, Search, Users, Shield,
+  BarChart3, Zap, Image, Edit3, Search, Users, Shield,
   ArrowRight, CheckCircle2, Star, ChevronRight
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,22 +24,6 @@ const mainFeatures = [
       "Keyword gap detection vs. top competitors",
     ],
     tag: "Core Feature",
-  },
-  {
-    icon: TrendingUp,
-    color: "text-blue-500",
-    bg: "bg-blue-50",
-    title: "Competitor Analysis",
-    subtitle: "See exactly how you stack up",
-    description:
-      "Add any competitor ASIN and get a side-by-side comparison of scores, keywords, and content quality. Find the gaps that are costing you ranking and revenue.",
-    bullets: [
-      "Side-by-side score comparison",
-      "Keyword overlap & gap analysis",
-      "Strengths & weaknesses breakdown",
-      "Battle-tested competitive intelligence",
-    ],
-    tag: "Competitive Edge",
   },
   {
     icon: Zap,
@@ -137,7 +121,7 @@ export default function Features() {
       <PageSeo
         pageSlug="features"
         title="Features"
-        description="AI-powered Amazon listing audits, competitor analysis, content generation, image studio, and more."
+        description="AI-powered Amazon listing audits, content generation, image studio, and more."
       />
       <PublicNav />
 
