@@ -376,7 +376,9 @@ export const GetAuditResponse = zod.object({
     )
     .optional(),
   contentMarketplaceId: zod.number().nullish(),
-  contentVariants: zod.array().optional(),
+  contentVariants: zod
+    .array(zod.record(zod.string(), zod.unknown()))
+    .optional(),
   currentStep: zod.number().optional(),
   projectOrigin: zod
     .string()

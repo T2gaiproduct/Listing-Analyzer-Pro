@@ -273,6 +273,8 @@ export const AuditWithResultsStatus = {
   draft: "draft",
 } as const;
 
+export type AuditWithResultsContentVariantsItem = { [key: string]: unknown };
+
 export interface Competitor {
   id: number;
   auditId: number;
@@ -316,7 +318,7 @@ export interface AuditWithResults {
   imageRecords?: ImageRecord[];
   /** @nullable */
   contentMarketplaceId?: number | null;
-  contentVariants?: unknown[];
+  contentVariants?: AuditWithResultsContentVariantsItem[];
   currentStep?: number;
   /** audit_listing | build_brand_scratch | build_brand_import | graphics_scratch */
   projectOrigin?: string;

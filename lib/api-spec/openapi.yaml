@@ -1062,6 +1062,9 @@ components:
           type: ["integer", "null"]
         contentVariants:
           type: array
+          items:
+            type: object
+            additionalProperties: true
         currentStep:
           type: integer
         projectOrigin:
