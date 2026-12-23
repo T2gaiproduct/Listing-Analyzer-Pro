@@ -44,7 +44,7 @@ async function prepareProductPng(sourceFilePath: string, maxSide: number): Promi
   }
   return sharp(sourceFilePath)
     .rotate()
-    .resize(maxSide, maxSide, { fit: "inside", withoutEnlargement: false })
+    .resize(maxSide, maxSide, { fit: "inside", withoutEnlargement: true })
     .png()
     .toBuffer();
 }
