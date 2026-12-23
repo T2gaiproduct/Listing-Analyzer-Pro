@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useUser } from "@clerk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -339,7 +339,7 @@ function ProductActions({
     : "w-7 h-7";
 
   return (
-    <div className={cn("flex items-center gap-1", compact ? "flex-wrap" : "justify-end")}>
+    <div className={cn("flex items-center justify-end gap-0.5", compact && "flex-wrap gap-1")}>
       <Tooltip>
         <TooltipTrigger asChild>
           <button
@@ -455,6 +455,7 @@ export default function ProductsPage() {
   const [addProductDrawerOpen, setAddProductDrawerOpen] = useState(false);
   const [addProductWorkspacePickerOpen, setAddProductWorkspacePickerOpen] = useState(false);
   const { trigger: triggerDeleteDialog, dialog: deleteDialog } = useActionDialog();
+  const desktopTableScrollRef = useRef<HTMLDivElement>(null);
 
   const canShowAddProduct =
     (!showAccountProducts && !!featureWorkspaceId)
@@ -682,6 +683,12 @@ export default function ProductsPage() {
     if (typeFilters.size === 0) return products;
     return products.filter((p) => typeFilters.has(productTypeLabel(p)));
   }, [products, typeFilters]);
+
+  useEffect(() => {
+    const el = desktopTableScrollRef.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+  }, [filtered]);
 
   const activeFilterSummary = useMemo(() => {
     if (typeFilters.size === 0) return "";
@@ -999,14 +1006,25 @@ export default function ProductsPage() {
       {/* Desktop table */}
       <div className="hidden md:block min-w-0 rounded-xl border border-border bg-card shadow-sm overflow-hidden">
         <div
-          className="table-vertical-scroll min-w-0 max-h-[min(72vh,40rem)] overflow-y-auto overflow-x-hidden overscroll-y-contain"
+          ref={desktopTableScrollRef}
+          className="table-vertical-scroll min-w-0 max-h-[min(72vh,40rem)] overscroll-y-contain"
           role="region"
           aria-label="Product list"
           tabIndex={0}
         >
-          <table className="w-full min-w-0 text-left border-collapse">
-            <thead className="sticky top-0 z-10">
-              <tr className="border-b border-border bg-muted/80">
+          <table className="product-explorer-table w-full table-fixed border-collapse text-left">
+            <colgroup>
+              <col className="w-10" />
+              <col />
+              <col className="w-[5.5rem]" />
+              <col className="w-[6.5rem]" />
+              <col className="w-[6rem]" />
+              <col className="w-[5rem]" />
+              <col className="w-[4.5rem]" />
+              <col className="w-[11rem]" />
+            </colgroup>
+            <thead>
+              <tr>
                 <th className="w-10 px-3 py-2.5">
                   <div className="flex items-center gap-2">
                     <Checkbox
@@ -1022,13 +1040,13 @@ export default function ProductsPage() {
                     )}
                   </div>
                 </th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Product</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Audit Score</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">SKU</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Channels</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Price</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Stock</th>
-                <th className="sticky right-0 z-20 px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground text-right whitespace-nowrap min-w-[9.5rem] bg-muted/95 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.12)]">
+                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide">Product</th>
+                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide">Audit Score</th>
+                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide">SKU</th>
+                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide">Channels</th>
+                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide">Price</th>
+                <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide">Stock</th>
+                <th className="px-2 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-right">
                   Actions
                 </th>
               </tr>
@@ -1056,7 +1074,7 @@ export default function ProductsPage() {
                         navigate(viewUrl);
                       }
                     }}
-                    className="group border-b border-border/60 last:border-0 hover:bg-muted/60 transition-colors cursor-pointer"
+                    className="border-b border-border/60 last:border-0 transition-colors cursor-pointer"
                   >
                     <td
                       className="px-3 py-2.5 align-middle"
@@ -1072,7 +1090,7 @@ export default function ProductsPage() {
                     <td className="px-3 py-2.5 align-middle">
                       <div className="flex items-center gap-2 min-w-0">
                         <ProductThumb imageUrl={product.imageUrl} name={product.name} />
-                        <span className="text-xs font-medium text-foreground truncate max-w-[200px]">
+                        <span className="text-xs font-medium text-foreground truncate min-w-0">
                           {product.name}
                         </span>
                       </div>
@@ -1088,7 +1106,9 @@ export default function ProductsPage() {
                       </span>
                     </td>
                     <td className="px-3 py-2.5 align-middle">
-                      <span className="text-[11px] font-mono text-muted-foreground">{product.sku}</span>
+                      <span className="block text-[11px] font-mono text-muted-foreground truncate" title={product.sku}>
+                        {product.sku}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5 align-middle">
                       <ChannelTags channels={product.channels} />
@@ -1104,7 +1124,7 @@ export default function ProductsPage() {
                       </span>
                     </td>
                     <td
-                      className="sticky right-0 z-[1] px-3 py-2.5 align-middle whitespace-nowrap min-w-[9.5rem] bg-card group-hover:bg-muted/60 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]"
+                      className="px-1.5 py-2.5 align-middle"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <ProductActions
