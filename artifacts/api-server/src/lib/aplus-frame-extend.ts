@@ -4,17 +4,23 @@ import path from "node:path";
 import sharp from "sharp";
 import { generateImageWithReferenceProxy } from "./openai-image.js";
 import {
+  aplusExportSupersampleScale,
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
   openAiSizeForAplusDims,
+  openAiSizeToPixels,
   resolveAplusExportSize,
   type AplusExportSize,
 } from "./aplus-image-size.js";
 
 /** Mild sharpen after downscale — improves text/icons without heavy halos. */
-export async function applyAplusOutputSharpening(buffer: Buffer): Promise<Buffer> {
+export async function applyAplusOutputSharpening(
+  buffer: Buffer,
+  options?: { strong?: boolean },
+): Promise<Buffer> {
+  const sigma = options?.strong ? 0.9 : 0.75;
   return sharp(buffer)
-    .sharpen({ sigma: 0.65, m1: 0.75, m2: 0.35 })
+    .sharpen({ sigma, m1: 1.0, m2: 0.4 })
     .png({ compressionLevel: 6, adaptiveFiltering: true })
     .toBuffer();
 }
@@ -33,8 +39,20 @@ const SIDE_EXTEND_PROMPT = [
 
 /** Scale art to fit inside exact module pixels (contain); pads with sampled edge color. */
 export async function containFitAplusToExactSize(buffer: Buffer, target: AplusExportSize): Promise<Buffer> {
-  const padded = await buildAplusExtendCanvas(buffer, target);
-  return applyAplusOutputSharpening(padded);
+  const supersample = aplusExportSupersampleScale(target);
+  const workTarget =
+    supersample > 1
+      ? { width: target.width * supersample, height: target.height * supersample }
+      : target;
+
+  let padded = await buildAplusExtendCanvas(buffer, workTarget);
+  if (supersample > 1) {
+    padded = await sharp(padded)
+      .resize(target.width, target.height, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer();
+  }
+  return applyAplusOutputSharpening(padded, { strong: supersample > 1 });
 }
 
 /** Fit buffer to exact module pixels without cropping the generated layout. */
@@ -50,13 +68,14 @@ async function aiExtendAplusFrame(
   target: AplusExportSize,
   options?: { quality?: "high" | "standard" },
 ): Promise<Buffer> {
-  const canvas = await buildAplusExtendCanvas(source, target);
+  const openAiSize = openAiSizeForAplusDims(target.width, target.height);
+  // Extend at full OpenAI resolution — never pre-shrink to Amazon export pixels (that caused heavy blur).
+  const extendCanvas = openAiSizeToPixels(openAiSize);
+  const canvas = await buildAplusExtendCanvas(source, extendCanvas);
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "aplus-extend-"));
   const tmpFile = path.join(tmpDir, "canvas.png");
   try {
     await fs.promises.writeFile(tmpFile, canvas);
-    // Match OpenAI canvas to the Amazon module aspect (portrait for Comparison Chart, etc.)
-    const openAiSize = openAiSizeForAplusDims(target.width, target.height);
     const extended = await generateImageWithReferenceProxy(
       SIDE_EXTEND_PROMPT,
       tmpFile,
