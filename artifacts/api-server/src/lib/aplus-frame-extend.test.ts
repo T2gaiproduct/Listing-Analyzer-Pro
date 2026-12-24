@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { aplusNeedsFrameExtend, buildAplusExtendCanvas } from "./aplus-image-size.js";
+import {
+  aplusExportSupersampleScale,
+  aplusNeedsFrameExtend,
+  buildAplusExtendCanvas,
+} from "./aplus-image-size.js";
 import { finalizeAplusModuleBuffer, fitAplusBufferToExactSize } from "./aplus-frame-extend.js";
 import { aplusCanCoverCropDownscale } from "./aplus-image-size.js";
 

@@ -8,7 +8,24 @@ const APLUS_SAFE_MARGIN_PROMPT =
   "Keep all text, product packaging, icons, and logos fully visible with safe margins inside the frame; nothing cropped or clipped at any edge. Do not zoom into a tiny product detail. Render with crisp sharp detail: legible typography, clean product edges, no motion blur or soft focus.";
 
 /** Modules at or below this longest edge use 2× supersampled downscale before exact export. */
-export const APLUS_SUPER_SAMPLE_MAX_SIDE = 500;
+/** Standard (970) and Premium (1464) banner longest edges qualify for 2× export supersampling. */
+export const APLUS_SUPER_SAMPLE_MAX_SIDE = 1464;
+
+/** 2× internal canvas before final downscale to Amazon module pixels (crisper text/edges). */
+export function aplusExportSupersampleScale(target: AplusExportSize): number {
+  const maxSide = Math.max(target.width, target.height);
+  return maxSide <= APLUS_SUPER_SAMPLE_MAX_SIDE ? 2 : 1;
+}
+
+export function openAiSizeToPixels(
+  size: "1792x1024" | "1024x1024" | "1024x1792",
+): AplusExportSize {
+  const [w, h] = size.split("x").map((n) => Number.parseInt(n, 10));
+  return {
+    width: Number.isFinite(w) && w > 0 ? w : 1024,
+    height: Number.isFinite(h) && h > 0 ? h : 1024,
+  };
+}
 
 const APLUS_EDGE_TO_EDGE_PROMPT =
   "Compose the full module layout inside the target aspect ratio so every element fits without cropping: product, headline, icons, and callouts must all stay fully visible with safe margins. Use a balanced horizontal layout for wide modules; do not zoom in or clip text, logos, or packaging at any edge.";
