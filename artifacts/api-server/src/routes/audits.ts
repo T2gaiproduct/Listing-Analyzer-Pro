@@ -2427,4 +2427,58 @@ router.post("/audits/:id/aplus/:moduleId/edit", requireAuth, resolveTeamAndWorks
   }
 });
 
+router.post(
+  "/audits/:id/aplus/:moduleId/restore",
+  requireAuth,
+  resolveTeamAndWorkspace,
+  requireWorkspaceActionAny(["audits", "build_brand", "graphics"], "edit"),
+  async (req, res): Promise<void> => {
+    const id = parseInt(String(req.params.id ?? ""));
+    const moduleId = String(req.params.moduleId ?? "") as AplusModule["id"];
+    const body = req.body as { versionUrl?: string };
+    const versionUrl = typeof body.versionUrl === "string" ? body.versionUrl.trim() : "";
+
+    if (isNaN(id) || !(await isEnabledAplusModuleSlug(moduleId)) || !versionUrl) {
+      res.status(400).json({ error: "Invalid parameters" });
+      return;
+    }
+
+    const audit = await loadScopedAudit(req, id, "write");
+    if (!audit) {
+      res.status(404).json({ error: "Audit not found" });
+      return;
+    }
+
+    const aplus = readLegacyGeneratedImages(audit).aplus;
+    const existing = aplus?.modules?.find((m) => m.id === moduleId);
+    if (!existing) {
+      res.status(404).json({ error: "A+ module not found" });
+      return;
+    }
+
+    const normalized = normalizeAplusModule(existing);
+    const allowed =
+      normalized.imageUrl === versionUrl
+      || (normalized.versions ?? []).some((v) => v.url === versionUrl);
+    if (!allowed) {
+      res.status(400).json({ error: "That version is not in this module history" });
+      return;
+    }
+
+    if (normalized.imageUrl === versionUrl) {
+      res.json(normalized);
+      return;
+    }
+
+    const updated = normalizeAplusModule({ ...normalized, imageUrl: versionUrl });
+    const saved = await replaceAplusModule(id, moduleId, updated);
+    if (!saved) {
+      res.status(404).json({ error: "Failed to restore module version" });
+      return;
+    }
+
+    res.json(normalizeAplusModule(saved));
+  },
+);
+
 export default router;

@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, Loader2, Maximize2, Sparkles, Wand2, X } from "lucide-react";
+import { Check, Loader2, Sparkles, Wand2, X } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { ProtectedAppImage } from "@/components/protected-app-image";
-import { downloadAppImage } from "@/lib/download-app-image";
 import { resolveAppImageUrl } from "@/lib/protected-app-image";
 import { getGetAuditQueryKey, useGetAudit } from "@workspace/api-client-react";
 import { AplusModuleGallery, type AplusModuleItem } from "@/components/aplus-module-gallery";
@@ -497,15 +495,6 @@ export function AplusContentWizard({
     [aplusModules],
   );
 
-  const handleDownloadAllAplus = () => {
-    aplusModules.forEach((module, index) => {
-      setTimeout(
-        () => void downloadAppImage(module.imageUrl, `aplus-${module.id}.png`),
-        index * 300,
-      );
-    });
-  };
-
   const aplusGenerateProgress = aplusProgress.total > 0
     ? Math.min(95, (aplusProgress.done / aplusProgress.total) * 100)
     : 15;
@@ -820,58 +809,19 @@ export function AplusContentWizard({
         </div>
 
         {aplusModules.length > 0 && (
-          <div className="space-y-3 pt-4 border-t border-slate-100">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                Generated A+ content ({aplusModules.length})
-              </p>
-              {aplusModules.length > 0 && (
-                <Button variant="outline" size="sm" className="h-7 text-[10px] gap-1" onClick={handleDownloadAllAplus}>
-                  <Download className="w-3 h-3" />
-                  Download all
-                </Button>
-              )}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {aplusModules.map((module) => (
-                <div key={module.id} className="group relative rounded-lg border overflow-hidden bg-white">
-                  <button
-                    type="button"
-                    className="w-full relative overflow-hidden bg-slate-100 block cursor-zoom-in"
-                    style={{
-                      aspectRatio:
-                        module.imageWidth && module.imageHeight
-                          ? `${module.imageWidth} / ${module.imageHeight}`
-                          : (module.aspectRatio ?? "970:300").replace(":", " / "),
-                    }}
-                    onClick={() => setFullscreenUrl(module.imageUrl)}
-                    aria-label={`View ${module.title} full screen`}
-                  >
-                    <ProtectedAppImage
-                      src={module.imageUrl}
-                      alt={module.title}
-                      className="w-full h-full object-contain"
-                    />
-                    <div className="absolute inset-0 bg-black/55 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 pointer-events-none">
-                      <span className="p-2 rounded-full bg-white/90 text-slate-800 shadow-sm">
-                        <Maximize2 className="h-4 w-4" />
-                      </span>
-                    </div>
-                  </button>
-                  <div className="flex items-center justify-between gap-2 px-2 py-1.5 border-t border-slate-100 bg-slate-50/80">
-                    <p className="text-[10px] font-medium text-slate-600 truncate">{module.title}</p>
-                    <button
-                      type="button"
-                      title="Download"
-                      className="p-1.5 rounded-md hover:bg-white text-slate-600 shrink-0"
-                      onClick={() => void downloadAppImage(module.imageUrl, `aplus-${module.id}.png`)}
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="pt-4 border-t border-slate-100">
+            <AplusModuleGallery
+              auditId={auditId}
+              modules={aplusModules}
+              layout="grid"
+              compact
+              showDownloadAll
+              onLightbox={(url) => setFullscreenUrl(url)}
+              onModulesUpdate={(updated) => {
+                setAplusModules(updated);
+                void queryClient.invalidateQueries({ queryKey: getGetAuditQueryKey(auditId) });
+              }}
+            />
           </div>
         )}
 
