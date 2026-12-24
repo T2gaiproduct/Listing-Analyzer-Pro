@@ -3476,7 +3476,6 @@ export default function AuditWorkflow() {
                   <span className="px-4 py-1.5 rounded-full bg-orange-100 text-orange-600 font-semibold text-sm">
                     {selectedImageTypes.length} selected
                   </span>
-                  <span className="text-base text-muted-foreground">~{selectedImageTypes.length * 30}s total</span>
                 </div>
               )}
 
@@ -3830,7 +3829,7 @@ export default function AuditWorkflow() {
                       style={{ width: `${aplusProgress.total > 0 ? (aplusProgress.done / aplusProgress.total) * 100 : 0}%` }}
                     />
                   </div>
-                  <p className="text-xs text-muted-foreground">This can take a few minutes. Keep this page open while images finish.</p>
+                  <p className="text-xs text-muted-foreground">Keep this page open while images finish.</p>
                 </div>
               )}
 

@@ -49,7 +49,6 @@ export type ImageGenerationProgressPanelProps = {
   progressPercent: number;
   generatedCount?: number;
   totalImages?: number;
-  etaSeconds?: number;
   embedded?: boolean;
   className?: string;
 };
@@ -60,7 +59,6 @@ export function ImageGenerationProgressPanel({
   progressPercent,
   generatedCount: _generatedCount,
   totalImages: _totalImages,
-  etaSeconds: _etaSeconds = 0,
   embedded = false,
   className,
 }: ImageGenerationProgressPanelProps) {

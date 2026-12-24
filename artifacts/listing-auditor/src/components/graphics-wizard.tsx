@@ -123,9 +123,6 @@ function fetchProjectForAudit(auditId: number): Promise<WizardProject | null> {
     });
 }
 
-const IMAGE_GENERATION_SEC = 22;
-const MAX_CONCURRENT = 4;
-
 const TYPE_LABELS: Record<ImageRecord["type"], string> = {
   lifestyle: "Lifestyle",
   feature: "Infographic",
@@ -258,7 +255,6 @@ export function GraphicsWizard({
   }, [auditId, projectId, queryClient]);
 
   const [progress, setProgress] = useState(0);
-  const [etaSeconds, setEtaSeconds] = useState(0);
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [editRecord, setEditRecord] = useState<ImageRecord | null>(null);
   const [editPrompt, setEditPrompt] = useState("");
@@ -271,7 +267,6 @@ export function GraphicsWizard({
   const [moreImageTypes, setMoreImageTypes] = useState<string[]>([]);
   const [moreImageTypePromptConfigs, setMoreImageTypePromptConfigs] = useState<Record<string, ImageTypePromptConfig>>({});
   const [moreCustomizeTypeId, setMoreCustomizeTypeId] = useState<string | null>(null);
-  const [moreEtaSeconds, setMoreEtaSeconds] = useState(0);
   const [moreProgress, setMoreProgress] = useState(0);
 
   const getImageTypeConfig = useCallback((typeId: string): ImageTypePromptConfig => ({
@@ -379,7 +374,6 @@ export function GraphicsWizard({
       generationInFlightRef.current = false;
       setIsGenerating(false);
       setProgress(100);
-      setEtaSeconds(0);
       if (!creditsRefreshedRef.current) {
         creditsRefreshedRef.current = true;
         refreshCreditBalances(queryClient);
@@ -424,9 +418,6 @@ export function GraphicsWizard({
     }
     const realProgress = totalImages > 0 ? (project.generatedCount / totalImages) * 100 : 0;
     setProgress(realProgress);
-    const remaining = totalImages - project.generatedCount;
-    const eta = Math.ceil((remaining / MAX_CONCURRENT) * IMAGE_GENERATION_SEC);
-    setEtaSeconds(eta);
   }, [auditId, createOnly, project, totalImages, queryClient, refetchProject]);
 
   useEffect(() => {
@@ -895,7 +886,6 @@ export function GraphicsWizard({
         progressPercent={progress}
         generatedCount={project?.generatedCount}
         totalImages={totalImages}
-        etaSeconds={etaSeconds}
         className={embedded ? undefined : "min-h-[40vh]"}
       />
     );
@@ -1034,7 +1024,6 @@ export function GraphicsWizard({
                     <span className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-700 font-semibold text-xs">
                       {moreImageTypes.length} selected
                     </span>
-                    <span className="text-slate-400">~{moreImageTypes.length * 30}s total</span>
                   </div>
                 )}
 
@@ -1373,7 +1362,6 @@ export function GraphicsWizard({
               <span className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-700 font-semibold text-xs">
                 {selectedImageTypes.length} selected
               </span>
-              <span className="text-slate-400">~{selectedImageTypes.length * 30}s total</span>
             </div>
           )}
 
