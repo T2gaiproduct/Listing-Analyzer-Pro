@@ -4,12 +4,14 @@ import path from "node:path";
 import sharp from "sharp";
 import { generateImageWithReferenceProxy } from "./openai-image.js";
 import {
+  aplusCanCoverCropDownscale,
   aplusExportSupersampleScale,
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
   openAiSizeForAplusDims,
   openAiSizeToPixels,
   resolveAplusExportSize,
+  steppedLanczosDownscaleToExact,
   type AplusExportSize,
 } from "./aplus-image-size.js";
 
@@ -39,7 +41,10 @@ const SIDE_EXTEND_PROMPT = [
 
 /** Scale art to fit inside exact module pixels (contain); pads with sampled edge color. */
 export async function containFitAplusToExactSize(buffer: Buffer, target: AplusExportSize): Promise<Buffer> {
-  const supersample = aplusExportSupersampleScale(target);
+  const meta = await sharp(buffer).metadata();
+  const sw = meta.width ?? target.width;
+  const sh = meta.height ?? target.height;
+  const supersample = aplusExportSupersampleScale(target, sw, sh);
   const workTarget =
     supersample > 1
       ? { width: target.width * supersample, height: target.height * supersample }
@@ -47,10 +52,7 @@ export async function containFitAplusToExactSize(buffer: Buffer, target: AplusEx
 
   let padded = await buildAplusExtendCanvas(buffer, workTarget);
   if (supersample > 1) {
-    padded = await sharp(padded)
-      .resize(target.width, target.height, { fit: "fill", kernel: sharp.kernel.lanczos3 })
-      .png()
-      .toBuffer();
+    padded = await steppedLanczosDownscaleToExact(padded, target);
   }
   return applyAplusOutputSharpening(padded, { strong: supersample > 1 });
 }
@@ -105,6 +107,11 @@ export async function finalizeAplusModuleBuffer(
   const sh = meta.height ?? target.height;
 
   if (!aplusNeedsFrameExtend(sw, sh, target, ASPECT_MATCH_THRESHOLD)) {
+    const maxT = Math.max(target.width, target.height);
+    if (maxT <= 500 && aplusCanCoverCropDownscale(sw, sh, target)) {
+      const stepped = await steppedLanczosDownscaleToExact(buffer, target);
+      return applyAplusOutputSharpening(stepped, { strong: true });
+    }
     return containFitAplusToExactSize(buffer, target);
   }
 

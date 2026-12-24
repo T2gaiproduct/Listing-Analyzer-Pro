@@ -8,6 +8,14 @@ import {
 import { finalizeAplusModuleBuffer, fitAplusBufferToExactSize } from "./aplus-frame-extend.js";
 import { aplusCanCoverCropDownscale } from "./aplus-image-size.js";
 
+function testSupersampleScale(): void {
+  assert.equal(aplusExportSupersampleScale({ width: 970, height: 300 }, 1792, 1024), 2);
+  assert.equal(aplusExportSupersampleScale({ width: 300, height: 300 }, 1024, 1024), 3);
+  assert.equal(aplusExportSupersampleScale({ width: 2000, height: 800 }, 2048, 1024), 1);
+}
+
+testSupersampleScale();
+
 async function testNeedsExtendForStandardWide(): Promise<void> {
   // Standard Hero / overlay banners 970×300 (~3.23:1) vs OpenAI landscape (~1.5:1)
   assert.equal(aplusNeedsFrameExtend(1536, 1024, { width: 970, height: 300 }), true);

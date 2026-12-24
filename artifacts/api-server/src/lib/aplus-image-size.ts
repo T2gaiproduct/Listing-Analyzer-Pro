@@ -5,16 +5,63 @@ export const APLUS_MODULE_WIDTH = 970;
 export const APLUS_MODULE_HEIGHT = 300;
 
 const APLUS_SAFE_MARGIN_PROMPT =
-  "Keep all text, product packaging, icons, and logos fully visible with safe margins inside the frame; nothing cropped or clipped at any edge. Do not zoom into a tiny product detail. Render with crisp sharp detail: legible typography, clean product edges, no motion blur or soft focus.";
+  "Keep all text, product packaging, icons, and logos fully visible with safe margins inside the frame; nothing cropped or clipped at any edge. Do not zoom into a tiny product detail. Render with pixel-crisp sharp detail: razor-legible typography, hard clean edges on text and icons, no motion blur, no soft focus, no fuzzy anti-aliased small type.";
 
 /** Modules at or below this longest edge use 2× supersampled downscale before exact export. */
 /** Standard (970) and Premium (1464) banner longest edges qualify for 2× export supersampling. */
 export const APLUS_SUPER_SAMPLE_MAX_SIDE = 1464;
 
-/** 2× internal canvas before final downscale to Amazon module pixels (crisper text/edges). */
-export function aplusExportSupersampleScale(target: AplusExportSize): number {
-  const maxSide = Math.max(target.width, target.height);
-  return maxSide <= APLUS_SUPER_SAMPLE_MAX_SIDE ? 2 : 1;
+/**
+ * Work-canvas multiplier before final downscale (never upscales source beyond native pixels).
+ * Small Amazon tiles (300×300, 400×400) need more steps because AI art is ~1024px.
+ */
+export function aplusExportSupersampleScale(
+  target: AplusExportSize,
+  sourceWidth?: number,
+  sourceHeight?: number,
+): number {
+  const maxT = Math.max(target.width, target.height);
+  const maxS = Math.max(sourceWidth ?? 0, sourceHeight ?? 0);
+  if (maxS > 0 && maxS <= maxT) return 1;
+
+  const downscaleRatio = maxS > 0 ? maxS / maxT : 2;
+  const fromRatio = Math.min(4, Math.max(1, Math.floor(downscaleRatio)));
+
+  if (maxT <= 400) return Math.max(fromRatio, 3);
+  if (maxT <= APLUS_SUPER_SAMPLE_MAX_SIDE) return Math.max(fromRatio, 2);
+  return 1;
+}
+
+/** Halving-chain Lanczos downscale — crisper than a single large ratio step (e.g. 1024→300). */
+export async function steppedLanczosDownscaleToExact(
+  buffer: Buffer,
+  target: AplusExportSize,
+): Promise<Buffer> {
+  const meta = await sharp(buffer).metadata();
+  let cw = meta.width ?? target.width;
+  let ch = meta.height ?? target.height;
+  const { width: tw, height: th } = target;
+  let current = buffer;
+
+  while (Math.max(cw / tw, ch / th) > 1.75) {
+    cw = Math.max(tw, Math.round(cw / 2));
+    ch = Math.max(th, Math.round(ch / 2));
+    current = await sharp(current)
+      .resize(cw, ch, { fit: "inside", kernel: sharp.kernel.lanczos3 })
+      .png()
+      .toBuffer();
+    const m2 = await sharp(current).metadata();
+    cw = m2.width ?? cw;
+    ch = m2.height ?? ch;
+  }
+
+  return sharp(current)
+    .resize(tw, th, {
+      fit: "fill",
+      kernel: sharp.kernel.lanczos3,
+    })
+    .png()
+    .toBuffer();
 }
 
 export function openAiSizeToPixels(
