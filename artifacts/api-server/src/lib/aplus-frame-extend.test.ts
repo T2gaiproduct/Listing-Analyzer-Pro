@@ -125,17 +125,44 @@ async function testSmallSquareModuleExportsExactPixels(): Promise<void> {
   assert.equal(meta.height, 300);
 }
 
-async function testLandscapeDownscaleUsesCoverNotExtend(): Promise<void> {
+async function testWideBannerFinalizeUsesContainNotCrop(): Promise<void> {
   assert.equal(aplusCanCoverCropDownscale(1536, 1024, { width: 970, height: 300 }), true);
+  const w = 1536;
+  const h = 1024;
+  const top = await sharp({
+    create: { width: w, height: 120, channels: 3, background: { r: 240, g: 40, b: 40 } },
+  }).png().toBuffer();
+  const mid = await sharp({
+    create: { width: w, height: h - 240, channels: 3, background: { r: 40, g: 200, b: 80 } },
+  }).png().toBuffer();
+  const bot = await sharp({
+    create: { width: w, height: 120, channels: 3, background: { r: 40, g: 80, b: 240 } },
+  }).png().toBuffer();
   const src = await sharp({
-    create: { width: 1536, height: 1024, channels: 3, background: { r: 100, g: 150, b: 200 } },
+    create: { width: w, height: h, channels: 3, background: { r: 0, g: 0, b: 0 } },
   })
+    .composite([
+      { input: top, top: 0, left: 0 },
+      { input: mid, top: 120, left: 0 },
+      { input: bot, top: h - 120, left: 0 },
+    ])
     .png()
     .toBuffer();
+
   const out = await finalizeAplusModuleBuffer(src, { width: 970, height: 300 });
   const meta = await sharp(out).metadata();
   assert.equal(meta.width, 970);
   assert.equal(meta.height, 300);
+
+  const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+  const sample = (x: number, y: number) => {
+    const i = (y * info.width + x) * info.channels;
+    return [data[i]!, data[i + 1]!, data[i + 2]!];
+  };
+  const topPx = sample(485, 8);
+  const midPx = sample(485, 150);
+  assert.ok(topPx[0]! > topPx[1]! && topPx[0]! > topPx[2]!, "wide banner finalize keeps top band (contain)");
+  assert.ok(midPx[1]! > midPx[0]! && midPx[1]! > midPx[2]!, "wide banner finalize keeps mid band (contain)");
 }
 
 await testNeedsExtendForStandardWide();
@@ -143,5 +170,5 @@ await testStandardBannerKeepsTopBottom();
 await testCanvasNoBlurForComparisonColumn();
 await testComparisonColumnPadsAreNotMirrored();
 await testSmallSquareModuleExportsExactPixels();
-await testLandscapeDownscaleUsesCoverNotExtend();
+await testWideBannerFinalizeUsesContainNotCrop();
 console.log("aplus-frame-extend: standard + premium frame checks ok");

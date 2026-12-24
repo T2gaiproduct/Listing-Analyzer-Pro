@@ -11,7 +11,7 @@ const APLUS_SAFE_MARGIN_PROMPT =
 export const APLUS_SUPER_SAMPLE_MAX_SIDE = 500;
 
 const APLUS_EDGE_TO_EDGE_PROMPT =
-  "Compose as one ultra-wide shallow horizontal band matching the target proportions. Spread product, headline, icons, and callouts across the width in a single readable row. Keep the full product and all typography legible—never cut off the top or bottom of the product, headline, or callout text.";
+  "Compose the full module layout inside the target aspect ratio so every element fits without cropping: product, headline, icons, and callouts must all stay fully visible with safe margins. Use a balanced horizontal layout for wide modules; do not zoom in or clip text, logos, or packaging at any edge.";
 
 /** Re-export for module prompts (generation + resize pipeline). */
 export { APLUS_SAFE_MARGIN_PROMPT, APLUS_EDGE_TO_EDGE_PROMPT };

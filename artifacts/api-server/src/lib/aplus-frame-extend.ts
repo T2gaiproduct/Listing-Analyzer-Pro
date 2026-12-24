@@ -4,16 +4,12 @@ import path from "node:path";
 import sharp from "sharp";
 import { generateImageWithReferenceProxy } from "./openai-image.js";
 import {
-  APLUS_SUPER_SAMPLE_MAX_SIDE,
-  aplusCanCoverCropDownscale,
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
   openAiSizeForAplusDims,
   resolveAplusExportSize,
   type AplusExportSize,
 } from "./aplus-image-size.js";
-
-const LANCZOS = sharp.kernel.lanczos3;
 
 /** Mild sharpen after downscale — improves text/icons without heavy halos. */
 export async function applyAplusOutputSharpening(buffer: Buffer): Promise<Buffer> {
@@ -23,7 +19,7 @@ export async function applyAplusOutputSharpening(buffer: Buffer): Promise<Buffer
     .toBuffer();
 }
 
-/** After AI extend, treat ratios within this as matched (allow mild cover). */
+/** Aspect gap above this triggers AI margin extension before contain export. */
 const ASPECT_MATCH_THRESHOLD = 1.06;
 
 const SIDE_EXTEND_PROMPT = [
@@ -35,53 +31,18 @@ const SIDE_EXTEND_PROMPT = [
   "Final image must be a clear, full-bleed module filling the entire frame edge-to-edge with upright content only.",
 ].join(" ");
 
-export async function coverCropAplusToExactSize(buffer: Buffer, target: AplusExportSize): Promise<Buffer> {
-  const maxTargetSide = Math.max(target.width, target.height);
-  let working = buffer;
-
-  if (maxTargetSide <= APLUS_SUPER_SAMPLE_MAX_SIDE) {
-    working = await sharp(buffer)
-      .resize(target.width * 2, target.height * 2, {
-        fit: "cover",
-        position: "centre",
-        kernel: LANCZOS,
-      })
-      .png()
-      .toBuffer();
-  }
-
-  const resized = await sharp(working)
-    .resize(target.width, target.height, {
-      fit: "cover",
-      position: "centre",
-      kernel: LANCZOS,
-    })
-    .png()
-    .toBuffer();
-
-  return applyAplusOutputSharpening(resized);
+/** Scale art to fit inside exact module pixels (contain); pads with sampled edge color. */
+export async function containFitAplusToExactSize(buffer: Buffer, target: AplusExportSize): Promise<Buffer> {
+  const padded = await buildAplusExtendCanvas(buffer, target);
+  return applyAplusOutputSharpening(padded);
 }
 
-/** Fit buffer to exact module pixels; downscale cover-crop when possible. */
+/** Fit buffer to exact module pixels without cropping the generated layout. */
 export async function fitAplusBufferToExactSize(
   buffer: Buffer,
   target: AplusExportSize,
 ): Promise<Buffer> {
-  const meta = await sharp(buffer).metadata();
-  const sw = meta.width ?? target.width;
-  const sh = meta.height ?? target.height;
-
-  if (aplusCanCoverCropDownscale(sw, sh, target)) {
-    return coverCropAplusToExactSize(buffer, target);
-  }
-
-  if (!aplusNeedsFrameExtend(sw, sh, target, ASPECT_MATCH_THRESHOLD)) {
-    return coverCropAplusToExactSize(buffer, target);
-  }
-
-  // Keep full subject visible; solid edge-color pads instead of blur/crop/mirror.
-  const padded = await buildAplusExtendCanvas(buffer, target);
-  return applyAplusOutputSharpening(padded);
+  return containFitAplusToExactSize(buffer, target);
 }
 
 async function aiExtendAplusFrame(
@@ -110,10 +71,9 @@ async function aiExtendAplusFrame(
 
 /**
  * Finalize A+ art (Standard / Premium / Brand Story) to Amazon module pixels:
- * - Large enough AI canvas → single downscale cover-crop (fast, sharp)
- * - Near-matching aspect → cover-fit
- * - Small source / aspect gap → AI edge extension, then exact fit
- * - AI failure → edge-color padded canvas (no blur, no mirrored logos)
+ * - Default: contain (full layout visible) on exact module size + light sharpen
+ * - Large aspect gap → AI paints margin bands, then contain
+ * - AI failure → edge-color padded contain canvas (no crop, no mirrored logos)
  */
 export async function finalizeAplusModuleBuffer(
   buffer: Buffer,
@@ -125,17 +85,13 @@ export async function finalizeAplusModuleBuffer(
   const sw = meta.width ?? target.width;
   const sh = meta.height ?? target.height;
 
-  if (aplusCanCoverCropDownscale(sw, sh, target)) {
-    return coverCropAplusToExactSize(buffer, target);
-  }
-
-  if (!aplusNeedsFrameExtend(sw, sh, target)) {
-    return fitAplusBufferToExactSize(buffer, target);
+  if (!aplusNeedsFrameExtend(sw, sh, target, ASPECT_MATCH_THRESHOLD)) {
+    return containFitAplusToExactSize(buffer, target);
   }
 
   try {
     return await aiExtendAplusFrame(buffer, target, options);
   } catch {
-    return buildAplusExtendCanvas(buffer, target);
+    return containFitAplusToExactSize(buffer, target);
   }
 }
