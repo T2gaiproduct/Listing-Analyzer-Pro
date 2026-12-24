@@ -53,6 +53,27 @@ function moduleAspectStyle(module: AplusModuleItem): { aspectRatio: string } {
   return { aspectRatio: raw };
 }
 
+/** Cap preview at Amazon export pixels so the UI does not upscale 300×300 / 400×400 files (looks blurry). */
+function modulePreviewFrameStyle(module: AplusModuleItem, compact: boolean): React.CSSProperties {
+  const style = moduleAspectStyle(module);
+  if (compact || !module.imageWidth || !module.imageHeight) {
+    return style;
+  }
+  return {
+    ...style,
+    width: "100%",
+    maxWidth: `${module.imageWidth}px`,
+    marginInline: "auto",
+  };
+}
+
+function moduleExportSizeLabel(module: AplusModuleItem): string | null {
+  if (module.imageWidth && module.imageHeight && module.imageWidth > 0 && module.imageHeight > 0) {
+    return `${module.imageWidth}×${module.imageHeight} px`;
+  }
+  return null;
+}
+
 function ActionBtn({ icon, title, onClick }: { icon: React.ReactNode; title: string; onClick: (e: React.MouseEvent) => void }) {
   return (
     <button
@@ -142,12 +163,12 @@ function AplusImageCard({
     <div className={cardShell}>
       <div
         className="group relative w-full bg-slate-100"
-        style={moduleAspectStyle(normalized)}
+        style={modulePreviewFrameStyle(normalized, compact)}
       >
         <ProtectedAppImage
           src={normalized.imageUrl}
           alt={normalized.title}
-          className="w-full h-full object-contain"
+          className="w-full h-full object-contain [image-rendering:-webkit-optimize-contrast]"
         />
         {isLoading && (
           <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2">
@@ -178,7 +199,9 @@ function AplusImageCard({
           <Badge variant="outline" className={cn("py-0 capitalize shrink-0", compact ? "text-[10px]" : "text-[10px]")}>
             {normalized.title}
           </Badge>
-          <span className={cn("text-slate-400", compact ? "text-[10px]" : "text-xs")}>{normalized.aspectRatio}</span>
+          <span className={cn("text-slate-400", compact ? "text-[10px]" : "text-xs")}>
+            {moduleExportSizeLabel(normalized) ?? normalized.aspectRatio}
+          </span>
         </div>
         {normalized.versions.length > 0 && (
           <span className={cn("text-slate-400 shrink-0", compact ? "text-[10px]" : "text-xs")}>
