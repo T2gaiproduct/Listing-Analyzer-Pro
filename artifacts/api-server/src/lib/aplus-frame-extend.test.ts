@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
+  aplusDeliveryExportSize,
   aplusExportSupersampleScale,
+  aplusExportTargetsForSpec,
   aplusIsNarrowProductColumn,
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
@@ -18,6 +20,14 @@ function testSupersampleScale(): void {
 }
 
 testSupersampleScale();
+
+function testDeliveryExportScale(): void {
+  assert.deepEqual(aplusDeliveryExportSize({ width: 150, height: 300 }), { width: 300, height: 600 });
+  assert.deepEqual(aplusDeliveryExportSize({ width: 970, height: 300 }), { width: 970, height: 300 });
+  assert.deepEqual(aplusExportTargetsForSpec(300, 300).delivery, { width: 600, height: 600 });
+}
+
+testDeliveryExportScale();
 
 async function testNeedsExtendForStandardWide(): Promise<void> {
   // Standard Hero / overlay banners 970×300 (~3.23:1) vs OpenAI landscape (~1.5:1)
@@ -134,10 +144,11 @@ async function testSmallSquareModuleExportsExactPixels(): Promise<void> {
   })
     .png()
     .toBuffer();
-  const out = await finalizeAplusModuleBuffer(src, { width: 300, height: 300 });
+  const { minimum, delivery } = aplusExportTargetsForSpec(300, 300);
+  const out = await finalizeAplusModuleBuffer(src, delivery, { moduleMinimum: minimum });
   const meta = await sharp(out).metadata();
-  assert.equal(meta.width, 300);
-  assert.equal(meta.height, 300);
+  assert.equal(meta.width, 600);
+  assert.equal(meta.height, 600);
 }
 
 async function testWideBannerFinalizeUsesContainNotCrop(): Promise<void> {

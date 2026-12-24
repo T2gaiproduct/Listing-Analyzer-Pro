@@ -100,9 +100,16 @@ async function aiExtendAplusFrame(
 export async function finalizeAplusModuleBuffer(
   buffer: Buffer,
   size?: AplusExportSize | null,
-  options?: { quality?: "high" | "standard" },
+  options?: {
+    quality?: "high" | "standard";
+    /** Amazon minimum module size (e.g. 150×300) when delivery is 2×–4× upscaled. */
+    moduleMinimum?: AplusExportSize | null;
+  },
 ): Promise<Buffer> {
   const target = resolveAplusExportSize(size?.width, size?.height);
+  const moduleMin = options?.moduleMinimum
+    ? resolveAplusExportSize(options.moduleMinimum.width, options.moduleMinimum.height)
+    : target;
   const meta = await sharp(buffer).metadata();
   const sw = meta.width ?? target.width;
   const sh = meta.height ?? target.height;
@@ -113,13 +120,15 @@ export async function finalizeAplusModuleBuffer(
   };
 
   // 150×300 columns: skip AI margin extension (softens labels); stepped downscale only.
-  if (aplusIsNarrowProductColumn(target) && aplusCanCoverCropDownscale(sw, sh, target)) {
+  if (aplusIsNarrowProductColumn(moduleMin) && aplusCanCoverCropDownscale(sw, sh, target)) {
     return steppedExport();
   }
 
   if (!aplusNeedsFrameExtend(sw, sh, target, ASPECT_MATCH_THRESHOLD)) {
     const maxT = Math.max(target.width, target.height);
-    if (maxT <= 500 && aplusCanCoverCropDownscale(sw, sh, target)) {
+    const narrowMinLongest = Math.max(moduleMin.width, moduleMin.height);
+    const steppedThreshold = narrowMinLongest <= 320 ? 1100 : 500;
+    if (maxT <= steppedThreshold && aplusCanCoverCropDownscale(sw, sh, target)) {
       return steppedExport();
     }
     return containFitAplusToExactSize(buffer, target);

@@ -110,6 +110,93 @@ export function resolveAplusExportSize(width?: number | null, height?: number | 
   return { width: w, height: h };
 }
 
+/** Amazon A+ upload limit for module images (RGB). */
+export const APLUS_AMAZON_MAX_FILE_BYTES = 2 * 1024 * 1024;
+
+/** Delivery multiplier vs. Amazon minimum module pixels (same aspect ratio). */
+export const APLUS_DELIVERY_SCALE_MIN = 2;
+export const APLUS_DELIVERY_SCALE_MAX = 4;
+
+/**
+ * Only upscale 2×–4× when the Amazon minimum module is a compact tile.
+ * Standard (970×300) and Premium (1464×600) banners are already full width.
+ */
+export const APLUS_DELIVERY_UPSCALE_MAX_MIN_SIDE = 600;
+
+function aplusDeliveryScaleFromEnv(): number {
+  const raw = process.env.APLUS_EXPORT_SCALE;
+  if (raw) {
+    const n = Number.parseInt(raw, 10);
+    if (Number.isFinite(n)) {
+      return Math.min(APLUS_DELIVERY_SCALE_MAX, Math.max(APLUS_DELIVERY_SCALE_MIN, n));
+    }
+  }
+  return APLUS_DELIVERY_SCALE_MIN;
+}
+
+/**
+ * Final export pixels for disk/upload: 2×–4× the Amazon minimum when the module is a small tile.
+ */
+export function aplusDeliveryExportSize(
+  minimum: AplusExportSize,
+  preferredScale = aplusDeliveryScaleFromEnv(),
+): AplusExportSize {
+  const maxMin = Math.max(minimum.width, minimum.height);
+  if (maxMin > APLUS_DELIVERY_UPSCALE_MAX_MIN_SIDE) {
+    return { ...minimum };
+  }
+  const scale = Math.min(APLUS_DELIVERY_SCALE_MAX, Math.max(APLUS_DELIVERY_SCALE_MIN, preferredScale));
+  return {
+    width: minimum.width * scale,
+    height: minimum.height * scale,
+  };
+}
+
+export function aplusExportTargetsForSpec(imageWidth: number, imageHeight: number): {
+  minimum: AplusExportSize;
+  delivery: AplusExportSize;
+} {
+  const minimum = resolveAplusExportSize(imageWidth, imageHeight);
+  return { minimum, delivery: aplusDeliveryExportSize(minimum) };
+}
+
+/**
+ * RGB PNG at or under Amazon's size cap. Never exports below 2× minimum when delivery is upscaled.
+ */
+export async function ensureAplusRgbPngUnderMaxBytes(
+  buffer: Buffer,
+  context: { minimum: AplusExportSize; delivery: AplusExportSize },
+  maxBytes = APLUS_AMAZON_MAX_FILE_BYTES,
+): Promise<Buffer> {
+  const encode = async (input: Buffer) =>
+    sharp(input)
+      .removeAlpha()
+      .png({ compressionLevel: 9, adaptiveFiltering: true })
+      .toBuffer();
+
+  let out = await encode(buffer);
+  if (out.length <= maxBytes) return out;
+
+  const scaledDelivery = context.delivery.width > context.minimum.width;
+  const meta = await sharp(buffer).metadata();
+  let w = meta.width ?? context.delivery.width;
+  let h = meta.height ?? context.delivery.height;
+  const floorW = scaledDelivery ? context.minimum.width * APLUS_DELIVERY_SCALE_MIN : context.minimum.width;
+  const floorH = scaledDelivery ? context.minimum.height * APLUS_DELIVERY_SCALE_MIN : context.minimum.height;
+
+  while (out.length > maxBytes && w > floorW && h > floorH) {
+    w = Math.max(floorW, Math.round(w * 0.9));
+    h = Math.max(floorH, Math.round(h * 0.9));
+    out = await sharp(buffer)
+      .resize(w, h, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .removeAlpha()
+      .png({ compressionLevel: 9, adaptiveFiltering: true })
+      .toBuffer();
+  }
+
+  return out;
+}
+
 /** Pick an OpenAI image size closest to the Amazon module aspect ratio. */
 export function openAiSizeForAplusDims(width: number, height: number): "1792x1024" | "1024x1024" | "1024x1792" {
   const ratio = width / Math.max(height, 1);
