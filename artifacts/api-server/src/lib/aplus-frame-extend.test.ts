@@ -8,7 +8,7 @@ import {
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
 } from "./aplus-image-size.js";
-import { finalizeAplusModuleBuffer, fitAplusBufferToExactSize } from "./aplus-frame-extend.js";
+import { finalizeAplusModuleBuffer } from "./aplus-frame-extend.js";
 import { aplusCanCoverCropDownscale } from "./aplus-image-size.js";
 
 function testSupersampleScale(): void {
@@ -129,13 +129,81 @@ async function testComparisonColumnPadsAreNotMirrored(): Promise<void> {
   assert.ok(artTop[0]! > 200 && artTop[2]! < 80, "art top band stays red (upright)");
   assert.ok(artBot[2]! > 200 && artBot[0]! < 80, "art bottom band stays blue (upright)");
 
-  // Pad regions above/below art must be solid edge color — NOT a flipped blue/red strip.
+  // Pad regions stretch the nearby edge — never a flipped blue/red strip.
   const padTop = sample(75, 5);
   const padBot = sample(75, 295);
-  // Top pad samples the art's top edge → red-ish solid, never blue (would mean flipped bottom).
-  assert.ok(padTop[0]! > padTop[2]!, "top pad is edge-red, not inverted blue");
-  // Bottom pad samples the art's bottom edge → blue-ish solid, never red (would mean flipped top).
-  assert.ok(padBot[2]! > padBot[0]!, "bottom pad is edge-blue, not inverted red");
+  assert.ok(padTop[0]! > padTop[2]!, "top pad is stretched edge-red, not inverted blue");
+  assert.ok(padBot[2]! > padBot[0]!, "bottom pad is stretched edge-blue, not inverted red");
+}
+
+async function testWideBannerStretchesBackgroundNotSolidColor(): Promise<void> {
+  const w = 400;
+  const h = 400;
+  const leftTop = await sharp({
+    create: { width: 80, height: 200, channels: 3, background: { r: 20, g: 180, b: 40 } },
+  }).png().toBuffer();
+  const leftBot = await sharp({
+    create: { width: 80, height: 200, channels: 3, background: { r: 10, g: 70, b: 20 } },
+  }).png().toBuffer();
+  const rightTop = await sharp({
+    create: { width: 80, height: 200, channels: 3, background: { r: 230, g: 200, b: 130 } },
+  }).png().toBuffer();
+  const rightBot = await sharp({
+    create: { width: 80, height: 200, channels: 3, background: { r: 170, g: 130, b: 70 } },
+  }).png().toBuffer();
+  const src = await sharp({
+    create: { width: w, height: h, channels: 3, background: { r: 240, g: 230, b: 210 } },
+  })
+    .composite([
+      { input: leftTop, top: 0, left: 0 },
+      { input: leftBot, top: 200, left: 0 },
+      { input: rightTop, top: 0, left: w - 80 },
+      { input: rightBot, top: 200, left: w - 80 },
+    ])
+    .png()
+    .toBuffer();
+
+  const out = await finalizeAplusModuleBuffer(src, { width: 970, height: 300 });
+  const meta = await sharp(out).metadata();
+  assert.equal(meta.width, 970);
+  assert.equal(meta.height, 300);
+
+  const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+  const sample = (x: number, y: number) => {
+    const i = (y * info.width + x) * info.channels;
+    return [data[i]!, data[i + 1]!, data[i + 2]!];
+  };
+  const leftPadTop = sample(8, 40);
+  const leftPadBot = sample(8, 260);
+  const rightPadTop = sample(961, 40);
+  const rightPadBot = sample(961, 260);
+  assert.ok(leftPadTop[1]! > leftPadTop[0]! && leftPadTop[1]! > leftPadTop[2]!, "left pad stretches green background");
+  assert.ok(leftPadTop[1]! > leftPadBot[1]! + 20, "left pad keeps background variation instead of one flat color");
+  assert.ok(rightPadTop[0]! > 160 && rightPadTop[1]! > 140, "right pad stretches warm background");
+  assert.ok(rightPadTop[0]! > rightPadBot[0]! + 15, "right pad keeps background variation instead of one flat color");
+
+  const center = sample(485, 150);
+  assert.ok(center[0]! > 200 && center[1]! > 190, "center product layout stays visible");
+}
+
+async function testCommonModulesExportExactPixels(): Promise<void> {
+  const src = await sharp({
+    create: { width: 1536, height: 1024, channels: 3, background: { r: 80, g: 120, b: 160 } },
+  })
+    .png()
+    .toBuffer();
+  for (const size of [
+    { width: 970, height: 300 },
+    { width: 1464, height: 600 },
+    { width: 300, height: 600 },
+    { width: 600, height: 600 },
+  ]) {
+    const out = await finalizeAplusModuleBuffer(src, size);
+    const meta = await sharp(out).metadata();
+    assert.equal(meta.width, size.width);
+    assert.equal(meta.height, size.height);
+    assert.equal(meta.channels, 3);
+  }
 }
 
 async function testSmallSquareModuleExportsExactPixels(): Promise<void> {
@@ -197,4 +265,6 @@ await testCanvasNoBlurForComparisonColumn();
 await testComparisonColumnPadsAreNotMirrored();
 await testSmallSquareModuleExportsExactPixels();
 await testWideBannerFinalizeUsesContainNotCrop();
+await testWideBannerStretchesBackgroundNotSolidColor();
+await testCommonModulesExportExactPixels();
 console.log("aplus-frame-extend: standard + premium frame checks ok");

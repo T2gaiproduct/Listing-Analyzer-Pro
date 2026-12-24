@@ -244,41 +244,77 @@ export function aplusNeedsFrameExtend(
   return wider >= threshold || taller >= threshold;
 }
 
-async function sampleEdgeFillColor(
-  image: Buffer,
-  region: { left: number; top: number; width: number; height: number },
-): Promise<{ r: number; g: number; b: number }> {
-  const { data, info } = await sharp(image)
-    .extract(region)
-    .resize(1, 1, { fit: "fill", kernel: sharp.kernel.nearest })
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  void info;
-  return { r: data[0] ?? 245, g: data[1] ?? 245, b: data[2] ?? 245 };
+function aplusEdgeStripSize(span: number): number {
+  return Math.max(2, Math.min(span, Math.max(10, Math.round(span * 0.07))));
 }
 
-async function solidPad(
-  width: number,
-  height: number,
-  color: { r: number; g: number; b: number },
+function aplusPadBlurSigma(padSpan: number): number {
+  return Math.min(16, Math.max(4, padSpan / 16));
+}
+
+async function stretchAplusEdgeStrip(
+  image: Buffer,
+  region: { left: number; top: number; width: number; height: number },
+  out: { width: number; height: number },
 ): Promise<Buffer> {
-  return sharp({
-    create: {
-      width: Math.max(1, width),
-      height: Math.max(1, height),
-      channels: 3,
-      background: color,
-    },
-  })
+  const padSpan = Math.max(out.width, out.height);
+  return sharp(image)
+    .extract({
+      left: Math.max(0, region.left),
+      top: Math.max(0, region.top),
+      width: Math.max(1, region.width),
+      height: Math.max(1, region.height),
+    })
+    .resize(Math.max(1, out.width), Math.max(1, out.height), {
+      fit: "fill",
+      kernel: sharp.kernel.lanczos3,
+    })
+    .blur(aplusPadBlurSigma(padSpan))
+    .removeAlpha()
+    .png()
+    .toBuffer();
+}
+
+async function featherAplusForegroundEdges(
+  foreground: Buffer,
+  fw: number,
+  fh: number,
+  feather: { left: number; right: number; top: number; bottom: number },
+): Promise<Buffer> {
+  if (feather.left + feather.right + feather.top + feather.bottom === 0) {
+    return foreground;
+  }
+  const mask = Buffer.alloc(fw * fh);
+  for (let y = 0; y < fh; y++) {
+    for (let x = 0; x < fw; x++) {
+      let alpha = 255;
+      if (feather.left > 0 && x < feather.left) {
+        alpha = Math.min(alpha, Math.round((x / feather.left) * 255));
+      }
+      if (feather.right > 0 && x > fw - 1 - feather.right) {
+        alpha = Math.min(alpha, Math.round(((fw - 1 - x) / feather.right) * 255));
+      }
+      if (feather.top > 0 && y < feather.top) {
+        alpha = Math.min(alpha, Math.round((y / feather.top) * 255));
+      }
+      if (feather.bottom > 0 && y > fh - 1 - feather.bottom) {
+        alpha = Math.min(alpha, Math.round(((fh - 1 - y) / feather.bottom) * 255));
+      }
+      mask[y * fw + x] = alpha;
+    }
+  }
+  const alphaPng = await sharp(mask, { raw: { width: fw, height: fh, channels: 1 } }).png().toBuffer();
+  return sharp(foreground)
+    .ensureAlpha()
+    .composite([{ input: alphaPng, blend: "dest-in" }])
     .png()
     .toBuffer();
 }
 
 /**
  * Place source art fully visible (contain) on an exact module canvas.
- * Empty bands are filled with a sampled edge color — never mirrored/flipped
- * strips (those inverted logos/text on tall modules like Comparison Chart).
+ * Empty bands are filled by stretching and softening the nearby photo
+ * background — never a solid color bar, and never a mirrored/flipped strip.
  */
 export async function buildAplusExtendCanvas(
   source: Buffer,
@@ -299,49 +335,75 @@ export async function buildAplusExtendCanvas(
   const rightPad = Math.max(0, width - fw - left);
   const bottomPad = Math.max(0, height - fh - top);
 
+  if (left === 0 && top === 0 && rightPad === 0 && bottomPad === 0) {
+    return sharp(foreground).removeAlpha().png().toBuffer();
+  }
+
   const composites: sharp.OverlayOptions[] = [];
+  const stripW = aplusEdgeStripSize(fw);
+  const stripH = aplusEdgeStripSize(fh);
+  const sidePads = left > 0 || rightPad > 0;
 
   if (left > 0) {
-    const color = await sampleEdgeFillColor(foreground, {
+    composites.push({
+      input: await stretchAplusEdgeStrip(
+        foreground,
+        { left: 0, top: 0, width: stripW, height: fh },
+        { width: left, height },
+      ),
       left: 0,
       top: 0,
-      width: Math.min(fw, 8),
-      height: fh,
     });
-    composites.push({ input: await solidPad(left, fh, color), left: 0, top });
   }
 
   if (rightPad > 0) {
-    const color = await sampleEdgeFillColor(foreground, {
-      left: Math.max(0, fw - 8),
+    composites.push({
+      input: await stretchAplusEdgeStrip(
+        foreground,
+        { left: Math.max(0, fw - stripW), top: 0, width: stripW, height: fh },
+        { width: rightPad, height },
+      ),
+      left: left + fw,
       top: 0,
-      width: Math.min(fw, 8),
-      height: fh,
     });
-    composites.push({ input: await solidPad(rightPad, fh, color), left: left + fw, top });
   }
 
   if (top > 0) {
-    const color = await sampleEdgeFillColor(foreground, {
-      left: 0,
+    const topWidth = sidePads ? fw : width;
+    const topLeft = sidePads ? left : 0;
+    composites.push({
+      input: await stretchAplusEdgeStrip(
+        foreground,
+        { left: 0, top: 0, width: fw, height: stripH },
+        { width: topWidth, height: top },
+      ),
+      left: topLeft,
       top: 0,
-      width: fw,
-      height: Math.min(fh, 8),
     });
-    composites.push({ input: await solidPad(fw, top, color), left, top: 0 });
   }
 
   if (bottomPad > 0) {
-    const color = await sampleEdgeFillColor(foreground, {
-      left: 0,
-      top: Math.max(0, fh - 8),
-      width: fw,
-      height: Math.min(fh, 8),
+    const botWidth = sidePads ? fw : width;
+    const botLeft = sidePads ? left : 0;
+    composites.push({
+      input: await stretchAplusEdgeStrip(
+        foreground,
+        { left: 0, top: Math.max(0, fh - stripH), width: fw, height: stripH },
+        { width: botWidth, height: bottomPad },
+      ),
+      left: botLeft,
+      top: top + fh,
     });
-    composites.push({ input: await solidPad(fw, bottomPad, color), left, top: top + fh });
   }
 
-  composites.push({ input: foreground, left, top });
+  const featherPx = Math.max(12, Math.min(40, Math.round(Math.min(fw, fh) * 0.09)));
+  const feathered = await featherAplusForegroundEdges(foreground, fw, fh, {
+    left: left > 0 ? featherPx : 0,
+    right: rightPad > 0 ? featherPx : 0,
+    top: top > 0 ? featherPx : 0,
+    bottom: bottomPad > 0 ? featherPx : 0,
+  });
+  composites.push({ input: feathered, left, top });
 
   return sharp({
     create: {
@@ -352,13 +414,14 @@ export async function buildAplusExtendCanvas(
     },
   })
     .composite(composites)
+    .removeAlpha()
     .png()
     .toBuffer();
 }
 
 /**
- * Sharp-only fit when AI extend is unavailable.
- * Keeps the full subject visible with edge-color padding — no blur, no mirrored content.
+ * Sharp-only fit to exact module pixels.
+ * Keeps the full subject visible and stretches the background into leftover bands.
  */
 export async function resizeAplusModuleBuffer(
   buffer: Buffer,
