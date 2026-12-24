@@ -12,6 +12,7 @@ import { readGeneratedContent } from "./listing-export-shared.js";
 import { verifyListingPreviewShareToken } from "./listing-preview-share-token.js";
 import { buildSignedPublishImagePath } from "./marketplace-publish-image-token.js";
 import type { AplusModule } from "./aplus-generator.js";
+import { isHeroShotSlug } from "./hero-shot-white.js";
 
 export type PublicListingPreviewImage = { url: string; label: string };
 
@@ -53,10 +54,28 @@ function legacyGeneratedUrls(generatedImages: unknown): string[] {
   return urls;
 }
 
-function recordTypeLabel(type: string | undefined): string {
-  if (type === "lifestyle") return "Lifestyle";
-  if (type === "feature") return "Infographic";
-  if (type === "main") return "Main";
+type GraphicsPreviewRecord = { type?: string; imageType?: string; currentUrl?: string };
+
+function generatedImageFilenameFromUrl(url: string): string {
+  const withoutQuery = url.split("?")[0] ?? url;
+  return withoutQuery.split("/").pop() ?? "";
+}
+
+function isHeroShotPreviewRecord(record: GraphicsPreviewRecord): boolean {
+  if (isHeroShotSlug(record.imageType)) return true;
+  if (record.type?.trim().toLowerCase() === "main") return true;
+  const url = record.currentUrl?.trim() ?? "";
+  if (!url) return false;
+  const name = generatedImageFilenameFromUrl(url).toLowerCase();
+  return /^main_/.test(name) || /^hero_/.test(name);
+}
+
+function recordTypeLabel(record: GraphicsPreviewRecord): string {
+  const slug = record.imageType?.trim().toLowerCase();
+  if (slug === "hero") return "Hero Shot";
+  if (record.type === "lifestyle") return "Lifestyle";
+  if (record.type === "feature") return "Infographic";
+  if (record.type === "main") return "Main";
   return "Graphic";
 }
 
@@ -91,7 +110,7 @@ function isGeneratedListingPreviewImageUrl(url: string): boolean {
   return false;
 }
 
-function isGeneratedListingPreviewRecord(record: { type?: string; currentUrl?: string }): boolean {
+function isGeneratedListingPreviewRecord(record: GraphicsPreviewRecord): boolean {
   const url = record.currentUrl?.trim() ?? "";
   if (!url) return false;
   const type = record.type?.toLowerCase() ?? "";
@@ -102,49 +121,66 @@ function isGeneratedListingPreviewRecord(record: { type?: string; currentUrl?: s
   return isGeneratedListingPreviewImageUrl(url);
 }
 
-function auditImageRecords(audit: Audit): Array<{ type?: string; currentUrl?: string }> {
+function auditImageRecords(audit: Audit): GraphicsPreviewRecord[] {
   const raw = audit.imageRecords;
-  return Array.isArray(raw) ? (raw as Array<{ type?: string; currentUrl?: string }>) : [];
+  return Array.isArray(raw) ? (raw as GraphicsPreviewRecord[]) : [];
 }
+
+const LISTING_PREVIEW_SORT = { hero: 0, generated: 1 } as const;
 
 /** Public listing preview: generated graphics only (no scrape/import/upload URLs). */
 function collectGeneratedPreviewImages(
   audit: Audit,
-  graphicsRecords: Array<{ type?: string; currentUrl?: string }> | null,
+  graphicsRecords: GraphicsPreviewRecord[] | null,
 ): PublicListingPreviewImage[] {
   const auditId = audit.id;
-  const items: PublicListingPreviewImage[] = [];
+  const items: Array<PublicListingPreviewImage & { sortRank: number; seq: number }> = [];
   const seen = new Set<string>();
+  let seq = 0;
 
-  const push = (rawUrl: string, label: string) => {
+  const push = (rawUrl: string, label: string, sortRank: number) => {
     const trimmed = rawUrl.trim();
     if (!trimmed || seen.has(trimmed)) return;
     seen.add(trimmed);
     const signed = signImageUrl(auditId, trimmed);
     if (!signed) return;
-    items.push({ url: signed, label });
+    items.push({ url: signed, label, sortRank, seq: seq++ });
+  };
+
+  const pushRecord = (record: GraphicsPreviewRecord) => {
+    const url = record.currentUrl?.trim();
+    if (!url) return;
+    const rank = isHeroShotPreviewRecord(record)
+      ? LISTING_PREVIEW_SORT.hero
+      : LISTING_PREVIEW_SORT.generated;
+    push(url, recordTypeLabel(record), rank);
   };
 
   for (const record of graphicsRecords ?? []) {
-    const url = record.currentUrl?.trim();
-    if (url && isGeneratedListingPreviewImageUrl(url)) {
-      push(url, recordTypeLabel(record.type));
+    if (isGeneratedListingPreviewImageUrl(record.currentUrl ?? "")) {
+      pushRecord(record);
     }
   }
 
   for (const record of auditImageRecords(audit)) {
     if (isGeneratedListingPreviewRecord(record)) {
-      push(record.currentUrl!, recordTypeLabel(record.type));
+      pushRecord(record);
     }
   }
 
   for (const url of legacyGeneratedUrls(audit.generatedImages)) {
     if (isGeneratedListingPreviewImageUrl(url) || url.startsWith("data:image/")) {
-      push(url, "Generated");
+      const name = generatedImageFilenameFromUrl(url).toLowerCase();
+      const rank = /^main_/.test(name) || /^hero_/.test(name)
+        ? LISTING_PREVIEW_SORT.hero
+        : LISTING_PREVIEW_SORT.generated;
+      push(url, "Generated", rank);
     }
   }
 
-  return items;
+  return items
+    .sort((a, b) => a.sortRank - b.sortRank || a.seq - b.seq)
+    .map(({ url, label }) => ({ url, label }));
 }
 
 function readAplusModules(generatedImages: unknown): AplusModule[] {

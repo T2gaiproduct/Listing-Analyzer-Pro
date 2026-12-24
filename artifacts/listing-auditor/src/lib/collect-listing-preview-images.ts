@@ -1,6 +1,18 @@
+import { resolveGraphicsRecordLabel } from "@/lib/graphics-display-label";
+
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 export type ListingPreviewImage = { url: string; label: string };
+
+/** Gallery order: hero / main listing shot → other graphics → uploads → A+. */
+const LISTING_PREVIEW_SORT = {
+  hero: 0,
+  generated: 1,
+  product: 2,
+  aplus: 3,
+} as const;
+
+type ListingPreviewImageWithRank = ListingPreviewImage & { sortRank: number; seq: number };
 
 export function resolveListingPreviewImageUrl(url: string): string {
   const trimmed = url.trim();
@@ -25,8 +37,22 @@ export function resolveListingPreviewImageUrl(url: string): string {
 
 type GraphicsImageRecord = {
   type?: string;
+  imageType?: string;
   currentUrl?: string;
 };
+
+const HERO_SHOT_SLUGS = new Set(["hero", "main"]);
+
+function isHeroShotRecord(record: GraphicsImageRecord): boolean {
+  const slug = record.imageType?.trim().toLowerCase();
+  if (slug && HERO_SHOT_SLUGS.has(slug)) return true;
+  return record.type?.trim().toLowerCase() === "main";
+}
+
+function isHeroShotImageUrl(url: string): boolean {
+  const name = generatedImageFilename(url).toLowerCase();
+  return /^main_/.test(name) || /^hero_/.test(name);
+}
 
 function legacyGeneratedUrls(generatedImages: unknown): string[] {
   if (!generatedImages || typeof generatedImages !== "object") return [];
@@ -46,13 +72,6 @@ function legacyGeneratedUrls(generatedImages: unknown): string[] {
     if (url?.trim() && !urls.includes(url)) urls.push(url);
   }
   return urls;
-}
-
-function recordTypeLabel(type: string | undefined): string {
-  if (type === "lifestyle") return "Lifestyle";
-  if (type === "feature") return "Infographic";
-  if (type === "main") return "Main";
-  return "Graphic";
 }
 
 function normalizeExcludeUrl(url: string): string {
@@ -121,36 +140,51 @@ export function collectListingPreviewImages(opts: {
    */
   generatedOnly?: boolean;
 }): ListingPreviewImage[] {
-  const items: ListingPreviewImage[] = [];
+  const items: ListingPreviewImageWithRank[] = [];
   const seen = new Set<string>();
   const excluded = new Set<string>();
+  let seq = 0;
   for (const url of opts.excludeUrls ?? []) {
     const trimmed = normalizeExcludeUrl(url);
     if (trimmed) excluded.add(trimmed);
   }
 
-  const add = (url: string | undefined | null, label: string) => {
+  const add = (
+    url: string | undefined | null,
+    label: string,
+    sortRank: number,
+  ) => {
     const trimmed = url?.trim();
     if (!trimmed || seen.has(trimmed) || excluded.has(trimmed)) return;
     seen.add(trimmed);
-    items.push({ url: trimmed, label });
+    items.push({ url: trimmed, label, sortRank, seq: seq++ });
+  };
+
+  const addGeneratedRecord = (record: GraphicsImageRecord) => {
+    const url = record.currentUrl?.trim();
+    if (!url) return;
+    const hero = isHeroShotRecord(record) || isHeroShotImageUrl(url);
+    const rank = hero ? LISTING_PREVIEW_SORT.hero : LISTING_PREVIEW_SORT.generated;
+    add(url, resolveGraphicsRecordLabel(record), rank);
   };
 
   if (opts.generatedOnly) {
     for (const record of opts.graphicsProjectRecords ?? []) {
-      const url = record.currentUrl?.trim();
-      if (url && isGeneratedListingPreviewImageUrl(url)) {
-        add(url, recordTypeLabel(record.type));
+      if (isGeneratedListingPreviewImageUrl(record.currentUrl ?? "")) {
+        addGeneratedRecord(record);
       }
     }
     for (const record of opts.imageRecords ?? []) {
       if (isGeneratedListingPreviewRecord(record)) {
-        add(record.currentUrl, recordTypeLabel(record.type));
+        addGeneratedRecord(record);
       }
     }
     for (const url of legacyGeneratedUrls(opts.generatedImages)) {
       if (isGeneratedListingPreviewImageUrl(url) || url.startsWith("data:image/")) {
-        add(url, "Generated");
+        const rank = isHeroShotImageUrl(url)
+          ? LISTING_PREVIEW_SORT.hero
+          : LISTING_PREVIEW_SORT.generated;
+        add(url, "Generated", rank);
       }
     }
   } else {
@@ -159,26 +193,35 @@ export function collectListingPreviewImages(opts: {
       ...(opts.imageRecords ?? []),
     ];
     for (const record of records) {
-      add(record.currentUrl, recordTypeLabel(record.type));
+      addGeneratedRecord(record);
     }
 
     for (const url of legacyGeneratedUrls(opts.generatedImages)) {
-      add(url, "Generated");
+      const rank = isHeroShotImageUrl(url)
+        ? LISTING_PREVIEW_SORT.hero
+        : LISTING_PREVIEW_SORT.generated;
+      add(url, "Generated", rank);
     }
 
-    add(opts.productImageUrl, "Product");
+    add(opts.productImageUrl, "Product", LISTING_PREVIEW_SORT.product);
     for (const url of opts.imageUrls ?? []) {
-      add(url, "Product");
+      add(url, "Product", LISTING_PREVIEW_SORT.product);
     }
     for (const url of opts.fallbackImageUrls ?? []) {
-      add(url, "Product");
+      add(url, "Product", LISTING_PREVIEW_SORT.product);
     }
   }
 
   for (const module of opts.aplusModules ?? []) {
     const label = module.label?.trim() || "A+ Content";
-    add(module.url, label.startsWith("A+") ? label : `A+ ${label}`);
+    add(
+      module.url,
+      label.startsWith("A+") ? label : `A+ ${label}`,
+      LISTING_PREVIEW_SORT.aplus,
+    );
   }
 
-  return items;
+  return items
+    .sort((a, b) => a.sortRank - b.sortRank || a.seq - b.seq)
+    .map(({ url, label }) => ({ url, label }));
 }
