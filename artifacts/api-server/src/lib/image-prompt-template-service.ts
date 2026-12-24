@@ -9,6 +9,7 @@ import {
 import { db } from "@workspace/db";
 import type { EbcContent } from "./ebc-generator.js";
 import { APLUS_EDGE_TO_EDGE_PROMPT } from "./aplus-image-size.js";
+import { HERO_SHOT_WHITE_BACKGROUND_SUFFIX, isHeroShotSlug } from "./hero-shot-white.js";
 import {
   resolveCategoryAplusSkillAddon,
   resolveCategoryImageSkillAddon,
@@ -215,7 +216,8 @@ export async function buildGraphicsPromptForType(
   if (!promptTemplate) return null;
   const base = renderPromptTemplate(promptTemplate, { productDesc });
   const addon = productCategory ? await resolveCategoryImageSkillAddon(productCategory) : "";
-  return `${base}${addon}`;
+  const heroWhite = isHeroShotSlug(typeSlug) ? HERO_SHOT_WHITE_BACKGROUND_SUFFIX : "";
+  return `${base}${addon}${heroWhite}`;
 }
 
 export async function resolveGraphicsBucketForType(typeSlug: string): Promise<"feature" | "lifestyle"> {
@@ -280,7 +282,9 @@ export async function getRuntimeAplusModuleSpec(
         aplusEdgeToEdge: APLUS_EDGE_TO_EDGE_PROMPT,
       };
       const base = renderPromptTemplate(promptTemplate, vars);
-      return categoryAddon ? `${base}${categoryAddon}` : base;
+      const heroWhite = isHeroShotSlug(row.slug) ? HERO_SHOT_WHITE_BACKGROUND_SUFFIX : "";
+      const merged = `${base}${categoryAddon}${heroWhite}`;
+      return merged;
     },
     headline: (content) => {
       const template = headlineTemplate?.trim() || "{{heroHeadline}}";

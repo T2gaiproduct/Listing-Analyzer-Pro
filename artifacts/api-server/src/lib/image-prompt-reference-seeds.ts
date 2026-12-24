@@ -36,8 +36,10 @@ const MODULE_RULES: Record<string, string> = {
   custom: "Custom creative shot: reference product integrated naturally per the creative brief.",
   ingredients: "Ingredients / contents visual featuring the reference product packaging.",
   packaging: "Packaging detail shot of the reference product.",
-  hero: DEFAULT_GRAPHICS_REFERENCE_INSTRUCTION,
-  main: DEFAULT_GRAPHICS_REFERENCE_INSTRUCTION,
+  hero:
+    `${DEFAULT_GRAPHICS_REFERENCE_INSTRUCTION} Final image must use a pure seamless white (#FFFFFF) background only — Amazon main-image style.`,
+  main:
+    `${DEFAULT_GRAPHICS_REFERENCE_INSTRUCTION} Final image must use a pure seamless white (#FFFFFF) background only — Amazon main-image style.`,
 };
 
 export function defaultGraphicsReferenceMetadataForSlug(slug: string): Partial<ImagePromptTemplateMetadata> {

@@ -43,7 +43,7 @@ export const APLUS_AMAZON_MODULE_SEEDS: AplusModuleSeed[] = [
       imageCount: 1,
       amazonModuleName: "Image & Dark Text Overlay",
     },
-    promptTemplate: `${dimPrompt(970, 300, "Ultra-wide shallow horizontal banner. {{aplusEdgeToEdge}}")} for {{productDesc}}. Headline "{{heroHeadline}}" and subheadline "{{heroSubheadline}}" as dark overlay text. Premium e-commerce design, sharp typography, product fully visible.`,
+    promptTemplate: `${dimPrompt(970, 300, "Ultra-wide shallow horizontal banner. {{aplusEdgeToEdge}}")} for {{productDesc}}. Pure seamless white (#FFFFFF) background across the entire module; product on white studio. Headline "{{heroHeadline}}" and subheadline "{{heroSubheadline}}" as readable overlay text. Premium e-commerce design, sharp typography, product fully visible.`,
   },
   {
     slug: "features",

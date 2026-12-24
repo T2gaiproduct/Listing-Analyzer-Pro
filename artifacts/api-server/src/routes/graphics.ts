@@ -60,6 +60,7 @@ import {
   generatePreservedProductImage,
   type ImageCanvasSize,
 } from "../lib/product-preserve-graphics.js";
+import { HERO_SHOT_WHITE_BACKGROUND_SUFFIX, isHeroShotSlug } from "../lib/hero-shot-white.js";
 import * as fs from "fs";
 import * as path from "path";
 import pLimit from "p-limit";
@@ -726,7 +727,8 @@ async function editGraphicsImage(
 
   const refPaths = savePromptReferenceImages(projectId, referenceImageUrls);
   const styleSuffix = DESIGN_STYLE_PROMPTS[existingRecord.style] ?? "";
-  const fullPrompt = `${editPrompt} ${styleSuffix}`;
+  const heroWhite = isHeroShotSlug(existingRecord.imageType) ? HERO_SHOT_WHITE_BACKGROUND_SUFFIX : "";
+  const fullPrompt = `${editPrompt} ${styleSuffix}${heroWhite}`.trim();
   const buffer = await editImagesProxy([sourceFilePath, ...refPaths], fullPrompt);
   if (!buffer || buffer.length === 0) throw new Error("No image data returned from AI edit");
   fs.writeFileSync(destFilePath, buffer);
