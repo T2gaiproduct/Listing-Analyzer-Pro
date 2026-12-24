@@ -413,8 +413,11 @@ export function GraphicsWizard({
       return;
     }
     creditsRefreshedRef.current = false;
-    if (project.status === "generating" && startTimeRef.current === 0) {
-      startTimeRef.current = Date.now();
+    if (project.status === "generating") {
+      setIsGenerating(true);
+      if (startTimeRef.current === 0) {
+        startTimeRef.current = Date.now();
+      }
     }
     const realProgress = totalImages > 0 ? (project.generatedCount / totalImages) * 100 : 0;
     setProgress(realProgress);
