@@ -13,6 +13,7 @@ import {
 import { isHeroShotSlug, HERO_SHOT_WHITE_BACKGROUND_SUFFIX } from "./hero-shot-white.js";
 import {
   APLUS_SAFE_MARGIN_PROMPT,
+  aplusNarrowExportPromptForSize,
   openAiSizeForAplusDims,
 } from "./aplus-image-size.js";
 import { finalizeAplusModuleBuffer } from "./aplus-frame-extend.js";
@@ -145,7 +146,9 @@ async function generateModuleBuffer(
   }
   const basePrompt = data.prompt ?? spec.buildPrompt(productDesc, data.content);
   const heroWhite = isHeroShotSlug(spec.id) ? HERO_SHOT_WHITE_BACKGROUND_SUFFIX : "";
-  const prompt = `${basePrompt}${heroWhite} ${APLUS_SAFE_MARGIN_PROMPT}`;
+  const exportSize = { width: spec.imageWidth, height: spec.imageHeight };
+  const narrowSuffix = aplusNarrowExportPromptForSize(exportSize);
+  const prompt = `${basePrompt}${heroWhite}${narrowSuffix} ${APLUS_SAFE_MARGIN_PROMPT}`;
   const apiQuality = aplusApiImageQuality();
   const imageOpts: { quality: "high" } = { quality: apiQuality };
 
@@ -159,7 +162,6 @@ async function generateModuleBuffer(
   }
 
   const genSize = generationSizeForSpec(spec);
-  const exportSize = { width: spec.imageWidth, height: spec.imageHeight };
 
   const compositeFallback = () =>
     generatePreservedProductImage({

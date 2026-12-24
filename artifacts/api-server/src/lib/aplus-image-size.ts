@@ -82,6 +82,28 @@ export { APLUS_SAFE_MARGIN_PROMPT, APLUS_EDGE_TO_EDGE_PROMPT };
 
 export type AplusExportSize = { width: number; height: number };
 
+/** Comparison Chart product column (150×300) and similar narrow portrait slots. */
+export function aplusIsNarrowProductColumn(target: AplusExportSize): boolean {
+  return target.width <= 200 && target.height >= target.width * 1.5;
+}
+
+/**
+ * Extra instruction for tall narrow Amazon slots (e.g. 150×300).
+ * Models can draw rich infographics; our job is to ask for legibility at the final pixel size.
+ */
+export const APLUS_NARROW_EXPORT_PROMPT =
+  " The finished Amazon module is exactly {{width}}×{{height}} pixels (portrait). "
+  + "Design like a high-quality ChatGPT or Gemini product infographic at this aspect ratio: one clear product hero, short headline, and up to five brief benefit lines with bold readable type and simple icons. "
+  + "Use high contrast, large shapes, and no fine print — every element must stay legible after export to {{width}}×{{height}} px. No blurry soft focus.";
+
+export function aplusNarrowExportPromptForSize(target: AplusExportSize): string {
+  if (!aplusIsNarrowProductColumn(target)) return "";
+  return APLUS_NARROW_EXPORT_PROMPT.replaceAll("{{width}}", String(target.width)).replaceAll(
+    "{{height}}",
+    String(target.height),
+  );
+}
+
 export function resolveAplusExportSize(width?: number | null, height?: number | null): AplusExportSize {
   const w = typeof width === "number" && width > 0 ? Math.round(width) : APLUS_MODULE_WIDTH;
   const h = typeof height === "number" && height > 0 ? Math.round(height) : APLUS_MODULE_HEIGHT;
