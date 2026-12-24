@@ -82,6 +82,11 @@ export { APLUS_SAFE_MARGIN_PROMPT, APLUS_EDGE_TO_EDGE_PROMPT };
 
 export type AplusExportSize = { width: number; height: number };
 
+/** Comparison Chart product column (150×300) and similar narrow portrait slots. */
+export function aplusIsNarrowProductColumn(target: AplusExportSize): boolean {
+  return target.width <= 200 && target.height >= target.width * 1.5;
+}
+
 export function resolveAplusExportSize(width?: number | null, height?: number | null): AplusExportSize {
   const w = typeof width === "number" && width > 0 ? Math.round(width) : APLUS_MODULE_WIDTH;
   const h = typeof height === "number" && height > 0 ? Math.round(height) : APLUS_MODULE_HEIGHT;

@@ -6,6 +6,7 @@ import { generateImageWithReferenceProxy } from "./openai-image.js";
 import {
   aplusCanCoverCropDownscale,
   aplusExportSupersampleScale,
+  aplusIsNarrowProductColumn,
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
   openAiSizeForAplusDims,
@@ -106,11 +107,20 @@ export async function finalizeAplusModuleBuffer(
   const sw = meta.width ?? target.width;
   const sh = meta.height ?? target.height;
 
+  const steppedExport = async () => {
+    const stepped = await steppedLanczosDownscaleToExact(buffer, target);
+    return applyAplusOutputSharpening(stepped, { strong: true });
+  };
+
+  // 150×300 columns: skip AI margin extension (softens labels); stepped downscale only.
+  if (aplusIsNarrowProductColumn(target) && aplusCanCoverCropDownscale(sw, sh, target)) {
+    return steppedExport();
+  }
+
   if (!aplusNeedsFrameExtend(sw, sh, target, ASPECT_MATCH_THRESHOLD)) {
     const maxT = Math.max(target.width, target.height);
     if (maxT <= 500 && aplusCanCoverCropDownscale(sw, sh, target)) {
-      const stepped = await steppedLanczosDownscaleToExact(buffer, target);
-      return applyAplusOutputSharpening(stepped, { strong: true });
+      return steppedExport();
     }
     return containFitAplusToExactSize(buffer, target);
   }

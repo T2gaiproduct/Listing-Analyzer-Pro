@@ -174,15 +174,29 @@ async function generateModuleBuffer(
     });
 
   let raw: Buffer;
-  try {
-    raw = await generateImageWithReferenceProxy(
-      refPrompt,
-      normalizedRef,
-      genSize,
-      imageOpts,
-    );
-  } catch {
-    raw = await compositeFallback();
+  // Comparison Chart column is 150×300 product-only — composite upload on white stays sharper than full AI regen.
+  if (spec.id === "comparison") {
+    raw = await generatePreservedProductImage({
+      imageType: spec.id,
+      sourceFilePath: sourcePath,
+      size: genSize,
+      prompt,
+      productLabel: data.productName,
+      compositeSceneSuffix: wrappers.compositeSceneSuffix,
+      compositeFallbackScene: wrappers.compositeFallbackScene,
+      generateScene: (scenePrompt, sz) => generateImageBuffer(scenePrompt, sz, imageOpts),
+    });
+  } else {
+    try {
+      raw = await generateImageWithReferenceProxy(
+        refPrompt,
+        normalizedRef,
+        genSize,
+        imageOpts,
+      );
+    } catch {
+      raw = await compositeFallback();
+    }
   }
   return finalizeAplusModuleBuffer(raw, exportSize, { quality: "high" });
 }

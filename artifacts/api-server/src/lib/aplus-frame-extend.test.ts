@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
   aplusExportSupersampleScale,
+  aplusIsNarrowProductColumn,
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
 } from "./aplus-image-size.js";
@@ -12,6 +13,8 @@ function testSupersampleScale(): void {
   assert.equal(aplusExportSupersampleScale({ width: 970, height: 300 }, 1792, 1024), 2);
   assert.equal(aplusExportSupersampleScale({ width: 300, height: 300 }, 1024, 1024), 3);
   assert.equal(aplusExportSupersampleScale({ width: 2000, height: 800 }, 2048, 1024), 1);
+  assert.equal(aplusIsNarrowProductColumn({ width: 150, height: 300 }), true);
+  assert.equal(aplusIsNarrowProductColumn({ width: 300, height: 300 }), false);
 }
 
 testSupersampleScale();
