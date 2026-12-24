@@ -13,8 +13,11 @@ import {
 import { isHeroShotSlug, HERO_SHOT_WHITE_BACKGROUND_SUFFIX } from "./hero-shot-white.js";
 import {
   APLUS_SAFE_MARGIN_PROMPT,
+  aplusExportTargetsForSpec,
   aplusNarrowExportPromptForSize,
+  ensureAplusRgbPngUnderMaxBytes,
   openAiSizeForAplusDims,
+  type AplusExportSize,
 } from "./aplus-image-size.js";
 import { finalizeAplusModuleBuffer } from "./aplus-frame-extend.js";
 import {
@@ -146,7 +149,10 @@ async function generateModuleBuffer(
   }
   const basePrompt = data.prompt ?? spec.buildPrompt(productDesc, data.content);
   const heroWhite = isHeroShotSlug(spec.id) ? HERO_SHOT_WHITE_BACKGROUND_SUFFIX : "";
-  const exportSize = { width: spec.imageWidth, height: spec.imageHeight };
+  const { minimum: moduleMinimum, delivery: exportSize } = aplusExportTargetsForSpec(
+    spec.imageWidth,
+    spec.imageHeight,
+  );
   const narrowSuffix = aplusNarrowExportPromptForSize(exportSize);
   const prompt = `${basePrompt}${heroWhite}${narrowSuffix} ${APLUS_SAFE_MARGIN_PROMPT}`;
   const apiQuality = aplusApiImageQuality();
@@ -186,7 +192,14 @@ async function generateModuleBuffer(
   } catch {
     raw = await compositeFallback();
   }
-  return finalizeAplusModuleBuffer(raw, exportSize, { quality: "high" });
+  const finalized = await finalizeAplusModuleBuffer(raw, exportSize, {
+    quality: "high",
+    moduleMinimum,
+  });
+  return ensureAplusRgbPngUnderMaxBytes(finalized, {
+    minimum: moduleMinimum,
+    delivery: exportSize,
+  });
 }
 
 function buildAplusModuleFromSpec(
@@ -195,7 +208,11 @@ function buildAplusModuleFromSpec(
   content: EbcContent,
   imageUrl: string,
   existing?: AplusModule,
+  deliverySize?: AplusExportSize,
 ): AplusModule {
+  const { delivery } = deliverySize
+    ? { delivery: deliverySize }
+    : aplusExportTargetsForSpec(spec.imageWidth, spec.imageHeight);
   return normalizeAplusModule({
     id: spec.id,
     title: spec.title,
@@ -204,8 +221,8 @@ function buildAplusModuleFromSpec(
     body: spec.body(content),
     imageUrl,
     aspectRatio: specToAspectRatio(spec),
-    imageWidth: spec.imageWidth,
-    imageHeight: spec.imageHeight,
+    imageWidth: delivery.width,
+    imageHeight: delivery.height,
     versions: existing?.versions ?? [],
   });
 }
@@ -256,8 +273,9 @@ export async function regenerateAplusModule(data: {
     generatedAt: new Date().toISOString(),
   };
 
+  const { delivery } = aplusExportTargetsForSpec(spec.imageWidth, spec.imageHeight);
   return {
-    ...buildAplusModuleFromSpec(spec, data.auditId, data.content, imageUrl, normalized),
+    ...buildAplusModuleFromSpec(spec, data.auditId, data.content, imageUrl, normalized, delivery),
     versions: [...(normalized.versions ?? []), newVersion],
   };
 }
@@ -288,11 +306,18 @@ export async function editAplusModule(data: {
   const editPromptFull = `${data.editPrompt.trim()}${heroWhite}`;
   const edited = await editImagesProxy([sourceFilePath, ...refPaths], editPromptFull, filePath);
   if (!edited?.length) throw new Error("No image data returned from AI edit");
-  const buffer = await finalizeAplusModuleBuffer(
-    edited,
-    { width: spec.imageWidth, height: spec.imageHeight },
-    { quality: "high" },
+  const { minimum: moduleMinimum, delivery: exportSize } = aplusExportTargetsForSpec(
+    spec.imageWidth,
+    spec.imageHeight,
   );
+  const finalized = await finalizeAplusModuleBuffer(edited, exportSize, {
+    quality: "high",
+    moduleMinimum,
+  });
+  const buffer = await ensureAplusRgbPngUnderMaxBytes(finalized, {
+    minimum: moduleMinimum,
+    delivery: exportSize,
+  });
   fs.writeFileSync(filePath, buffer);
 
   const imageUrl = urlPath(data.auditId, filename);
@@ -304,7 +329,7 @@ export async function editAplusModule(data: {
   };
 
   return {
-    ...buildAplusModuleFromSpec(spec, data.auditId, data.content, imageUrl, normalized),
+    ...buildAplusModuleFromSpec(spec, data.auditId, data.content, imageUrl, normalized, exportSize),
     versions: [...(normalized.versions ?? []), newVersion],
   };
 }
@@ -447,7 +472,8 @@ export async function generateAplusModuleImages(data: {
         if (!buffer?.length) throw new Error("No image data returned");
         fs.writeFileSync(filePath, buffer);
 
-        const module = buildAplusModuleFromSpec(spec, data.auditId, data.content, imageUrl);
+        const { delivery } = aplusExportTargetsForSpec(spec.imageWidth, spec.imageHeight);
+        const module = buildAplusModuleFromSpec(spec, data.auditId, data.content, imageUrl, undefined, delivery);
         await progressLock(async () => {
           doneCount += 1;
           await data.onModuleComplete?.(module, doneCount, total);
