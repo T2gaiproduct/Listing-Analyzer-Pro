@@ -35,8 +35,8 @@ const MIN_FILE_SIZE = 1024;
 const MAX_CONCURRENT_APLUS_IMAGES = 4;
 
 const QUALITY_PROMPT_SUFFIX: Record<string, string> = {
-  standard: "",
-  hd: " Ultra high resolution, maximum sharp detail, professional commercial photography quality.",
+  standard: " Sharp crisp commercial rendering with legible typography and clean product edges.",
+  hd: " Ultra high resolution, maximum sharp detail, professional commercial photography quality, razor-sharp text and product edges.",
 };
 
 function applyQualityToPrompt(prompt: string, quality?: string): string {

@@ -4,6 +4,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { generateImageWithReferenceProxy } from "./openai-image.js";
 import {
+  APLUS_SUPER_SAMPLE_MAX_SIDE,
   aplusCanCoverCropDownscale,
   aplusNeedsFrameExtend,
   buildAplusExtendCanvas,
@@ -11,6 +12,16 @@ import {
   resolveAplusExportSize,
   type AplusExportSize,
 } from "./aplus-image-size.js";
+
+const LANCZOS = sharp.kernel.lanczos3;
+
+/** Mild sharpen after downscale — improves text/icons without heavy halos. */
+export async function applyAplusOutputSharpening(buffer: Buffer): Promise<Buffer> {
+  return sharp(buffer)
+    .sharpen({ sigma: 0.65, m1: 0.75, m2: 0.35 })
+    .png({ compressionLevel: 6, adaptiveFiltering: true })
+    .toBuffer();
+}
 
 /** After AI extend, treat ratios within this as matched (allow mild cover). */
 const ASPECT_MATCH_THRESHOLD = 1.06;
@@ -25,14 +36,30 @@ const SIDE_EXTEND_PROMPT = [
 ].join(" ");
 
 export async function coverCropAplusToExactSize(buffer: Buffer, target: AplusExportSize): Promise<Buffer> {
-  return sharp(buffer)
+  const maxTargetSide = Math.max(target.width, target.height);
+  let working = buffer;
+
+  if (maxTargetSide <= APLUS_SUPER_SAMPLE_MAX_SIDE) {
+    working = await sharp(buffer)
+      .resize(target.width * 2, target.height * 2, {
+        fit: "cover",
+        position: "centre",
+        kernel: LANCZOS,
+      })
+      .png()
+      .toBuffer();
+  }
+
+  const resized = await sharp(working)
     .resize(target.width, target.height, {
       fit: "cover",
       position: "centre",
-      kernel: sharp.kernel.lanczos3,
+      kernel: LANCZOS,
     })
-    .png({ compressionLevel: 6, adaptiveFiltering: true })
+    .png()
     .toBuffer();
+
+  return applyAplusOutputSharpening(resized);
 }
 
 /** Fit buffer to exact module pixels; downscale cover-crop when possible. */
@@ -44,12 +71,17 @@ export async function fitAplusBufferToExactSize(
   const sw = meta.width ?? target.width;
   const sh = meta.height ?? target.height;
 
+  if (aplusCanCoverCropDownscale(sw, sh, target)) {
+    return coverCropAplusToExactSize(buffer, target);
+  }
+
   if (!aplusNeedsFrameExtend(sw, sh, target, ASPECT_MATCH_THRESHOLD)) {
     return coverCropAplusToExactSize(buffer, target);
   }
 
   // Keep full subject visible; solid edge-color pads instead of blur/crop/mirror.
-  return buildAplusExtendCanvas(buffer, target);
+  const padded = await buildAplusExtendCanvas(buffer, target);
+  return applyAplusOutputSharpening(padded);
 }
 
 async function aiExtendAplusFrame(

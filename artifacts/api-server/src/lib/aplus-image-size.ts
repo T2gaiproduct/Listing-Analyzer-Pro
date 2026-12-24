@@ -5,7 +5,10 @@ export const APLUS_MODULE_WIDTH = 970;
 export const APLUS_MODULE_HEIGHT = 300;
 
 const APLUS_SAFE_MARGIN_PROMPT =
-  "Keep all text, product packaging, icons, and logos fully visible with safe margins inside the frame; nothing cropped or clipped at any edge. Do not zoom into a tiny product detail.";
+  "Keep all text, product packaging, icons, and logos fully visible with safe margins inside the frame; nothing cropped or clipped at any edge. Do not zoom into a tiny product detail. Render with crisp sharp detail: legible typography, clean product edges, no motion blur or soft focus.";
+
+/** Modules at or below this longest edge use 2× supersampled downscale before exact export. */
+export const APLUS_SUPER_SAMPLE_MAX_SIDE = 500;
 
 const APLUS_EDGE_TO_EDGE_PROMPT =
   "Compose as one ultra-wide shallow horizontal band matching the target proportions. Spread product, headline, icons, and callouts across the width in a single readable row. Keep the full product and all typography legible—never cut off the top or bottom of the product, headline, or callout text.";

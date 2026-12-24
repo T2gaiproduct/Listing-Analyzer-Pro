@@ -36,7 +36,7 @@ async function testStandardBannerKeepsTopBottom(): Promise<void> {
     .png()
     .toBuffer();
 
-  const out = await fitAplusBufferToExactSize(src, { width: 970, height: 300 });
+  const out = await buildAplusExtendCanvas(src, { width: 970, height: 300 });
   const meta = await sharp(out).metadata();
   assert.equal(meta.width, 970);
   assert.equal(meta.height, 300);
@@ -113,6 +113,18 @@ async function testComparisonColumnPadsAreNotMirrored(): Promise<void> {
   assert.ok(padBot[2]! > padBot[0]!, "bottom pad is edge-blue, not inverted red");
 }
 
+async function testSmallSquareModuleExportsExactPixels(): Promise<void> {
+  const src = await sharp({
+    create: { width: 1024, height: 1024, channels: 3, background: { r: 90, g: 140, b: 190 } },
+  })
+    .png()
+    .toBuffer();
+  const out = await finalizeAplusModuleBuffer(src, { width: 300, height: 300 });
+  const meta = await sharp(out).metadata();
+  assert.equal(meta.width, 300);
+  assert.equal(meta.height, 300);
+}
+
 async function testLandscapeDownscaleUsesCoverNotExtend(): Promise<void> {
   assert.equal(aplusCanCoverCropDownscale(1536, 1024, { width: 970, height: 300 }), true);
   const src = await sharp({
@@ -130,5 +142,6 @@ await testNeedsExtendForStandardWide();
 await testStandardBannerKeepsTopBottom();
 await testCanvasNoBlurForComparisonColumn();
 await testComparisonColumnPadsAreNotMirrored();
+await testSmallSquareModuleExportsExactPixels();
 await testLandscapeDownscaleUsesCoverNotExtend();
 console.log("aplus-frame-extend: standard + premium frame checks ok");
