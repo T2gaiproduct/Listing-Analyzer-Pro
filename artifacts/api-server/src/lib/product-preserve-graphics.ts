@@ -15,7 +15,7 @@ export function resolveProductPreserveLayout(
   canvas: ImageCanvasSize = "1024x1024",
 ): ProductPreserveLayout {
   const slug = (imageType ?? "").trim().toLowerCase();
-  if (slug === "hero" || slug === "main" || slug === "comparison") return "studio";
+  if (slug === "hero" || slug === "main") return "studio";
   const isWide = canvas === "1792x1024";
   if (isWide) {
     if (slug === "comparison" || slug === "features") return "feature_center";

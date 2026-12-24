@@ -83,7 +83,7 @@ export const APLUS_AMAZON_MODULE_SEEDS: AplusModuleSeed[] = [
       imageCount: 1,
       amazonModuleName: "Comparison Chart",
     },
-    promptTemplate: `${dimPrompt(150, 300, "Tall narrow Amazon Comparison Chart product column (portrait 1:2). Single upright product only, centered, on pure white (#FFFFFF). Product uses maximum vertical space with readable label; no chart text, no side-by-side columns, no lifestyle scene.")} for {{productDesc}}. Keep packaging branding sharp and right-side up.`,
+    promptTemplate: `${dimPrompt(150, 300, "Tall narrow portrait infographic (1:2) for Amazon Comparison Chart column.")} for {{productDesc}}. Layout: product bottle/package prominent (left or center), short headline, 3–5 bold benefit bullets with simple icons on a clean light background. Premium e-commerce infographic like top ChatGPT/Gemini product art — sharp packaging, legible type, no cluttered fine print.`,
   },
   // ── Brand Story (4 production elements — separate Amazon content type) ──
   // Universal prompts: category-agnostic layout language inspired by premium From-the-Brand
