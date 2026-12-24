@@ -468,6 +468,26 @@ export function AplusContentWizard({
   };
 
   const isGenerating = generateAplus.isPending || aplusStatus === "generating";
+
+  const allVisibleAplusSelected =
+    visibleAplusModules.length > 0
+    && visibleAplusModules.every((m) => selectedAplusModules.includes(m.id));
+
+  const toggleSelectAllVisibleAplus = useCallback(() => {
+    if (isGenerating || modulesUnavailable || visibleAplusModules.length === 0) return;
+    if (allVisibleAplusSelected) {
+      const visibleIds = new Set(visibleAplusModules.map((m) => m.id));
+      setSelectedAplusModules((prev) => prev.filter((id) => !visibleIds.has(id)));
+      setAplusCustomizeModuleId((current) => (current && visibleIds.has(current) ? null : current));
+      return;
+    }
+    setSelectedAplusModules(visibleAplusModules.map((m) => m.id));
+  }, [
+    allVisibleAplusSelected,
+    isGenerating,
+    modulesUnavailable,
+    visibleAplusModules,
+  ]);
   const hasExistingModules = aplusModules.length > 0;
   const headingClass = embedded ? "text-lg font-bold" : "text-2xl font-bold";
   const subClass = embedded ? "text-xs text-slate-500 mt-0.5" : "text-base text-slate-500 mt-0.5";
@@ -518,23 +538,35 @@ export function AplusContentWizard({
 
   const moduleSelectorGrid = (
     <div className="space-y-3 w-full">
-      <div className="flex flex-wrap gap-2">
-        {APLUS_TIER_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            disabled={isGenerating}
-            onClick={() => switchAplusTier(tab.id)}
-            className={cn(
-              "rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors",
-              aplusTier === tab.id
-                ? "bg-orange-500 text-white border-orange-500"
-                : "bg-white text-slate-600 border-slate-200 hover:border-orange-300",
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {APLUS_TIER_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              disabled={isGenerating}
+              onClick={() => switchAplusTier(tab.id)}
+              className={cn(
+                "rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors",
+                aplusTier === tab.id
+                  ? "bg-orange-500 text-white border-orange-500"
+                  : "bg-white text-slate-600 border-slate-200 hover:border-orange-300",
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 text-xs shrink-0"
+          disabled={isGenerating || modulesUnavailable || visibleAplusModules.length === 0}
+          onClick={toggleSelectAllVisibleAplus}
+        >
+          {allVisibleAplusSelected ? "Deselect all" : "Select all"}
+        </Button>
       </div>
       <p className="text-[11px] text-slate-500 leading-relaxed">
         {APLUS_TIER_TABS.find((t) => t.id === aplusTier)?.hint}

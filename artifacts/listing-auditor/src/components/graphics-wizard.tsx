@@ -1120,6 +1120,19 @@ export function GraphicsWizard({
 
   // Show wizard
   const selectedImageCreditCost = selectedImageTypes.length * imageCostPerGraphic;
+
+  const allGraphicsTypesSelected =
+    IMAGE_TYPES.length > 0 && IMAGE_TYPES.every((t) => selectedImageTypes.includes(t.id));
+
+  const toggleSelectAllGraphicsTypes = useCallback(() => {
+    if (IMAGE_TYPES.length === 0) return;
+    if (allGraphicsTypesSelected) {
+      setSelectedImageTypes([]);
+      setCustomizeTypeId(null);
+      return;
+    }
+    setSelectedImageTypes(IMAGE_TYPES.map((t) => t.id));
+  }, [IMAGE_TYPES, allGraphicsTypesSelected]);
   const memberBlockedFromNewImages = isTeamMember && memberImageBalance < imageCostPerGraphic;
 
   return (
@@ -1280,14 +1293,26 @@ export function GraphicsWizard({
       {/* Step 2: Select Graphics */}
       {step === 2 && (
         <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-orange-50 flex items-center justify-center">
-              <Wand2 className="w-4 h-4 text-orange-600" />
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-orange-50 flex items-center justify-center">
+                <Wand2 className="w-4 h-4 text-orange-600" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Select Graphics</h2>
+                <p className="text-xs text-slate-500">Choose the image types you want to generate. You can select multiple.</p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">Select Graphics</h2>
-              <p className="text-xs text-slate-500">Choose the image types you want to generate. You can select multiple.</p>
-            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs shrink-0"
+              disabled={IMAGE_TYPES.length === 0 || createProject.isPending}
+              onClick={toggleSelectAllGraphicsTypes}
+            >
+              {allGraphicsTypesSelected ? "Deselect all" : "Select all"}
+            </Button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
