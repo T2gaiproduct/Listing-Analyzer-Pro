@@ -499,32 +499,6 @@ export function AplusContentWizard({
     ? Math.min(95, (aplusProgress.done / aplusProgress.total) * 100)
     : 15;
 
-  if (createOnly && isGenerating) {
-    return (
-      <div className={embedded ? "py-8" : "min-h-[40vh] flex items-center justify-center"}>
-        <div className="text-center space-y-6 max-w-md mx-auto">
-          <div className="relative w-20 h-20 mx-auto">
-            <div className="absolute inset-0 rounded-full border-4 border-orange-100" />
-            <div className="absolute inset-0 rounded-full border-4 border-orange-500 border-t-transparent animate-spin" />
-            <Loader2 className="absolute inset-0 m-auto h-8 w-8 text-orange-500 animate-spin" />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-xl font-bold text-slate-900">Generating your A+ modules</h1>
-            <p className="text-sm text-slate-500">
-              {aplusProgress.done} / {aplusProgress.total || selectedAplusModules.length || "…"} complete
-            </p>
-          </div>
-          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-            <div
-              className="h-full rounded-full bg-orange-500 transition-all duration-500"
-              style={{ width: `${aplusGenerateProgress}%` }}
-            />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   const moduleSelectorGrid = (
     <div className="space-y-3 w-full">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -807,6 +781,28 @@ export function AplusContentWizard({
           {selectedSummary}
           {customizeDialog}
         </div>
+
+        {isGenerating && (
+          <div className="space-y-3 rounded-xl border border-orange-100 bg-orange-50/40 px-4 py-3">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-slate-700 font-medium">
+                Generating {aplusProgress.total} A+ module image{aplusProgress.total > 1 ? "s" : ""}…
+              </span>
+              <span className="text-orange-600 font-semibold tabular-nums">
+                {aplusProgress.done} / {aplusProgress.total}
+              </span>
+            </div>
+            <div className="h-2 bg-white rounded-full overflow-hidden border border-orange-100">
+              <div
+                className="h-full rounded-full bg-orange-500 transition-all duration-500"
+                style={{ width: `${aplusProgress.total > 0 ? (aplusProgress.done / aplusProgress.total) * 100 : aplusGenerateProgress}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Product graphics can keep generating in the other tab while A+ modules finish here.
+            </p>
+          </div>
+        )}
 
         {aplusModules.length > 0 && (
           <div className="pt-4 border-t border-slate-100">

@@ -1026,7 +1026,6 @@ export default function AuditWorkflow() {
     if (savedAplus.status === "generating") {
       setAplusStatus("generating");
       setAplusProgress(savedAplus.progress);
-      setIsCreating(true);
       setCreatingStep(5);
       setGraphicsStepPanel("aplus");
       setActiveStep(mergeGraphicsAplusSteps ? 4 : 5);
@@ -1152,7 +1151,6 @@ export default function AuditWorkflow() {
         setAplusContent(data.content);
         setAplusModules(data.modules);
         setAplusStatus("completed");
-        setIsCreating(false);
         refreshCreditBalances(queryClient);
         toast({ title: "A+ content generated!", description: "Copy and module images are ready." });
         if (currentAuditId) {
@@ -1163,7 +1161,6 @@ export default function AuditWorkflow() {
     onError: (err) => {
       const message = err instanceof Error ? err.message : "Please try again";
       if (/already in progress/i.test(message)) {
-        setIsCreating(true);
         setAplusStatus("generating");
         toast({
           title: "Generation in progress",
@@ -1174,7 +1171,6 @@ export default function AuditWorkflow() {
         }
         return;
       }
-      setIsCreating(false);
       setAplusStatus("failed");
       toast({
         title: "A+ generation failed",
@@ -1202,7 +1198,6 @@ export default function AuditWorkflow() {
         if (aplus.status === "generating") return;
 
         setAplusStatus(aplus.status === "failed" ? "failed" : "completed");
-        setIsCreating(false);
 
         if (aplus.status === "completed" && !aplusCompletionToastShownRef.current) {
           aplusCompletionToastShownRef.current = true;
@@ -1251,7 +1246,7 @@ export default function AuditWorkflow() {
         imageRecords?: Array<{ id?: string; currentUrl?: string; type?: string; index?: number }>;
       }>(`${basePath}/api/graphics/projects/${summary.id}`);
     },
-    enabled: !!currentAuditId && apiAuthReady && aplusStatus !== "generating",
+    enabled: !!currentAuditId && apiAuthReady,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -2105,7 +2100,6 @@ export default function AuditWorkflow() {
           });
         }
         if (project.status === "completed") {
-          setIsCreating(false);
           if (!isWalmartGuest) refreshCreditBalances(queryClient);
           if (hasSeenGeneratingRef.current && !completionToastShownRef.current) {
             completionToastShownRef.current = true;
@@ -2131,7 +2125,6 @@ export default function AuditWorkflow() {
           }
         }
         if (project.status === "failed") {
-          setIsCreating(false);
           if (!isWalmartGuest) void queryClient.invalidateQueries({ queryKey: getGetRecentsQueryKey() });
           toast({ title: "Generation failed", description: project.errorMessage || "Something went wrong", variant: "destructive" });
         }
@@ -2214,8 +2207,11 @@ export default function AuditWorkflow() {
   /* ── Execute create for current step ── */
   const handleCreate = useCallback(() => {
     const step = resolveBuildBrandEffectiveStep(activeStep, mergeGraphicsAplusSteps, graphicsStepPanel);
-    setCreatingStep(step);
-    setIsCreating(true);
+    const showCreatingPanel = step === 2 || step === 3;
+    if (showCreatingPanel) {
+      setCreatingStep(step);
+      setIsCreating(true);
+    }
 
     if (step === 2) {
       // Upload: create audit immediately with all available info
@@ -2488,7 +2484,7 @@ export default function AuditWorkflow() {
   }, [activeStep, mergeGraphicsAplusSteps, graphicsStepPanel, handleWorkflowOptimizeContent, contentMarketplaceId, selectedImageTypes, productName, projectName, category, uploadedImages, graphicsTypeConfigsPayload, getImageTypeConfig, brandName, ensureAuditDraft, fetchGraphicsProjectForAudit, startGraphicsGeneration, existingGraphicsProject, toast, isTeamMember, memberCredits?.imageCredits, accountImageCredits, aplusImageCostPerModule, generateListingFromUploadContext, persistWorkflowStep, queryClient, scratchWorkflowImageUrls, apiAuthReady, isWalmartWorkflow]);
 
   const handleGenerateAplus = useCallback(() => {
-    if (generateAplus.isPending || aplusStatus === "generating" || isCreating) return;
+    if (generateAplus.isPending || aplusStatus === "generating") return;
     if (!productName.trim()) {
       toast({ title: "Product name required", description: "Please enter a product name in the Upload step first.", variant: "destructive" });
       return;
@@ -2527,7 +2523,6 @@ export default function AuditWorkflow() {
       setCreatingStep(5);
       setGraphicsStepPanel("aplus");
       setActiveStep(mergeGraphicsAplusSteps ? 4 : 5);
-      setIsCreating(true);
       setAplusStatus("generating");
       setAplusProgress({ done: 0, total: selectedAplusModules.length || 4 });
       aplusCompletionToastShownRef.current = false;
@@ -2539,7 +2534,7 @@ export default function AuditWorkflow() {
         ...aplusGenerateOptions,
       });
     })();
-  }, [productName, category, selectedAplusModules, generateAplus, patchAudit, toast, isTeamMember, memberCredits, accountImageCredits, aplusImageCostPerModule, aplusGenerateOptions, ensureAuditDraft, persistUploadTabToAudit, mergeGraphicsAplusSteps, scratchWorkflowImageUrls, uploadedImages, aplusStatus, isCreating]);
+  }, [productName, category, selectedAplusModules, generateAplus, patchAudit, toast, isTeamMember, memberCredits, accountImageCredits, aplusImageCostPerModule, aplusGenerateOptions, ensureAuditDraft, persistUploadTabToAudit, mergeGraphicsAplusSteps, scratchWorkflowImageUrls, uploadedImages, aplusStatus]);
 
   /* ── Auto-save helper ── */
   const autoSave = useCallback((step: StepId) => {
@@ -3511,10 +3506,10 @@ export default function AuditWorkflow() {
               <Button
                 size="lg"
                 className="w-full h-14 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white gap-2.5 shadow-lg shadow-orange-500/20 text-base font-semibold"
-                disabled={isCreating || selectedImageTypes.length === 0 || graphicsStatus === "generating"}
+                disabled={selectedImageTypes.length === 0 || graphicsStatus === "generating"}
                 onClick={handleCreate}
               >
-                {isCreating || graphicsStatus === "generating" ? (
+                {graphicsStatus === "generating" ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     Generating…
@@ -3784,8 +3779,7 @@ export default function AuditWorkflow() {
                 size="lg"
                 className="w-full h-14 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white gap-2.5 shadow-lg shadow-orange-500/20 text-base font-semibold"
                 disabled={
-                  isCreating
-                  || generateAplus.isPending
+                  generateAplus.isPending
                   || aplusStatus === "generating"
                   || !workflowUploadReady
                   || selectedAplusModules.length === 0
@@ -3798,7 +3792,7 @@ export default function AuditWorkflow() {
                 }
                 onClick={handleGenerateAplus}
               >
-                {isCreating || generateAplus.isPending || aplusStatus === "generating" ? (
+                {generateAplus.isPending || aplusStatus === "generating" ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     Generating A+ Content…
