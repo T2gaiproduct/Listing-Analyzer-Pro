@@ -10,6 +10,7 @@ import {
   imageUrlPath,
   resolveAuditImagePath,
 } from "./image-storage";
+import { isHeroShotSlug, HERO_SHOT_WHITE_BACKGROUND_SUFFIX } from "./hero-shot-white.js";
 import {
   APLUS_SAFE_MARGIN_PROMPT,
   openAiSizeForAplusDims,
@@ -143,7 +144,8 @@ async function generateModuleBuffer(
     );
   }
   const basePrompt = data.prompt ?? spec.buildPrompt(productDesc, data.content);
-  const prompt = `${basePrompt} ${APLUS_SAFE_MARGIN_PROMPT}`;
+  const heroWhite = isHeroShotSlug(spec.id) ? HERO_SHOT_WHITE_BACKGROUND_SUFFIX : "";
+  const prompt = `${basePrompt}${heroWhite} ${APLUS_SAFE_MARGIN_PROMPT}`;
   const apiQuality = aplusApiImageQuality();
   const imageOpts: { quality: "high" } = { quality: apiQuality };
 
@@ -280,7 +282,9 @@ export async function editAplusModule(data: {
   const refPaths = saveReferenceImageUrls(dir, data.referenceImageUrls);
   const filename = `aplus_${spec.id}_edit_${Date.now()}.png`;
   const filePath = path.join(dir, filename);
-  const edited = await editImagesProxy([sourceFilePath, ...refPaths], data.editPrompt.trim(), filePath);
+  const heroWhite = isHeroShotSlug(spec.id) ? HERO_SHOT_WHITE_BACKGROUND_SUFFIX : "";
+  const editPromptFull = `${data.editPrompt.trim()}${heroWhite}`;
+  const edited = await editImagesProxy([sourceFilePath, ...refPaths], editPromptFull, filePath);
   if (!edited?.length) throw new Error("No image data returned from AI edit");
   const buffer = await finalizeAplusModuleBuffer(
     edited,
