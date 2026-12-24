@@ -10,9 +10,6 @@ import { graphicsScratchProjectViewPath } from "@/lib/graphics-in-detail-nav";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
-const IMAGE_GENERATION_SEC = 22;
-const MAX_CONCURRENT = 4;
-
 interface GraphicsProject {
   id: number;
   name: string;
@@ -37,7 +34,6 @@ export default function GeneratingPage({ params }: { params?: { id?: string } })
   const [, nav] = useLocation();
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState(0);
-  const [etaSeconds, setEtaSeconds] = useState(0);
   const creditsRefreshedRef = useRef(false);
 
   const { data: project, isError: projectLoadError } = useQuery({
@@ -77,24 +73,7 @@ export default function GeneratingPage({ params }: { params?: { id?: string } })
 
     const realProgress = totalImages > 0 ? (project.generatedCount / totalImages) * 100 : 0;
     setProgress(realProgress);
-
-    const remaining = totalImages - project.generatedCount;
-    if (remaining > 0) {
-      const batches = Math.ceil(remaining / MAX_CONCURRENT);
-      const estimatedSeconds = batches * IMAGE_GENERATION_SEC;
-      setEtaSeconds(estimatedSeconds);
-    } else {
-      setEtaSeconds(0);
-    }
   }, [project, id, nav, totalImages, queryClient]);
-
-  useEffect(() => {
-    if (project?.status !== "generating") return;
-    const interval = setInterval(() => {
-      setEtaSeconds((s) => Math.max(0, s - 1));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [project?.status]);
 
   if (project?.status === "completed") {
     return (
@@ -142,7 +121,6 @@ export default function GeneratingPage({ params }: { params?: { id?: string } })
       progressPercent={progress}
       generatedCount={project?.generatedCount}
       totalImages={totalImages}
-      etaSeconds={etaSeconds}
     />
   );
 }

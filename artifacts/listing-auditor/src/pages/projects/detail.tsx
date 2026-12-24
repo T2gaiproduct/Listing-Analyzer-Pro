@@ -1094,7 +1094,6 @@ export default function ProjectDetail({ params }: { params?: { id?: string } }) 
                 <span className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-700 font-semibold text-xs">
                   {moreImageTypes.length} selected
                 </span>
-                <span className="text-slate-400">~{moreImageTypes.length * 30}s total</span>
               </div>
             )}
 

@@ -770,9 +770,6 @@ export default function CreateProject() {
               <span className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-700 font-semibold text-xs">
                 {selectedGraphicsTypes.length} selected
               </span>
-              <span className="text-slate-400">
-                ~{selectedGraphicsTypes.length * 30}s total
-              </span>
             </div>
           )}
 

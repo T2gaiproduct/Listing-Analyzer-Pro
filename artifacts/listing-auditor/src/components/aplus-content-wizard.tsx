@@ -726,11 +726,6 @@ export function AplusContentWizard({
               : `${selectedAplusModules.length} module${selectedAplusModules.length > 1 ? "s" : ""} will be generated`}
           </span>
         )}
-        {createOnly && (
-          <span className="text-slate-400 text-xs">
-            ~{selectedAplusModules.length * 45}s total
-          </span>
-        )}
       </div>
       {!createOnly && (
         <SelectedGraphicsTypesSummary
@@ -952,7 +947,7 @@ export function AplusContentWizard({
               style={{ width: `${aplusProgress.total > 0 ? (aplusProgress.done / aplusProgress.total) * 100 : 0}%` }}
             />
           </div>
-          <p className="text-xs text-slate-500">This can take a few minutes. Keep this page open while images finish.</p>
+          <p className="text-xs text-slate-500">Keep this page open while images finish.</p>
         </div>
       )}
 
